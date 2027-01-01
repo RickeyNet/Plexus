@@ -13,8 +13,27 @@ and after it is saved, and grants, changes and ends exceptions.
 (``netcontrol.design_redundancy``) or says which traffic must pass and which
 must never pass (``netcontrol.design_traffic``, judged by the path trace over
 the whole map) on the stored data, with no session to any device, and stores
-its results in one transaction; ``GET .../{id}/results`` reads them. The other kinds are not evaluated yet, and nothing runs on a
-schedule or raises an alert yet.
+its results in one transaction; ``GET .../{id}/results`` reads them. The
+other kinds are not evaluated yet, and nothing raises an alert yet.
+
+Runs: ``design_check_loop`` evaluates the checks whose interval has passed,
+one after the other, while monitoring is on, and **Run now** one of them.
+Both go through ``_claimed_run``: an evaluation holds the check's claim in
+the database and renews it while it goes on, so two servers on one database
+run a check once per interval and never together, and a second **Run now**
+is answered with the stored results. A server that stops partway stored
+nothing (the results are one transaction, and only they move
+``last_run_at``): its claim is no longer renewed and the check is run again
+by whichever server looks next. A run opens no session to a device, so it
+adds no load to one and needs no limit of its own; a reading older than the
+check accepts (a device that stopped answering its collection) is *not
+read*.
+
+History: every change of a subject's result or difference is one row of
+``design_check_history`` (``GET .../{id}/history``), written with the
+results. A subject's ``differing_since`` is kept while it is not read, so
+an outage does not move the time a device began to differ. Ended rows are
+pruned by the monitoring retention pass (``retention_days``).
 
 Gated where the router is mounted: ``monitoring``, changes
 ``monitoring.write``. A design check sends nothing to a device, so it needs
@@ -44,13 +63,17 @@ and is refused with 409 and their number until it is sent again with
 from __future__ import annotations
 
 import asyncio
+import random
+import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 import routes.database as db
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+import netcontrol.routes.state as state
 from netcontrol import (
     design_checks as dc,
     design_links as dl,
@@ -68,6 +91,10 @@ from netcontrol.dynamic_groups import (
 from netcontrol.object_scope import UNRESTRICTED, ObjectScope, group_filter, refuse_scoped, request_scope, scoped
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
 from netcontrol.service_status import iso_z, parse_utc
+from netcontrol.task_supervision import supervise_task
+from netcontrol.telemetry import configure_logging, redact_value
+
+LOGGER = configure_logging("plexus.design_checks")
 
 router = APIRouter(prefix="/api/monitoring/design-checks")
 
@@ -79,6 +106,15 @@ MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES = 15, 10_080
 EXCEPTION_MAX_DAYS = 365
 EXCEPTION_KEPT_DAYS = 365
 ENDS_SOON_DAYS = 14
+# The schedule is looked at this often.
+TICK_SECONDS = 60.0
+# An evaluation renews its claim this often; one not renewed for
+# CLAIM_SECONDS (its server stopped) is another evaluation's to take.
+RENEW_SECONDS = 60.0
+CLAIM_SECONDS = 300
+# A check whose evaluation failed here is left alone this long.
+RETRY_SECONDS = 900.0
+HISTORY_MAX = 1000
 
 NOTHING_TO_COMPARE = "Nothing to compare: the selection holds fewer than two devices now"
 NO_DEVICE = "No device is covered now: {what} match none"
@@ -537,6 +573,8 @@ def _result_payload(row: dict) -> dict[str, Any]:
         "to_confirm": bool(row.get("to_confirm")),
         "checked_at": iso_z(row["checked_at"]),
         "status_since": iso_z(row["status_since"]),
+        # Since when the subject differs, also through the time it was not read.
+        "differing_since": iso_z(row.get("differing_since")),
     }
 
 
@@ -716,33 +754,150 @@ async def _run_traffic(
     return await asyncio.to_thread(evaluate)
 
 
+# ── Runs ─────────────────────────────────────────────────────────────────────
+
+RUNNING = "A run of this check is under way: these are the results stored before it"
+STORED, CHANGED, DELETED = "stored", "changed", "deleted"
+
+# Kept so that shutdown does not collect a task that renews a claim.
+_tasks: set[asyncio.Future[Any]] = set()
+# Checks whose evaluation failed in this process, and when (monotonic).
+_failed: dict[int, float] = {}
+
+
+async def _evaluate(check: dict, hosts: list[dict], now: datetime) -> tuple[list[dict], bool] | None:
+    """The results of a check on the stored data and whether some were left
+    out as beyond the limit. None: its selection names something deleted."""
+    covered = await _covered(check, UNRESTRICTED, hosts)
+    if covered["deleted"]:
+        return None
+    if check["kind"] in dr.KINDS:
+        return await _run_routing(check, covered, hosts, now)
+    if check["kind"] in dn.KINDS:
+        return await _run_redundancy(check, covered, hosts, now)
+    if check["kind"] in dt.KINDS:
+        return await _run_traffic(check, covered, hosts, now)
+    return await _run_links(check, [int(host["id"]) for host in covered["first"]], hosts, now)
+
+
+async def _renew(check_id: int, claim: str) -> None:
+    """Say every ``RENEW_SECONDS`` that the evaluation still goes on."""
+    while True:
+        await asyncio.sleep(RENEW_SECONDS)
+        try:
+            await db.renew_design_check_claim(check_id, claim, datetime.now(UTC))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - tried again at the next turn
+            LOGGER.warning("design check %s: claim not renewed: %s", check_id, redact_value(type(exc).__name__))
+
+
+async def _claimed_run(check: dict, claim: str) -> tuple[str, list[dict], bool]:
+    """Evaluate a check whose ``claim`` the caller took, store its results
+    and give the claim up, also when the evaluation fails. Returns
+    ``STORED``, ``CHANGED`` (the check was changed, switched off or deleted
+    meanwhile: nothing stored) or ``DELETED`` (its selection names something
+    deleted: nothing evaluated), with the results and whether some were left
+    out."""
+    renewal = supervise_task(
+        asyncio.ensure_future(_renew(check["id"], claim)), f"design check {check['id']} claim", group=_tasks
+    )
+    try:
+        now = datetime.now(UTC)
+        evaluated = await _evaluate(check, await db.get_all_hosts(), now)
+        if evaluated is None:
+            return DELETED, [], False
+        results, cut = evaluated
+        if await db.store_design_check_results(check["id"], results, revision=check["revision"], now=now) is None:
+            return CHANGED, results, cut
+        return STORED, results, cut
+    finally:
+        renewal.cancel()
+        await db.release_design_check_claim(check["id"], claim)
+
+
+def _stale_before(now: datetime) -> datetime:
+    return now - timedelta(seconds=CLAIM_SECONDS)
+
+
+async def run_due_checks() -> list[int]:
+    """One pass of the schedule: claim the checks whose interval has passed,
+    one at a time, and evaluate each on the stored data. Returns the ids of
+    those whose results were stored. A check another server holds is left to
+    it; one that fails is logged, left alone for ``RETRY_SECONDS`` here and
+    does not stop the others; one whose selection names something deleted
+    keeps its results and is looked at again after its interval."""
+    started = time.monotonic()
+    for known in [check_id for check_id, at in _failed.items() if started - at >= RETRY_SECONDS]:
+        del _failed[known]
+    stored: list[int] = []
+    handled: set[int] = set()
+    while True:
+        now, claim = datetime.now(UTC), uuid4().hex
+        due = await db.claim_due_design_checks(
+            now,
+            claim=claim,
+            stale_before=_stale_before(now),
+            kinds=EVALUATED,
+            exclude_ids=handled | set(_failed),
+            limit=1,
+        )
+        if not due:
+            return stored
+        check = due[0]
+        handled.add(int(check["id"]))
+        try:
+            outcome, _results_of, _cut = await _claimed_run(check, claim)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one check never stops the others
+            _failed[int(check["id"])] = time.monotonic()
+            LOGGER.warning("design check %s: scheduled run failed: %s", check["id"], redact_value(type(exc).__name__))
+            continue
+        if outcome == STORED:
+            stored.append(int(check["id"]))
+        elif outcome == DELETED:
+            await db.skip_design_check_run(check["id"], revision=check["revision"], now=now)
+
+
+async def design_check_loop() -> None:
+    """Background loop: evaluate the due design checks while monitoring is enabled."""
+    while True:
+        try:
+            await asyncio.sleep(TICK_SECONDS + random.uniform(0, 1))  # nosec B311 - spreads the servers, no secret
+            if state.MONITORING_CONFIG.get("enabled"):
+                await run_due_checks()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the loop never dies
+            LOGGER.warning("design check scheduler failure: %s", redact_value(type(exc).__name__))
+            await asyncio.sleep(30)
+
+
 @router.post("/{check_id}/run")
 @scoped("refused")
 async def run_check(check_id: int, request: Request) -> dict:
     """Evaluate the check now on the stored data and store its results. It
     collects nothing: every value is as old as its ``read_at``. A check
-    changed while it was evaluated stores nothing and answers 409."""
+    changed while it was evaluated stores nothing and answers 409. While
+    another run of the check is under way, here or on another server, this
+    one evaluates nothing and answers the stored results with ``running``."""
     await refuse_scoped(request)
     check = await _found(check_id)
     if check["kind"] not in EVALUATED:
         raise HTTPException(409, NOT_EVALUATED)
     if not check["enabled"]:
         raise HTTPException(409, SWITCHED_OFF)
-    hosts = await db.get_all_hosts()
-    covered = await _covered(check, UNRESTRICTED, hosts)
-    if covered["deleted"]:
+    now, claim = datetime.now(UTC), uuid4().hex
+    if not await db.claim_design_check(check_id, claim=claim, now=now, stale_before=_stale_before(now)):
+        shown = await _results(await _found(check_id), request)
+        return {**shown, "cut_short": False, "running": True, "warnings": [RUNNING]}
+    outcome, results, cut = await _claimed_run(check, claim)
+    if outcome == DELETED:
         raise HTTPException(409, SELECTION_DELETED)
-    now = datetime.now(UTC)
-    if check["kind"] in dr.KINDS:
-        results, cut = await _run_routing(check, covered, hosts, now)
-    elif check["kind"] in dn.KINDS:
-        results, cut = await _run_redundancy(check, covered, hosts, now)
-    elif check["kind"] in dt.KINDS:
-        results, cut = await _run_traffic(check, covered, hosts, now)
-    else:
-        results, cut = await _run_links(check, [int(host["id"]) for host in covered["first"]], hosts, now)
-    if await db.store_design_check_results(check["id"], results, revision=check["revision"], now=now) is None:
+    if outcome == CHANGED:
         raise await _conflict(check_id, request)
+    _failed.pop(int(check_id), None)
     await _audit(
         "monitoring",
         "design_check.run",
@@ -761,7 +916,83 @@ async def run_check(check_id: int, request: Request) -> dict:
         else NO_LINK
     )
     warnings = [] if results else [nothing]
-    return {**shown, "cut_short": cut, "warnings": warnings}
+    return {**shown, "cut_short": cut, "running": False, "warnings": warnings}
+
+
+# ── History ──────────────────────────────────────────────────────────────────
+
+_DIFFERS = (dl.FAIL, dl.EXCEPTED)
+
+
+def _history_payload(row: dict) -> dict[str, Any]:
+    return {
+        "subject_key": row["subject_key"],
+        "subject_kind": row["subject_kind"],
+        "host_ids": row["host_ids"],
+        "result": row["result"],
+        "summary": row["summary"],
+        "difference_key": row["difference_key"],
+        "began_at": iso_z(row["began_at"]),
+        # None: the subject still has this result.
+        "ended_at": iso_z(row.get("ended_at")),
+        "differing_since": iso_z(row.get("differing_since")),
+    }
+
+
+def differing_devices(results: list[dict], names: dict[int, str]) -> list[dict[str, Any]]:
+    """Per device, since when it differs: the earliest ``differing_since``
+    of the stored results that involve it and differ, or differed when they
+    were last read (``not_read`` is True when none of them can be read
+    now). ``results`` as ``_result_payload`` gives them; the device that
+    began to differ first comes first."""
+    devices: dict[int, dict[str, Any]] = {}
+    for row in results:
+        since = row.get("differing_since")
+        if not since:
+            continue
+        for host_id in row["host_ids"]:
+            device = devices.setdefault(
+                int(host_id),
+                {"host_id": int(host_id), "device": names.get(int(host_id), ""), "since": since, "subjects": 0},
+            )
+            device["since"] = min(device["since"], since)
+            device["subjects"] += 1
+            device["not_read"] = device.get("not_read", True) and row["result"] not in _DIFFERS
+    return sorted(devices.values(), key=lambda device: (device["since"], device["host_id"]))
+
+
+@router.get("/{check_id}/history")
+@scoped("list")
+async def list_history(
+    check_id: int,
+    request: Request,
+    host_id: int | None = Query(None, ge=1),
+    limit: int = Query(200, ge=1, le=HISTORY_MAX),
+) -> dict:
+    """What each subject's result was and when: one row per stretch of time
+    a subject held one result with one difference, the newest first
+    (``host_id``: the subjects that involve that device), and ``devices``:
+    since when each device differs now. A caller limited to some inventory
+    groups gets only the rows and devices of subjects whose devices are all
+    theirs to read."""
+    check = await _found(check_id)
+    group_ids = (await group_filter(request)).get("group_ids")
+    rows = await db.list_design_check_history(check["id"], group_ids=group_ids, host_id=host_id, limit=limit)
+    results = [_result_payload(row) for row in await db.list_design_check_results(check["id"], group_ids=group_ids)]
+    if host_id is not None:
+        results = [row for row in results if host_id in row["host_ids"]]
+    involved = {int(i) for row in results if row["differing_since"] for i in row["host_ids"]}
+    names = {
+        int(host["id"]): str(host.get("hostname") or "")
+        for host in (await db.get_all_hosts() if involved else [])
+        if int(host["id"]) in involved
+    }
+    return {
+        "id": check["id"],
+        "last_run_at": iso_z(check.get("last_run_at")),
+        "devices": differing_devices(results, names),
+        "history": [_history_payload(row) for row in rows],
+    }
 
 
 # ── Exceptions ───────────────────────────────────────────────────────────────

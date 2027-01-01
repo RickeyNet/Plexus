@@ -16,6 +16,19 @@ One that passed its end date is closed (``ended_at = ends_at``) the next
 time its check is written to, so the one-open-exception index never blocks a
 new exception for a failure whose old exception ran out.
 
+Runs (migration 0283): an evaluation holds the check's ``run_claim`` while it
+goes on and renews ``run_claimed_at``; a claim not renewed since
+``stale_before`` (its server stopped) is anyone's to take. The claim and the
+due time are decided in one statement, so two servers on one database run a
+check once per interval. ``last_run_at`` moves only when results are stored,
+so an evaluation that was interrupted leaves the check due.
+
+History: ``design_check_history`` holds one row per stretch of time a subject
+held one result with one difference, written in the transaction that stores
+the results. ``differing_since`` of a result says since when its subject
+differs (``fail`` or ``excepted``); it is kept while the subject is not read,
+so a device that stops answering does not move it, and cleared by a pass.
+
 Readers for a user take ``group_ids`` (the caller's readable inventory
 groups; ``None``: no limit) and return an exception only when a stored
 result of its subject names devices that are all in those groups.
@@ -33,6 +46,8 @@ from routes.database import rows_to_list
 from routes.db.inventory import group_ids_condition
 
 __all__ = [
+    "claim_design_check",
+    "claim_due_design_checks",
     "count_design_checks",
     "count_holding_design_check_exceptions",
     "create_design_check",
@@ -43,9 +58,14 @@ __all__ = [
     "get_design_check_exception",
     "holding_design_check_exception",
     "list_design_check_exceptions",
+    "list_design_check_history",
     "list_design_check_results",
     "list_design_checks",
     "prune_design_check_exceptions",
+    "prune_design_check_history",
+    "release_design_check_claim",
+    "renew_design_check_claim",
+    "skip_design_check_run",
     "store_design_check_results",
     "update_design_check",
     "update_design_check_exception",
@@ -183,6 +203,10 @@ async def update_design_check(
         ended = 0
         if reset in (RESET_RESULTS, RESET_QUESTION):
             await db.execute("DELETE FROM design_check_results WHERE check_id = ?", (int(check_id),))
+            await db.execute(
+                "UPDATE design_check_history SET ended_at = ? WHERE check_id = ? AND ended_at IS NULL",
+                (now, int(check_id)),
+            )
         if reset == RESET_QUESTION:
             await _close_ended(db, check_id, now)
             cursor = await db.execute(
@@ -205,7 +229,102 @@ async def delete_design_check(check_id: int) -> bool:
     return bool(await _write("DELETE FROM design_checks WHERE id = ? RETURNING id", (int(check_id),)))
 
 
+# ── Runs ─────────────────────────────────────────────────────────────────────
+
+_FREE = "(run_claim = '' OR run_claimed_at IS NULL OR run_claimed_at <= ?)"
+
+
+async def claim_due_design_checks(
+    now: datetime,
+    *,
+    claim: str,
+    stale_before: datetime,
+    kinds: Iterable[str],
+    exclude_ids: Iterable[int] = (),
+    limit: int = 1,
+) -> list[dict]:
+    """The enabled checks of ``kinds`` whose interval has passed and that no
+    evaluation holds, claimed as ``claim``: one statement, so two servers
+    never claim the same run. At most ``limit``, the longest due first.
+    ``exclude_ids``: checks to leave for now."""
+    names = sorted({str(kind) for kind in kinds})
+    if not names:
+        return []
+    skip = sorted({int(i) for i in exclude_ids})
+    skip_sql = f" AND id NOT IN ({', '.join('?' for _ in skip)})" if skip else ""
+    rows = await _write(
+        f"""UPDATE design_checks SET run_claim = ?, run_claimed_at = ?
+             WHERE id IN (SELECT id FROM design_checks
+                           WHERE enabled = 1 AND interval_minutes > 0
+                             AND kind IN ({", ".join("?" for _ in names)})
+                             AND (last_run_at IS NULL
+                                  OR last_run_at + make_interval(mins => interval_minutes) <= ?)
+                             AND {_FREE}{skip_sql}
+                           ORDER BY last_run_at NULLS FIRST, id
+                           LIMIT ?
+                           FOR UPDATE SKIP LOCKED)
+            RETURNING *""",  # nosec B608 - fixed fragments and placeholders
+        (claim, now, *names, now, stale_before, *skip, max(1, int(limit))),
+    )
+    return [_decode(row) for row in rows]
+
+
+async def claim_design_check(check_id: int, *, claim: str, now: datetime, stale_before: datetime) -> bool:
+    """Claim one check for an evaluation; False when another holds it."""
+    rows = await _write(
+        f"UPDATE design_checks SET run_claim = ?, run_claimed_at = ? WHERE id = ? AND {_FREE} RETURNING id",  # nosec B608 - fixed fragment
+        (claim, now, int(check_id), stale_before),
+    )
+    return bool(rows)
+
+
+async def renew_design_check_claim(check_id: int, claim: str, now: datetime) -> bool:
+    """Say that the evaluation holding ``claim`` still goes on; False when
+    the claim is no longer this one's."""
+    rows = await _write(
+        "UPDATE design_checks SET run_claimed_at = ? WHERE id = ? AND run_claim = ? RETURNING id",
+        (now, int(check_id), claim),
+    )
+    return bool(rows)
+
+
+async def release_design_check_claim(check_id: int, claim: str) -> None:
+    """Give up ``claim``; a claim another evaluation took since is left."""
+    await _write(
+        "UPDATE design_checks SET run_claim = '', run_claimed_at = NULL WHERE id = ? AND run_claim = ? RETURNING id",
+        (int(check_id), claim),
+    )
+
+
+async def skip_design_check_run(check_id: int, *, revision: int, now: datetime) -> bool:
+    """Count a scheduled run that could evaluate nothing as made, so the
+    check is looked at again after its interval. Results are untouched."""
+    rows = await _write(
+        "UPDATE design_checks SET last_run_at = ? WHERE id = ? AND revision = ? AND enabled = 1 RETURNING id",
+        (now, int(check_id), int(revision)),
+    )
+    return bool(rows)
+
+
 # ── Results ──────────────────────────────────────────────────────────────────
+
+
+def _all_devices_readable(group_ids: Iterable[int] | None) -> tuple[str, tuple[int, ...]]:
+    """A condition on ``r`` (a row with ``host_ids_json``) keeping those with
+    at least one device, all of them still in the inventory and in
+    ``group_ids``. ``None``: no condition."""
+    readable, params = group_ids_condition("h.group_id", group_ids)
+    if not readable:
+        return "", ()
+    return (
+        f""" AND r.host_ids_json <> '[]'
+             AND NOT EXISTS (
+                 SELECT 1 FROM jsonb_array_elements_text(CAST(r.host_ids_json AS jsonb)) AS d(host_id)
+                   LEFT JOIN hosts h ON h.id = CAST(d.host_id AS INTEGER)
+                  WHERE h.id IS NULL OR h.group_id IS NULL OR NOT ({readable}))""",
+        params,
+    )
+
 
 _RESULT_ORDER = "CASE r.result WHEN 'fail' THEN 0 WHEN 'not_read' THEN 1 WHEN 'excepted' THEN 2 ELSE 3 END"
 
@@ -222,8 +341,12 @@ async def store_design_check_results(
     ``result``, ``summary``, ``values`` and ``difference`` (the key of what
     differs, stored inside the values). A failure whose difference an
     exception that holds accepts is stored as ``excepted``. A subject keeps
-    its ``status_since`` while its result stays the same. Returns how many
-    subjects have each result."""
+    its ``status_since`` while its result stays the same, and its
+    ``differing_since`` from its first failure until it passes, also while it
+    is not read. The history gets a row for every subject whose result or
+    difference changed, and the stretch before it is ended; so is the stretch
+    of a subject this evaluation did not find. Returns how many subjects have
+    each result."""
     db = await _dbcore.get_db()
     try:
         # Also the row lock that makes two evaluations of one check write in turn.
@@ -240,14 +363,31 @@ async def store_design_check_results(
             (int(check_id), now),
         )
         accepted = {(row["subject_key"], row["difference_key"]) for row in rows_to_list(await cursor.fetchall())}
+        cursor = await db.execute(
+            """SELECT id, subject_key, result, difference_key FROM design_check_history
+                WHERE check_id = ? AND ended_at IS NULL""",
+            (int(check_id),),
+        )
+        held = {row["subject_key"]: row for row in rows_to_list(await cursor.fetchall())}
         counts: dict[str, int] = {}
         rows = []
+        # (difference, when it begins: None for the result's own status_since, subject)
+        begun: list[tuple] = []
+        seen: set[str] = set()
         for result in results:
             key, verdict = str(result["subject_key"]), str(result["result"])
             difference = str(result.get("difference") or "")
             if verdict == "fail" and (key, difference) in accepted:
                 verdict = "excepted"
             counts[verdict] = counts.get(verdict, 0) + 1
+            if key not in seen:
+                seen.add(key)
+                before = held.get(key)
+                if before is None:
+                    # Also a result stored before there was a history: its stretch began with it.
+                    begun.append((difference, None, int(check_id), key))
+                elif (before["result"], before["difference_key"]) != (verdict, difference):
+                    begun.append((difference, now, int(check_id), key))
             rows.append(
                 (
                     int(check_id),
@@ -259,14 +399,15 @@ async def store_design_check_results(
                     str(result.get("summary") or ""),
                     now,
                     now,
+                    now if verdict in ("fail", "excepted") else None,
                 )
             )
         if rows:
             await db.executemany(
                 """INSERT INTO design_check_results
                        (check_id, subject_key, subject_kind, host_ids_json, result, values_json, summary,
-                        checked_at, status_since)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        checked_at, status_since, differing_since)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT (check_id, subject_key) DO UPDATE SET
                        subject_kind = excluded.subject_kind,
                        host_ids_json = excluded.host_ids_json,
@@ -276,8 +417,28 @@ async def store_design_check_results(
                        status_since = CASE WHEN design_check_results.result = excluded.result
                                            THEN design_check_results.status_since
                                            ELSE excluded.status_since END,
+                       differing_since = CASE
+                           WHEN excluded.result = 'pass' THEN NULL
+                           WHEN excluded.result = 'not_read' THEN design_check_results.differing_since
+                           ELSE COALESCE(design_check_results.differing_since, excluded.differing_since) END,
                        result = excluded.result""",
                 rows,
+            )
+        # The stretches that end now: a subject whose result or difference
+        # changed, and one this evaluation did not find.
+        started = {row[3] for row in begun}
+        ended = [(now, int(row["id"])) for key, row in held.items() if key in started or key not in seen]
+        if ended:
+            await db.executemany("UPDATE design_check_history SET ended_at = ? WHERE id = ?", ended)
+        if begun:
+            await db.executemany(
+                """INSERT INTO design_check_history
+                       (check_id, subject_key, subject_kind, host_ids_json, result, difference_key, summary,
+                        began_at, differing_since)
+                   SELECT r.check_id, r.subject_key, r.subject_kind, r.host_ids_json, r.result, CAST(? AS TEXT),
+                          r.summary, COALESCE(CAST(? AS TIMESTAMPTZ), r.status_since), r.differing_since
+                     FROM design_check_results r WHERE r.check_id = ? AND r.subject_key = ?""",
+                begun,
             )
         # A subject this evaluation did not find is dropped.
         await db.execute(
@@ -296,14 +457,7 @@ async def list_design_check_results(check_id: int, *, group_ids: Iterable[int] |
     """A check's stored results, failures first; ``host_ids`` and ``values``
     decoded. With ``group_ids``, only the results whose devices are all
     still in the inventory and in those groups."""
-    readable, params = group_ids_condition("h.group_id", group_ids)
-    hidden = ""
-    if readable:
-        hidden = f""" AND r.host_ids_json <> '[]'
-                      AND NOT EXISTS (
-                          SELECT 1 FROM jsonb_array_elements_text(CAST(r.host_ids_json AS jsonb)) AS d(host_id)
-                            LEFT JOIN hosts h ON h.id = CAST(d.host_id AS INTEGER)
-                           WHERE h.id IS NULL OR h.group_id IS NULL OR NOT ({readable}))"""
+    hidden, params = _all_devices_readable(group_ids)
     rows = await _read(
         f"""SELECT r.* FROM design_check_results r
              WHERE r.check_id = ?{hidden}
@@ -316,6 +470,38 @@ async def list_design_check_results(check_id: int, *, group_ids: Iterable[int] |
     return rows
 
 
+async def list_design_check_history(
+    check_id: int, *, group_ids: Iterable[int] | None = None, host_id: int | None = None, limit: int = 200
+) -> list[dict]:
+    """A check's history, newest stretch first: what each subject's result
+    was from ``began_at`` to ``ended_at`` (None: it still is). ``host_id``:
+    only the subjects that involve that device. With ``group_ids``, only the
+    stretches whose devices are all still in the inventory and in those
+    groups."""
+    hidden, params = _all_devices_readable(group_ids)
+    device = ""
+    if host_id is not None:
+        device = """ AND EXISTS (
+                         SELECT 1 FROM jsonb_array_elements_text(CAST(r.host_ids_json AS jsonb)) AS d(host_id)
+                          WHERE CAST(d.host_id AS INTEGER) = ?)"""
+        params = (*params, int(host_id))
+    rows = await _read(
+        f"""SELECT r.* FROM design_check_history r
+             WHERE r.check_id = ?{hidden}{device}
+             ORDER BY r.began_at DESC, r.id DESC LIMIT ?""",  # nosec B608 - fixed fragments and placeholders
+        (int(check_id), *params, max(1, int(limit))),
+    )
+    for row in rows:
+        row["host_ids"] = json.loads(row.pop("host_ids_json") or "[]")
+    return rows
+
+
+async def prune_design_check_history(before: datetime) -> int:
+    """Delete the stretches of history that ended before ``before``; how
+    many. The stretch a subject is in now is kept whatever its age."""
+    return await _dbcore.chunked_delete("design_check_history", "ended_at IS NOT NULL AND ended_at < ?", (before,))
+
+
 # ── Exceptions ───────────────────────────────────────────────────────────────
 
 
@@ -323,18 +509,13 @@ def _readable_subject(group_ids: Iterable[int] | None) -> tuple[str, tuple[int, 
     """A condition on ``e`` (an exception) keeping those whose subject has a
     stored result with at least one device, all of them still in the
     inventory and in ``group_ids``. ``None``: no condition."""
-    readable, params = group_ids_condition("h.group_id", group_ids)
-    if not readable:
+    hidden, params = _all_devices_readable(group_ids)
+    if not hidden:
         return "", ()
     return (
         f""" AND EXISTS (
                 SELECT 1 FROM design_check_results r
-                 WHERE r.check_id = e.check_id AND r.subject_key = e.subject_key
-                   AND r.host_ids_json <> '[]'
-                   AND NOT EXISTS (
-                       SELECT 1 FROM jsonb_array_elements_text(CAST(r.host_ids_json AS jsonb)) AS d(host_id)
-                         LEFT JOIN hosts h ON h.id = CAST(d.host_id AS INTEGER)
-                        WHERE h.id IS NULL OR h.group_id IS NULL OR NOT ({readable})))""",
+                 WHERE r.check_id = e.check_id AND r.subject_key = e.subject_key{hidden})""",
         params,
     )
 

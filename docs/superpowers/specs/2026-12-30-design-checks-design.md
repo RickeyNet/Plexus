@@ -7,8 +7,9 @@ grants, changes and ends exceptions; and running by hand the kinds that
 compare the two ends of a link, the kinds that say what routing should
 look like, the kinds that say what redundancy should look like and the kinds
 that say which traffic must pass and which must never pass, with their
-results (see "Built so far", "Routing", "Redundancy" and "Traffic").
-Not built: the schedule, alerts, the confirmation round, and the evaluation
+results (see "Built so far", "Routing", "Redundancy" and "Traffic"); the
+schedule with its claim, and the history of results.
+Not built: alerts, the confirmation round, and the evaluation
 of `link_subnet`, `gateway_group` and `same_value`. The decisions
 below were made by the assistant from the code as it stands and have not
 been reviewed by the owner. "Today" marks what the code does now;
@@ -23,7 +24,7 @@ links, the readings and the comparison of two link ends),
 "Redundancy"), `netcontrol/design_traffic.py` (pure: the traffic kinds, see
 "Traffic"),
 `netcontrol/routes/design_checks.py`, `routes/db/design_checks.py`,
-migrations 0273, 0274 and 0282. Where the build settles something this document
+migrations 0273, 0274, 0282 and 0283. Where the build settles something this document
 left open:
 
 - **Link ends are compared by a run by hand.** `POST .../{id}/run`
@@ -53,12 +54,45 @@ left open:
 - **Left for the next steps:** a run stores no *to be confirmed* mark, so
   the confirmation round is still to come with the alerts; a link that
   left the neighbor table loses its result at the next run instead of
-  being kept 7 days as *No longer reported*; two runs of one check at once
-  both evaluate and write one after the other, the same results; with
+  being kept 7 days as *No longer reported*; with
   **Also require the VLAN to be defined**, the age of the VLAN table is
   not judged. The network audit report still has its own comparison of
   speed, duplex and trunk VLANs (`netcontrol/routes/audit.py`): moving it
   onto `netcontrol/design_links.py` is not done.
+- **The schedule.** `design_check_loop` looks every minute, while
+  monitoring is on, for the checks whose `interval_minutes` have passed
+  since `last_run_at`, and evaluates them one after the other on the stored
+  data. A run opens no session to a device: it adds no load to one, so the
+  limits of the collections are the only ones that apply, and a reading is
+  used as long as it is not older than **Oldest reading accepted**. A
+  device that stopped answering its collection has a reading that grows
+  old: its subjects become *not read*.
+- **One evaluation of a check at a time.** An evaluation, scheduled or by
+  hand, first takes the check's claim (`run_claim`, `run_claimed_at`,
+  migration 0283) in one statement with the due test, and renews it every
+  minute while it goes on. Two servers on one database therefore run a
+  check once per interval and never together; **Run now** during a run
+  answers the stored results with `running` and a warning. A claim not
+  renewed for 5 minutes (its server stopped) is anyone's to take. Only
+  stored results move `last_run_at`, so a server that stops partway leaves
+  the check due and no half result. An evaluation that fails stores
+  nothing, gives the claim up and is tried again by that server after 15
+  minutes. A scheduled check whose selection names something deleted
+  keeps its results and is looked at again after its interval.
+- **The history.** `design_check_history` (migration 0283) holds one row
+  per stretch of time a subject held one result with one difference,
+  written in the transaction that stores the results; `GET
+  .../{id}/history` lists them, the newest first, for one device with
+  `host_id`. A result also holds `differing_since`: since when its subject
+  differs (*fail* or *excepted*). It is kept while the subject is *not
+  read* and cleared by a pass, so an outage of a collection does not move
+  the time a device began to differ; the history answer lists that time
+  per device (`devices`). A limited user gets only the rows and devices
+  of subjects whose devices are all theirs to read. Switching a check off
+  or changing what it asks ends its open stretches; the rows stay. Ended
+  stretches are deleted by the monitoring retention pass once they ended
+  longer ago than `retention_days` (default 30); the stretch a subject is
+  in now is kept, and the history goes with its check.
 - **Routes.** As under "Where it lives", with `GET .../{id}`, `GET .../{id}/devices` (the devices
   covered now) and `POST .../{id}/copy` (a copy, switched off, without
   results or exceptions). An exception is changed and ended at
@@ -413,8 +447,9 @@ must be chosen in so many words.
 
 ## Results
 
-One row per check and subject holds the newest result; alerts are the
-history, as for running state checks.
+One row per check and subject holds the newest result. Proposed: alerts
+are the history, as for running state checks. Today: a history of results
+is kept as well ("Built so far").
 
 | Result | Meaning | Alert |
 |---|---|---|
@@ -635,7 +670,8 @@ readers of collected data and the dynamic group resolver, and nothing from
   inventory hosts.
 - Links from cabling records (`cables`): only links the devices report.
 - Fixing what a check finds.
-- A history of results other than the alerts.
+- A history of results other than the alerts (built since: "Built so
+  far").
 - Design checks over MCP, GraphQL or ChatOps.
 
 ## Steps

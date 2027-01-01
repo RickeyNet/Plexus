@@ -2221,6 +2221,7 @@ async def lifespan(app: FastAPI):
             saved_path_loop,
             probe_scheduler_loop,
             running_checks.running_check_loop,
+            design_checks.design_check_loop,
             certificate_scan_loop,
             server_agent_loop,
             service_evaluation_loop,
