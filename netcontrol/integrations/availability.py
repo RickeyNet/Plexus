@@ -386,8 +386,9 @@ def clean_entity_types(provider: str, snapshot: dict | None) -> frozenset[str]:
     - VMware vSphere: as above, and nothing unless the collection read
       every part (``summary["complete"]``): a part that was not read
       reports no machine, which is not a machine that is gone.
-    - BIG-IP: no pruning unless the configuration and nested status
-      readings agree on which services and HA members were observed.
+    - BIG-IP: services and HA members require matching configuration and
+      nested status readings. Certificates require a complete profile join.
+      A missing hardware reading says nothing about either inventory.
     - Microsoft Hyper-V: every type, always. Its inventory is put together
       from what is stored, and it keeps everything a stored report or a
       bound machine still stands for (a server that stopped reporting, a
@@ -401,10 +402,14 @@ def clean_entity_types(provider: str, snapshot: dict | None) -> frozenset[str]:
         return frozenset(ENTITY_TYPES) if isinstance(snapshot.get(_HYPERV_INVENTORY_KEY), dict) else frozenset()
     if _text(provider).lower() == VSPHERE_PROVIDER and not (snapshot.get("summary") or {}).get("complete"):
         return frozenset()
-    if _text(provider).lower() == "bigip" and not (snapshot.get("summary") or {}).get("availability_complete"):
-        return frozenset()
     if any(isinstance(s, dict) and s.get("not_collected") for s in snapshot.get("sites") or []):
         return frozenset()
+    if _text(provider).lower() == "bigip":
+        summary = snapshot.get("summary") or {}
+        clean = {"device", "link", "service"} if summary.get("availability_complete") else set()
+        if summary.get("certificates_complete") and isinstance(snapshot.get("certificates"), list):
+            clean.add("certificate")
+        return frozenset(clean)
     errors = [
         e
         for e in (snapshot.get("collection") or {}).get("errors") or []
@@ -499,7 +504,10 @@ def certificate_entity_states(
     provider: str, org_ref: int, snapshot: dict, nodes: dict[str, dict], site_name: Callable[[str], str]
 ) -> list[EntityState]:
     """The tracked records of the snapshot's ``certificates`` (an OPNsense
-    firewall's, see ``opnsense.certificates.certificate_records``; those
+    firewall's, see ``opnsense.certificates.certificate_records``, or a
+    BIG-IP's, see ``bigip.certificates.certificate_records``, which also
+    gives ``meta["issuer"]`` and ``meta["used_by"]``, the virtual servers
+    that present it; those
     only listed are left out) as ``certificate`` entities: state ``up``
     while valid, ``degraded`` from ``expiring`` on (``_CERTIFICATE_STATES``),
     ``unknown`` without an expiry date; ``raw_status`` the tier;
@@ -524,6 +532,12 @@ def certificate_entity_states(
         }
         if device_id:
             meta["a"] = device_id
+        if _text(record.get("issuer")):
+            meta["issuer"] = _text(record.get("issuer"))
+        if isinstance(record.get("used_by"), list) and record["used_by"]:
+            meta["used_by"] = [_text(user) for user in record["used_by"]]
+        if provider == "bigip" and record.get("ssl_profiles"):
+            meta["ssl_profiles"] = record["ssl_profiles"]
         found.append(
             EntityState(
                 provider=provider,
@@ -637,6 +651,8 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
                 # A node's bucketed vendor history (an AWS Direct Connect
                 # connection's traffic).
                 metric_samples=edge_samples(node),
+                # A BIG-IP appliance's own health readings (``bigip.metrics``).
+                values=(node.get("values") or {}) if provider == "bigip" else {},
             )
         )
 

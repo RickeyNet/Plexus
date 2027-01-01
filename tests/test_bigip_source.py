@@ -88,7 +88,7 @@ def test_add_check_edit_collect_import_and_remove(api, server):
     assert not server.tokens and "TOKEN-" not in str(data) and sample.SAMPLE_PASSWORD not in str(data)
     entities = extract_entity_states("bigip", org["id"], data)
     assert [e.state for e in entities if e.entity_type == "device"] == ["up", "up"]
-    assert {e.entity_type for e in entities} == {"device", "link", "service"}
+    assert {e.entity_type for e in entities} == {"device", "link", "service", "certificate"}
     assert [(d["platform"], d["version"]) for d in snapshot_devices(data, "bigip")] == [
         ("bigip", sample.SAMPLE_VERSION), ("bigip", sample.SAMPLE_VERSION)
     ]
@@ -105,6 +105,82 @@ def test_add_check_edit_collect_import_and_remove(api, server):
     assert api.delete(path).status_code == 200
     assert api.get(snapshot).status_code == 404 and api.post(f"{path}/validate").status_code == 404
     assert len(api.get(f"/api/inventory/{group}/hosts").json()) == 2
+
+
+def test_appliance_health_and_expiring_virtual_server_certificate_are_scoped(api, server):
+    ref = _add(api)["id"]
+    path = f"/api/sources/{ref}"
+    server.collections[sample.SSL_CERT_PATH] = sample.ssl_certificates(datetime.now(UTC).timestamp())
+    server.collections[sample.LOGICAL_DISK_PATH][0]["vgFree"] = 0
+    server.max_page = 1
+    assert api.post(f"{path}/validate").json()["ok"]
+    result = _build(api, path)
+    assert result["status"] == "completed"
+    assert result["result"]["summary"]["certificates_tracked"] == 3
+    for request in server.requests:
+        if request.url.path in (sample.CLIENT_SSL_PATH, sample.SERVER_SSL_PATH, sample.SSL_CERT_PATH):
+            selected = set(request.url.params["$select"].split(","))
+            assert "fullPath" in selected and not selected.intersection({"key", "passphrase"})
+    metrics = "/api/availability/topology/metrics"
+    params = {"provider": "bigip", "org_ref": ref, "entity_type": "device", "entity_id": "d:invented-chassis-a"}
+    values = api.get(metrics, params=params).json()["values"]
+    history = {v["metric"]: v["samples"][0]["value"] for v in values}
+    assert history["bigip_cpu_pct"] == 26 and history["bigip_disk_pct"] == 100
+    alerts = "/api/monitoring/alerts"
+    disk, = api.get(alerts, params={"metric": "bigip_disk_pct"}).json()
+    assert disk["severity"] == "critical" and "HD1" in disk["message"]
+    url = "/api/monitoring/certificates"
+    listed = [c for c in api.get(url).json()["certificates"] if c["source"] == "bigip"]
+    assert len(listed) == 3 and all(c["read_only"] and c["id"] is None for c in listed)
+    cert = listed[0]
+    assert cert["key"] == f"bigip:{ref}:cert:{sample.CERT_BACKEND}"
+    assert cert["tier"] == "expiring" and cert["days_left"] == 20
+    assert cert["issuer_common_name"] == "Example Issuing CA" and sample.VS_API in cert["location"]
+    subject = {"subject_kind": "certificate", "subject_ref": cert["key"]}
+    warning, = api.get(alerts, params=subject).json()
+    assert warning["metric"] == "topology certificate" and warning["severity"] == "warning"
+    other_group = api.post("/api/inventory", json={"name": "Other devices"}).json()["id"]
+    scoped = user_client(api, "other-operator", features=["monitoring"], read_groups=[other_group])
+    assert scoped.get(metrics, params=params).status_code == 404
+    assert scoped.get(url).json()["certificates"] == []
+    assert scoped.get(alerts, params=subject).json() == []
+    assert warning["host_id"] is None and disk["host_id"] is None
+    devices = api.get(f"{path}/importable-devices").json()["devices"]
+    local = next(d for d in devices if d["ip"] == "192.0.2.11")
+    imported = api.post(f"{path}/import-devices", json={"device_keys": [local["key"]], "new_group_name": "East"}).json()
+    group = imported["group"]["id"]
+    reader = user_client(api, "east-reader", features=["monitoring"], read_groups=[group])
+    assert _build(api, path)["status"] == "completed"
+    matched = next(c for c in reader.get(url).json()["certificates"] if c["key"] == cert["key"])
+    assert matched["host_id"] is not None
+    # The expiry tier hasn't changed. The disk alert was counted again.
+    # Both original alerts must follow the new host, without duplicates.
+    for params_, previous in ((subject, warning), ({"metric": "bigip_disk_pct"}, disk)):
+        (current,) = reader.get(alerts, params=params_).json()
+        assert current["id"] == previous["id"] and current["host_id"] == matched["host_id"]
+        assert scoped.get(alerts, params=params_).json() == []
+    assert scoped.get(url).json()["certificates"] == []
+    assert api.delete(path).status_code == 200
+    assert api.get(url).json()["certificates"] == []
+    assert not api.get(alerts, params={**subject, "state": "unresolved"}).json()
+
+
+@pytest.mark.parametrize("denied", [sample.MEMORY_PATH, sample.CLIENT_SSL_PATH, sample.SSL_CERT_PATH])
+def test_test_login_checks_health_and_certificate_permissions_without_blocking_the_rest(api, server, denied):
+    server.refused.add(denied)
+    path = f"/api/sources/{_add(api)['id']}"
+    assert api.post(f"{path}/validate").json()["reason"] == "permission"
+    result = _build(api, path)
+    assert result["status"] == "partial"
+    data = api.get(f"/api/sources/snapshots/{result['result']['snapshot_id']}/data").json()
+    assert data["summary"]["availability_complete"]
+    assert data["summary"]["certificates_complete"] == (denied == sample.MEMORY_PATH)
+    device = next(n for n in data["nodes"] if n.get("values"))
+    assert device["values"]["bigip_cpu_pct"] == 26
+    if denied == sample.MEMORY_PATH:
+        assert device["values"]["bigip_memory_pct"] is None
+    else:
+        assert "certificates" not in data
 
 
 def test_password_cannot_follow_an_address_or_ca_change(api):

@@ -110,7 +110,7 @@ from netcontrol.integrations.bigip.client import (
     BigIpClient,
     validate_base_url as validate_bigip_base_url,
 )
-from netcontrol.integrations.bigip.collector import collect_bigip, collect_network
+from netcontrol.integrations.bigip.collector import collect_bigip, collect_extras
 from netcontrol.integrations.bigip.normalize import build_snapshot as build_bigip_snapshot
 from netcontrol.integrations.cato.client import (
     DEFAULT_BASE_URL as CATO_BASE_URL,
@@ -1438,7 +1438,8 @@ async def delete_meraki_org_api(org_ref: int, request: Request):
     await db.delete_source_status_read(_provider_of(org), org_ref)
     if _provider_of(org) == PROVIDER_VSPHERE:
         await _virtualization_source_deleted()
-        await _vsphere_values_source_deleted(org_ref)
+    if _provider_of(org) in (PROVIDER_VSPHERE, PROVIDER_BIGIP):
+        await _values_source_deleted(org_ref, _provider_of(org))
     payload_cache.forget(org_ref)
     _topology_changed()
     await _audit(
@@ -1706,10 +1707,10 @@ async def _collect_bigip(org: dict, password: str, progress) -> dict:
     progress({"phase": "signing in"})
     async with await _bigip_client(org, password) as client:
         raw = await collect_bigip(client, lambda label: progress({"phase": label}))
-        # What the map and path trace read beside the pass, unless the pass
-        # ended early on a failure that would only repeat.
-        if raw["parts"]["devices"]["complete"] and not any(p["reason"] == "not_read" for p in raw["parts"].values()):
-            raw["network"] = await collect_network(client, lambda label: progress({"phase": label}))
+        # Optional network, appliance health and certificate reads.
+        if raw["parts"]["devices"]["complete"] and not raw["stopped"]:
+            raw.update(await collect_extras(client, lambda label: progress({"phase": label})))
+            raw["stats"] = dict(client.stats)
     # The collector keeps optional failures as warnings. Without the device
     # list there is no usable inventory: keep the last good snapshot instead.
     devices = raw["parts"]["devices"]
@@ -1893,29 +1894,36 @@ async def _virtualization_changed(org: dict, snapshot: dict) -> None:
         LOGGER.warning("vsphere: virtual machine sync failed for source %s", org.get("id"), exc_info=True)
 
 
-async def _vsphere_values_changed(org: dict, snapshot: dict) -> None:
-    """A vSphere collection was stored and its availability recorded: store
-    the CPU, memory, storage, disk latency and traffic values it read and
-    judge the alerts on them (``netcontrol.routes.entity_values``).
-    Best-effort; never raises."""
+async def _values_changed(org: dict, snapshot: dict) -> None:
+    """Judge measured values after the availability tracker knows the entities."""
+    provider = _provider_of(org)
     try:
-        from netcontrol.routes.entity_values import record_vsphere_values
+        from netcontrol.routes.entity_values import record_bigip_values, record_vsphere_values
 
-        await record_vsphere_values(int(org["id"]), snapshot)
+        record = record_bigip_values if provider == PROVIDER_BIGIP else record_vsphere_values
+        await record(int(org["id"]), snapshot)
     except Exception:  # noqa: BLE001 - the collection is already stored
-        LOGGER.warning("vsphere: measured values not recorded for source %s", org.get("id"), exc_info=True)
+        LOGGER.warning("%s: measured values not recorded for source %s", provider, org.get("id"), exc_info=True)
 
 
-async def _vsphere_values_source_deleted(org_ref: int) -> None:
-    """A vSphere source was deleted: close the alerts on its measured
-    values, which no collection would judge again. Best-effort; never
-    raises."""
+async def _values_source_deleted(org_ref: int, provider: str) -> None:
+    """A vSphere source (or a BIG-IP one, ``provider``) was deleted: close
+    the alerts on its measured values, which no collection would judge
+    again. Best-effort; never raises."""
     try:
         from netcontrol.routes.entity_values import close_source_alerts
 
-        await close_source_alerts(org_ref)
+        await close_source_alerts(org_ref, provider)
+        if provider == PROVIDER_BIGIP:
+            from netcontrol.routes.topology_availability import finish_removal
+
+            # A deleted source will never report the virtual servers again.
+            result = await db.apply_topology_entity_states(
+                provider, org_ref, [], clean_types=("device", "link", "service", "certificate")
+            )
+            await finish_removal(result["removed"])
     except Exception:  # noqa: BLE001 - the source is already deleted
-        LOGGER.warning("vsphere: alerts of deleted source %s not closed", org_ref, exc_info=True)
+        LOGGER.warning("%s: alerts of deleted source %s not closed", provider, org_ref, exc_info=True)
 
 
 async def _note_vsphere_inventory_hosts(snapshot: dict) -> None:
@@ -1962,6 +1970,10 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
     # earlier collections saw are carried forward (``remote_users``).
     previous = await latest_snapshot_of(org["id"])
     apply_user_directory(snapshot, previous[1] if previous else None, now=datetime.now(UTC))
+    if _provider_of(org) == PROVIDER_BIGIP:
+        from netcontrol.routes.topology_availability import check_bigip_attachments
+
+        await check_bigip_attachments(org["id"], snapshot)
     if _provider_of(org) == PROVIDER_VSPHERE:
         await _note_vsphere_inventory_hosts(snapshot)
     # Tunnel traffic rates since the last reading of each tunnel's counters.
@@ -1980,8 +1992,9 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
     await _availability_changed(_provider_of(org), org["id"], snapshot, f"snapshot:{snapshot_id}")
     if _provider_of(org) == PROVIDER_MERAKI:
         _floor_plans_changed(org)
+    if _provider_of(org) in (PROVIDER_VSPHERE, PROVIDER_BIGIP):
+        await _values_changed(org, snapshot)
     if _provider_of(org) == PROVIDER_VSPHERE:
-        await _vsphere_values_changed(org, snapshot)
         await _virtualization_changed(org, snapshot)
     return {
         "snapshot_id": snapshot_id,

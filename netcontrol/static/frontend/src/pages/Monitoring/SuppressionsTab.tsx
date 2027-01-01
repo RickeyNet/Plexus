@@ -31,6 +31,7 @@ import { canWriteFeature } from '@/lib/tabGating';
 
 import { INACTIVE_OPACITY, suppressionStatus } from './helpers';
 import { INTERFACE_METRIC_OPTIONS } from './interfaceRules';
+import { BIGIP_METRIC_OPTIONS } from './bigipMetrics';
 import { HYPERV_METRIC_OPTIONS } from './hypervMetrics';
 import { VSPHERE_METRIC_OPTIONS } from './vsphereMetrics';
 import { ScopeLabel } from './ScopeLabel';
@@ -346,6 +347,7 @@ export function CreateSuppressionModal({
             {/* A vSphere source's built-in alerts and rule alerts carry the metric they watch. */}
             {VSPHERE_METRIC_OPTIONS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             {HYPERV_METRIC_OPTIONS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            {BIGIP_METRIC_OPTIONS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             <option value="ups_on_battery">UPS On Battery</option>
             <option value="ups_battery">UPS Battery</option>
             <option value="ups_output">UPS Output Off / Bypass</option>

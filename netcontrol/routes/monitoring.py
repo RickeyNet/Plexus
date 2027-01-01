@@ -78,7 +78,7 @@ from netcontrol.drivers import supports_cli
 from netcontrol.executors import run_long_blocking
 from netcontrol.integrations.apc import snmp as apc_snmp
 from netcontrol.integrations.availability import ENTITY_TYPES as TOPOLOGY_ENTITY_TYPES
-from netcontrol.integrations.bigip import availability as bigip_availability
+from netcontrol.integrations.bigip import availability as bigip_availability, metrics as bigip_metrics
 from netcontrol.integrations.cato import snmp as cato_snmp
 from netcontrol.integrations.hyperv import metrics as hyperv_metrics
 from netcontrol.integrations.opnsense import health as opnsense_health
@@ -1232,9 +1232,10 @@ def _is_rule_metric(metric: str) -> bool:
         )
         or interface_rules.is_interface_metric(metric)
         or custom_oids.is_custom_metric(metric)
-        # Read by a vSphere collection or a Hyper-V server's report, not a poll (``entity_values``).
+        # Read by a vSphere or BIG-IP collection or a Hyper-V server's report, not a poll (``entity_values``).
         or vsphere_metrics.is_metric(metric)
         or hyperv_metrics.is_metric(metric)
+        or bigip_metrics.is_metric(metric)
     )
 
 
@@ -1966,8 +1967,12 @@ async def _evaluate_alerts_for_poll(
         applicable.add(rule_id)
         if rule["metric"] in interface_rules.CAPACITY_METRICS:
             continue  # judged once a day (netcontrol/capacity_alerts.py), its alerts stay
-        if vsphere_metrics.is_metric(rule["metric"]) or hyperv_metrics.is_metric(rule["metric"]):
-            # Judged at each vSphere collection and each pass over the Hyper-V reports
+        if (
+            vsphere_metrics.is_metric(rule["metric"])
+            or hyperv_metrics.is_metric(rule["metric"])
+            or bigip_metrics.is_metric(rule["metric"])
+        ):
+            # Judged at each vSphere or BIG-IP collection and each pass over the Hyper-V reports
             # (netcontrol/routes/entity_values.py): no poll reads it, so a no-data rule
             # must not fire here.
             continue
@@ -3903,9 +3908,9 @@ _ALERT_GROUP_BY_PATTERN = rf"^({'|'.join(db.ALERT_GROUP_BYS)})?$"
 _ALERT_GROUP_KEY_MAX = 200
 _ALERT_SUBJECT_PATTERN = rf"^({'|'.join((*db.ALERT_SUBJECT_KINDS, 'ap', 'certificate', 'source'))})?$"
 # A checked or manual certificate's key (``scan:12``, ``manual:3``) or id;
-# an OPNsense one's (``opnsense:<org_ref>:<entity id>``).
+# an OPNsense or BIG-IP one's (``opnsense:<org_ref>:<entity id>``, ``bigip:...``).
 _CERT_ID_KEY_RE = re.compile(r"^(?:(?:scan|manual):)?(\d{1,18})$")
-_CERT_OPNSENSE_KEY_RE = re.compile(r"^opnsense:(-?\d{1,10}):(.+)$")
+_CERT_TRACKED_KEY_RE = re.compile(r"^(opnsense|bigip):(-?\d{1,10}):(.+)$")
 _ENTITY_NOT_FOUND = "No such tracked entity"
 _MUTE_NOT_FOUND = "Mute not found"
 
@@ -4469,7 +4474,7 @@ async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
     by its subject (``subject_kind``, ``subject_ref``); an access point
     (``ap``, its id) by its alerts' keys (``wireless_health.ap_alert_keys``);
     a certificate (``certificate``, its key or id) by its alerts' key
-    (``tlscert:<id>``), an OPNsense one as the entity it is; a source
+    (``tlscert:<id>``), an OPNsense or BIG-IP one as the entity it is; a source
     (``source``, ``<provider>:<org_ref>``: the availability alerts of
     everything it reports, a down summary's link). A subject that
     is not found matches nothing. The object scope of the list still
@@ -4485,8 +4490,9 @@ async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
     if kind == "certificate":
         if found := _CERT_ID_KEY_RE.match(ref):
             return {"dedup_key": cert_inventory.alert_key_prefix(int(found.group(1)))}
-        if found := _CERT_OPNSENSE_KEY_RE.match(ref):
-            return {"subject_kind": "entity", "subject_ref": f"opnsense:{found.group(1)}:certificate:{found.group(2)}"}
+        if found := _CERT_TRACKED_KEY_RE.match(ref):
+            provider, org, entity = found.groups()
+            return {"subject_kind": "entity", "subject_ref": f"{provider}:{org}:certificate:{entity}"}
         return {"dedup_keys": []}
     if kind == "source":
         # No regular expression: CodeQL flags one run on the caller's value.
@@ -7123,7 +7129,9 @@ async def topology_availability_metrics_api(
     and the window means. ``values``: what a source measures of the entity
     by metric name (a vSphere host's, virtual machine's or datastore's CPU,
     memory, storage, disk latency and traffic; a Hyper-V server's or virtual
-    machine's CPU and memory; a BIG-IP service's connections), one entry per metric with
+    machine's CPU and memory; a BIG-IP service's connections and a BIG-IP
+    appliance's CPU, memory, disk, power supply, fan, temperature and
+    interface readings), one entry per metric with
     its ``label`` and ``unit``, its raw ``samples`` (a ``value`` of null:
     the collection at that time did not read it, a gap) and its ``daily``
     rollups."""
@@ -7134,7 +7142,9 @@ async def topology_availability_metrics_api(
     stored = await db.get_topology_entity_value_history(provider, org_ref, entity_type, entity_id, days, limit=limit)
     history["values"] = [
         {"metric": metric, "label": described.label, "unit": described.unit, **stored[metric]}
-        for metric, described in (vsphere_metrics.METRICS | hyperv_metrics.METRICS | bigip_availability.METRICS).items()
+        for metric, described in (
+            vsphere_metrics.METRICS | hyperv_metrics.METRICS | bigip_availability.METRICS | bigip_metrics.METRICS
+        ).items()
         if metric in stored
     ]
     return history

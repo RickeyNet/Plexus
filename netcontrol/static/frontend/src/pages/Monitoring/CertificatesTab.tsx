@@ -24,8 +24,8 @@ import {
 import { ManualCertificateModal } from './ManualCertificateModal';
 
 // Monitoring -> Devices -> Certificates: every certificate Plexus knows of, the
-// checked ones of inventory hosts, manual entries and the OPNsense
-// firewalls' own, fewest days left first. The filter and search live in the
+// checked ones of inventory hosts, manual entries, the OPNsense
+// firewalls' own and those BIG-IP virtual servers present, fewest days left first. The filter and search live in the
 // URL, and a certificate's detail is `?cert=<key>`, so Back returns to the
 // same list.
 export function CertificatesTab() {
@@ -48,7 +48,7 @@ export function CertificatesTab() {
         <p className="text-muted" style={{ margin: 0, fontSize: 'var(--text-sm)', flex: '1 1 20rem' }}>
           The TLS certificate each inventory host presents on its management ports, read on a schedule
           {query.data ? ` (warning ${query.data.warning_days} days, critical ${query.data.critical_days} days before the end)` : ''},
-          with manual entries for certificates no check reaches and the certificates OPNsense firewalls report.
+          with manual entries for certificates no check reaches and the certificates OPNsense firewalls and BIG-IP virtual servers report.
         </p>
         {canWrite && <button className="btn btn-primary" onClick={() => setAdding(true)}>+ Add entry</button>}
       </div>

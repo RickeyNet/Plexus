@@ -4,9 +4,14 @@ Design: ``docs/superpowers/specs/2026-12-31-f5-big-ip-integration-design.md``
 ("The calls", rows 3 to 10, 12, 13 and 19; "Large installs"). It reads the
 devices, the high availability state (device groups, traffic groups, and the
 failover and configuration sync status), the virtual servers and the pools
-with their members, part by part and page by page. ``collect_network``
+with their members, part by part and page by page. ``collect_extras``
 reads, apart from a pass, what the topology map and path trace need (rows
-14 and 16 and the static routes).
+14 and 16 and the static routes), the appliance's own
+health (CPU, memory, logical disks, the chassis' fans, power supplies and
+temperature sensors, the interfaces) and the
+certificates and the SSL profiles that name them (rows 17 and 18). None of
+the three is a part of a pass: a device or an account that refuses one keeps
+its availability readings complete.
 
 A partial read proves nothing about the rest
 --------------------------------------------
@@ -40,6 +45,7 @@ from urllib.parse import unquote, urlsplit
 
 from netcontrol.integrations.bigip.client import (
     DEFAULT_PAGE_SIZE,
+    KIND_INCOMPLETE,
     KIND_NOT_FOUND,
     BigIpApiError,
     BigIpClient,
@@ -135,6 +141,23 @@ VOLUME_FIELDS = ("name", "active", "product", "version", "build", "basebuild", "
 SELF_IP_FIELDS = (*_NAMES, "address", "vlan", "floating", "trafficGroup")
 ROUTE_FIELDS = (*_NAMES, "network", "gw", "tmInterface", "blackhole", "pool")
 SNAT_POOL_FIELDS = (*_NAMES, "members")
+LOGICAL_DISK_FIELDS = ("name", "mode", "size", "vgFree", "vgInUse", "vgReserved")
+# The names of the certificates a profile presents, never a key or a passphrase.
+SSL_PROFILE_FIELDS = (*_NAMES, "defaultsFrom", "cert", "chain")
+CERT_KEY_CHAIN_FIELDS = ("name", "cert", "chain")
+CERTIFICATE_FIELDS = (
+    *_NAMES,
+    "subject",
+    "issuer",
+    "subjectAlternativeName",
+    "serialNumber",
+    "fingerprint",
+    "expirationDate",
+    "expirationString",
+    "isBundle",
+    "keyType",
+    "certificateKeySize",
+)
 
 _EXPAND = {"expandSubcollections": "true"}
 
@@ -149,10 +172,14 @@ def _children(item: dict[str, Any], reference: str, fields: tuple[str, ...]) -> 
     the like), each reduced to ``fields``; ``None`` when the device sent the
     link without the children, so they are unknown, not absent."""
     found = item.get(reference)
-    items = found.get("items") if isinstance(found, dict) else None
-    if not isinstance(items, list):
+    if not isinstance(found, dict):
         return None
-    return [pick(child, fields) for child in items if isinstance(child, dict)]
+    items = found.get("items")
+    if not isinstance(items, list) or any(not isinstance(child, dict) for child in items):
+        return None
+    if found.get("nextLink") or str(found.get("totalItems", len(items))) != str(len(items)):
+        return None
+    return [pick(child, fields) for child in items]
 
 
 def _device(item: dict[str, Any]) -> dict[str, Any]:
@@ -211,6 +238,30 @@ def _route(item: dict[str, Any]) -> dict[str, Any]:
 
 def _snat_pool(item: dict[str, Any]) -> dict[str, Any]:
     return pick(item, SNAT_POOL_FIELDS)
+
+
+def _logical_disk(item: dict[str, Any]) -> dict[str, Any]:
+    return pick(item, LOGICAL_DISK_FIELDS)
+
+
+def _ssl_profile(item: dict[str, Any]) -> dict[str, Any]:
+    def references(row: dict, fields: tuple[str, ...]) -> dict[str, Any]:
+        kept = pick(row, fields)
+        if any(value is not None and not isinstance(value, str) for value in kept.values()):
+            raise BigIpApiError("Incomplete BIG-IP SSL profile", kind=KIND_INCOMPLETE)
+        return kept
+
+    kept = references(item, SSL_PROFILE_FIELDS)
+    chain = item.get("certKeyChain")
+    if chain is not None:
+        if not isinstance(chain, list) or any(not isinstance(entry, dict) for entry in chain):
+            raise BigIpApiError("Incomplete BIG-IP SSL profile", kind=KIND_INCOMPLETE)
+        kept["certKeyChain"] = [references(entry, CERT_KEY_CHAIN_FIELDS) for entry in chain]
+    return kept
+
+
+def _certificate(item: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in pick(item, CERTIFICATE_FIELDS).items() if isinstance(v, (str, int, float))}
 
 
 # ── Statistics ───────────────────────────────────────────────────────────────
@@ -342,6 +393,50 @@ NETWORK_READS: tuple[Read, ...] = (
     Read("routes", SECTION_NETWORK, "routes", ("/mgmt/tm/net/route",), _route),
     Read("snat_pools", SECTION_NETWORK, "SNAT pools", ("/mgmt/tm/ltm/snatpool",), _snat_pool),
 )
+
+
+# The appliance's own health. Status reads keep every field as the device
+# names it (``statistics_tree``); ``bigip.metrics`` reads them.
+SECTION_HEALTH = "health"
+HEALTH_READS: tuple[Read, ...] = (
+    Read("cpu", SECTION_HEALTH, "CPU use", ("/mgmt/tm/sys/cpu",)),
+    Read("memory", SECTION_HEALTH, "memory use", ("/mgmt/tm/sys/memory",)),
+    Read("hardware", SECTION_HEALTH, "fans, power supplies and temperatures", ("/mgmt/tm/sys/hardware",)),
+    Read("logical_disks", SECTION_HEALTH, "logical disks", ("/mgmt/tm/sys/disk/logical-disk",), _logical_disk),
+    Read("interface_status", SECTION_HEALTH, "interface status", ("/mgmt/tm/net/interface/stats",)),
+)
+
+# Design rows 17 and 18: the profiles say which certificates a virtual
+# server presents, the certificate files when each ends.
+SECTION_CERTIFICATES = "certificates"
+CERTIFICATE_READS: tuple[Read, ...] = (
+    Read(
+        "client_ssl_profiles",
+        SECTION_CERTIFICATES,
+        "client SSL profiles",
+        ("/mgmt/tm/ltm/profile/client-ssl",),
+        _ssl_profile,
+        select=(*SSL_PROFILE_FIELDS, "certKeyChain"),
+    ),
+    Read(
+        "server_ssl_profiles",
+        SECTION_CERTIFICATES,
+        "server SSL profiles",
+        ("/mgmt/tm/ltm/profile/server-ssl",),
+        _ssl_profile,
+        select=SSL_PROFILE_FIELDS,
+    ),
+    Read(
+        "ssl_certificates",
+        SECTION_CERTIFICATES,
+        "certificates",
+        ("/mgmt/tm/sys/file/ssl-cert",),
+        _certificate,
+        select=CERTIFICATE_FIELDS,
+    ),
+)
+# Every read made beside a pass, for the warnings of a collection.
+EXTRA_READS: tuple[Read, ...] = (*NETWORK_READS, *HEALTH_READS, *CERTIFICATE_READS)
 
 
 def _now() -> str:
@@ -491,25 +586,26 @@ async def collect_bigip(
         **data,
         "parts": parts,
         "sections": sections,
+        "stopped": bool(stopped),
         "complete": not stopped and all(section["complete"] for section in sections.values()),
         "errors": errors,
         "stats": dict(client.stats),
     }
 
 
-async def collect_network(
+async def collect_extras(
     client: BigIpClient,
     progress: Callable[[str], None] | None = None,
     *,
+    reads: tuple[Read, ...] = EXTRA_READS,
     page_size: int | None = None,
 ) -> dict[str, Any]:
-    """The ``NETWORK_READS`` of the BIG-IP behind ``client``, after a pass
-    (``collect_bigip``) on the same sign-in. Never raises: each read is a
-    list, or ``None`` when it failed, with its outcome under ``parts`` as a
-    pass reports it. A failure that would repeat ends the reads."""
-    found: dict[str, Any] = {"parts": {}}
+    """Optional reads on the same sign-in, grouped by section. A failure
+    that would repeat stops the remaining sections as well."""
+    sections: dict[str, Any] = {}
     stopped = ""
-    for read in NETWORK_READS:
+    for read in reads:
+        found = sections.setdefault(read.section, {"parts": {}, "read_at": _now()})
         part = _new_part()
         found["parts"][read.key] = part
         found[read.key] = None
@@ -527,4 +623,15 @@ async def collect_network(
             continue
         found[read.key] = items
         part.update(complete=True, items=count, pages=pages)
-    return found
+    return sections
+
+
+async def collect_network(
+    client: BigIpClient,
+    progress: Callable[[str], None] | None = None,
+    *,
+    page_size: int | None = None,
+) -> dict[str, Any]:
+    """Read the network alone for map and path trace consumers."""
+    sections = await collect_extras(client, progress, reads=NETWORK_READS, page_size=page_size)
+    return sections[SECTION_NETWORK]

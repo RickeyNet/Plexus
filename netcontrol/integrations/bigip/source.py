@@ -7,6 +7,7 @@ from typing import Any
 from netcontrol.integrations.bigip import client as api
 from netcontrol.integrations.bigip.collector import (
     DEVICES_READ,
+    EXTRA_READS,
     MIN_VERSION,
     READS,
     Read,
@@ -79,12 +80,12 @@ async def check_access(client: api.BigIpClient, expected: str) -> dict:
 
     device = await reporting_device(read_config)
     check_device(device, expected)
-    for read in READS:
+    for read in (*READS, *EXTRA_READS):
         if read is DEVICES_READ:
             continue
         for path in read.paths:
             try:
-                await client.check_read(path)
+                await client.check_read(path, select=read.select)
                 break
             except api.BigIpApiError as exc:
                 # Some releases lack a status call. A collection reports that

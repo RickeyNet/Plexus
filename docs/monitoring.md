@@ -2969,7 +2969,8 @@ not missing from Monitoring. **Availability and SLA.** **Devices** and
 measured figures with the targets set under **Configure > SLA Targets**.
 For [F5 BIG-IP](f5-big-ip.md#availability-and-sla), **Integrations** includes
 devices, traffic groups, configuration sync, virtual servers, pools and
-members. Open a service for its traffic and connection history.
+members and certificates. Open a service for its traffic and connection
+history or the reporting device for its [health readings](f5-big-ip.md#appliance-health).
 
 ### From a list to the device and why it is flagged
 
@@ -4721,7 +4722,8 @@ each host presents on its management ports (443 by default, more per group
 and per host), read by a scheduled TLS handshake (daily by default, nothing
 sent after the handshake, self-signed certificates read without
 verification), manual entries for certificates no check reaches, and the
-OPNsense firewalls' own certificates (read only). It is sorted by days
+certificates reported by OPNsense firewalls and
+[BIG-IP virtual servers](f5-big-ip.md#virtual-server-certificates) (read only). It is sorted by days
 left, with filters for expiring, expired, self-signed and weak
 certificates, and each certificate opens with its chain and the
 certificates it replaced. The server alerts `cert_expiry` (warning within 30

@@ -20,7 +20,7 @@ _DEVICE = {"active": "online", "standby": "online", "forcedoffline": "alerting",
 _SYNC = {
     "insync": "online", "standalone": "online", "syncing": "online",
     "awaitinginitialsync": "alerting", "changespending": "alerting", "notalldevicessynced": "alerting",
-    "syncfailure": "alerting", "disconnected": "alerting",
+    "syncfailure": "alerting", "disconnected": "alerting", "outofsync": "alerting",
 }
 _HEALTH = {"available": "online", "unavailable": "alerting", "offline": "offline"}
 _DISABLED = {"disabled", "disabledbyparent", "parentdisabled", "userdisabled", "forcedoffline", "userdown"}

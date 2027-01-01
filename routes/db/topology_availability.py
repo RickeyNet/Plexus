@@ -39,7 +39,7 @@ from routes.db.host_dependencies import parse_behind
 from routes.db.inventory import group_ids_condition
 from routes.db.like import like_prefix, search_clause
 from routes.db.metrics import time_weighted_uptime
-from routes.db.monitoring import record_target_statuses
+from routes.db.monitoring import _OPEN_OR_HELD_SQL, record_target_statuses
 from routes.db.site_wan_links import delete_orphaned_site_wan_links
 from routes.db.topology_rules import list_topology_monitoring_rules, topology_rule_matches
 
@@ -680,8 +680,8 @@ async def apply_topology_entity_states(
     entity-scope mute and no transition, when its type is in ``clean_types``
     (the collection proves it is gone; see ``clean_entity_types``); otherwise
     it turns ``unknown`` and is flagged ``missing``. With ``preserve_unseen``
-    an incomplete collection leaves unseen rows and their last-seen times
-    alone, but can still add entities that were read. Returns ``{"tracked",
+    an incomplete collection leaves unseen rows of types outside ``clean_types``
+    and their last-seen times alone. Returns ``{"tracked",
     "new", "missing", "removed", "transitions", "alerts", "recoveries"}``:
     ``removed`` are the deleted state rows as they were, ``alerts`` the
     transitions that need an alert (to ``degraded`` or ``down``, worse than
@@ -795,12 +795,12 @@ async def apply_topology_entity_states(
         missing: list[tuple] = []
         removed: list[dict] = []
         for key, row in stored.items():
-            if key in seen or status_read or preserve_unseen:
+            if key in seen or status_read:
                 continue
             if row["entity_type"] in clean:
                 removed.append(row)
                 continue
-            if row.get("missing"):
+            if preserve_unseen or row.get("missing"):
                 continue
             since = row.get("state_since") or now
             alert_state = str(row.get("alert_state") or "")
@@ -842,6 +842,20 @@ async def apply_topology_entity_states(
                 missing,
             )
         await _delete_state_rows(db, removed)
+        if provider == "bigip" and not status_read and entities:
+            # An import can change visibility without a transition or a
+            # new alert occurrence. Move only active alerts on this exact
+            # source and entity, in the same transaction as the new match.
+            await db.execute(
+                f"""UPDATE monitoring_alerts AS a SET host_id = s.host_id
+                    FROM topology_entity_state AS s
+                    WHERE s.provider = ? AND s.org_ref = ?
+                      AND a.subject_kind = 'entity'
+                      AND a.subject_ref = ? || s.entity_type || ':' || s.entity_id
+                      AND a.host_id IS DISTINCT FROM s.host_id
+                      AND {_OPEN_OR_HELD_SQL}""",  # nosec B608 - constant alert state predicate
+                (provider, org_ref, f"{provider}:{org_ref}:"),
+            )
         if transitions:
             await db.executemany(
                 """INSERT INTO topology_availability_transitions
