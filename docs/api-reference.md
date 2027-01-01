@@ -638,7 +638,7 @@ Administrators manage [Linux](linux-server-monitoring.md) and [Windows](windows-
 |---|---|---|
 | GET | `/api/admin/server-agents?after=0` | Up to 100 enrolled hosts, heartbeat and posture times, reported distribution and release, and the next cursor. |
 | GET | `/api/admin/server-agents/windows/installer.zip` | Windows installer scripts matching this Plexus release. Sign before use. |
-| GET | `/api/admin/server-agents/{host_id}` | Latest health and posture reports and, under `virtualization`, what the server last reported as a Hyper-V server (`null` when it sent no such report): `status` (`ok`, `absent` without the role, `failed`), the count of machines, the virtual disks, the virtual switches, the failover cluster and what the sync did with it; 404 when not enrolled. |
+| GET | `/api/admin/server-agents/{host_id}` | Latest health and posture reports and, under `virtualization`, what the server last reported as a Hyper-V server (`null` when it sent no such report): `status` (`ok`, `absent` without the role, `failed`), the count of machines, the virtual disks, the virtual switches, the failover cluster and what the sync did with it. When the host is not enrolled, returns 404 by default or 200 with `null` if you send the header `X-Optional-Enrollment: true`. |
 | POST | `/api/admin/server-agents/{host_id}` | Enroll an inventory host; 409 if already enrolled. |
 | POST | `/api/admin/server-agents/{host_id}/token` | Replace the current token immediately. |
 | DELETE | `/api/admin/server-agents/{host_id}` | Revoke the token and delete the enrollment and latest reports. |

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Opening a device’s **Overview** as an administrator no longer logs a 404 when the device has no server agent. Enrolled devices still show their readings.
 - Fixed: [Windows Server](docs/windows-server-monitoring.md) health reports continue when Plexus rejects a report with log events. The service retries once without events and keeps them for the next run.
 - Fixed: [Windows Server](docs/windows-server-monitoring.md) health reports now include the update revision when available, so they show the same exact build as security posture reports.
 - Fixed: [Windows Server vulnerability checks](docs/os-cve-feeds.md#windows-server) now use the previous three months of findings through the 14th if Microsoft publishes updates for other products before its Windows fixes.
