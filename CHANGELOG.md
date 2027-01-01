@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: The [workflow run list](docs/workflows.md) now counts only runs you can see toward its limit. Before, newer runs you could not see could leave the list short or empty.
 - Fixed: Simultaneous [workflow starts](docs/workflows.md) now respect the limits of five unfinished runs per workflow and 50 in total. Before, two starts could both take the last slot.
 - Security: [Workflow runs](docs/workflows.md#who-can-do-what) now show a saved job's name and ID only to people who can use it. Before, anyone who could read the run could see both.
 - Upgrade guidance: This applies to existing runs as soon as you refresh the page. Steps stay visible even when the saved job is no longer shared with you.

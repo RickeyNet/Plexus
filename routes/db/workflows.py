@@ -525,15 +525,39 @@ def _decode_step(row: dict) -> dict:
     return row
 
 
-async def list_workflow_runs(*, workflow_id: int | None = None, limit: int = 200) -> list[dict]:
-    """The newest runs first (``workflow_id``: of that workflow only), at
-    most ``limit``, each as ``get_workflow_run`` answers it. Who may see a
-    run is the caller's to check."""
-    condition, params = ("WHERE workflow_id = ?", [int(workflow_id)]) if workflow_id is not None else ("", [])
+async def list_workflow_runs(
+    *,
+    workflow_id: int | None = None,
+    limit: int = 200,
+    user_id: int | None = None,
+    access_group_ids: Iterable[int] = (),
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """Newest visible runs first. Apply the run detail rule (``_may_see``)
+    before the limit: starter or workflow access, and every host readable.
+    ``user_id`` None skips sharing checks; ``group_ids`` None skips host checks."""
+    conditions = []
+    params: list[int] = []
+    if workflow_id is not None:
+        conditions.append("r.workflow_id = ?")
+        params.append(int(workflow_id))
+    if user_id is not None:
+        access_sql, access_params = _access(user_id, access_group_ids)
+        conditions.append(
+            "(r.started_by_id = ? OR EXISTS (SELECT 1 FROM workflows w "  # nosec B608 - fixed access clauses
+            f"WHERE w.id = r.workflow_id AND {access_sql}))"
+        )
+        params.extend((user_id, *access_params))
+    host_sql, host_params = _jobs.host_ids_json_condition("r.host_ids", group_ids)
+    if host_sql:
+        # Even a caller with no readable groups can see a run with no hosts.
+        conditions.append(f"(COALESCE(r.host_ids, '') IN ('', '[]', 'null') OR {host_sql})")
+        params.extend(host_params)
+    where = " WHERE " + " AND ".join(conditions) if conditions else ""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            f"SELECT * FROM workflow_runs {condition} ORDER BY id DESC LIMIT ?",  # nosec B608 - fixed condition
+            f"SELECT r.* FROM workflow_runs r{where} ORDER BY r.id DESC LIMIT ?",  # nosec B608 - fixed clauses, values bound
             (*params, max(1, int(limit))),
         )
         return [run for run in (_decode_run(r) for r in rows_to_list(await cursor.fetchall())) if run]

@@ -830,6 +830,32 @@ def test_only_the_starter_or_an_admin_acts_on_a_run_and_others_see_it_by_the_wor
     assert _stored(run_id)["state"] == "running"
 
 
+def test_run_limit_counts_only_runs_the_caller_can_see(env):
+    edge_host = _run(db.add_host(env["g2"], "we-edge1", "192.0.2.73", address_confirmed=True))
+    shared = _workflow(env, [_job(env, "first")], [], visibility="everyone", exclusive=False)
+    private = _workflow(env, [_job(env, "first")], [], name="Private")
+
+    def run_for(workflow_id, *hosts):
+        return _run(
+            db.create_workflow_run(
+                workflow_id,
+                started_by_id=env["owner_id"],
+                started_by=OWNER,
+                steps=[{"step_key": "first", "kind": "job", "host_ids": hosts}],
+            )
+        )
+
+    visible = run_for(shared, edge_host)
+    mixed = run_for(shared, edge_host, env["h1"])
+    hidden = run_for(private, edge_host)
+    # Two newer runs exceed the limit: one has an unreadable host, one is private.
+    response = env["edge_only"].get(f"{RUNS}?limit=1")
+    assert response.status_code == 200, response.text
+    assert [run["id"] for run in response.json()] == [visible]
+    assert [run["id"] for run in env["mate"].get(f"{RUNS}?workflow_id={shared}&limit=1").json()] == [mixed]
+    assert [run["id"] for run in env["owner"].get(f"{RUNS}?limit=1").json()] == [hidden]
+
+
 def test_a_shared_run_shows_only_saved_jobs_the_viewer_can_still_use(env):
     run_id = _started(
         env,

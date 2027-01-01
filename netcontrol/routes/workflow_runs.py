@@ -672,12 +672,15 @@ async def list_workflow_runs(
 ):
     """The runs the caller may see, newest first."""
     caller = await _caller(request)
-    workflows: dict[int, dict | None] = {}
-    return [
-        _describe_run(run, caller)
-        for run in await db.list_workflow_runs(workflow_id=workflow_id, limit=limit)
-        if await _may_see(request, run, caller, workflows)
-    ]
+    scope = await request_scope(request)
+    runs = await db.list_workflow_runs(
+        workflow_id=workflow_id,
+        limit=limit,
+        user_id=None if caller.admin else caller.user_id,
+        access_group_ids=caller.access_groups,
+        group_ids=None if scope.unrestricted else scope.read_groups,
+    )
+    return [_describe_run(run, caller) for run in runs]
 
 
 @router.get("/api/workflow-runs/approvals")
