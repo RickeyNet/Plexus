@@ -4,7 +4,7 @@
 # Base images are pinned to the multi-arch index digest (the release build is
 # multi-platform), so a re-pushed tag cannot change what is built. Dependabot
 # (.github/dependabot.yml, docker ecosystem) proposes digest bumps.
-FROM node:26-alpine@sha256:454d0b047f8c94058fee4e5c4c05c6ff84eb61989321c334cbb6f343f295a9eb AS frontend-build
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend-build
 # Same layout as the repository: the bundle imports the stylesheet, fonts and
 # images from netcontrol/static/{css,fonts,img} by relative path.
 WORKDIR /src/netcontrol/static/frontend
