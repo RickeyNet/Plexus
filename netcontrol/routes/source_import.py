@@ -120,6 +120,14 @@ async def importable_devices_api(org_ref: int):
     the inventory already and what Plexus can do with it."""
     org, meta, found = await _candidates(org_ref)
     provider = provider_key(meraki_topology._provider_of(org))
+    # Only Sockets in source mode can be selected again. Use the inventory's
+    # effective mode, including inherited settings and standing Off rules.
+    sockets = [d["existing"] for d in found["devices"] if d["existing"] and d["device_type"] == CATO_SOCKET_DEVICE_TYPE]
+    if sockets:
+        hosts = await db.get_monitoring_mode_hosts(host_ids={s["host_id"] for s in sockets})
+        modes = {h["host_id"]: monitored_hosts.describe(h)["effective_monitoring_mode"] for h in hosts}
+        for socket in sockets:
+            socket["effective_monitoring_mode"] = modes.get(socket["host_id"])
     return {
         "org_ref": org_ref,
         "org_name": org["name"],
@@ -140,9 +148,9 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
     """Add the chosen devices of the source's latest collection to an
     inventory group (created when asked), optionally assign the group an
     SNMP profile and give it a daily backup policy. Devices already in the
-    inventory are skipped and reported and keep their address, group and poll
-    mode; one with no source link is linked to its source device, and a Cato
-    Socket among them gets the Cato Socket device type."""
+    inventory keep their address and group. A missing source link is filled
+    in, and a Cato Socket gets its device type and switches from source
+    monitoring to full polling."""
     session = _get_session(request)
     org, meta, found = await _candidates(org_ref)
     if meta is None:
@@ -341,7 +349,7 @@ async def _mark_cato_sockets(host_ids: list[int]) -> list[dict]:
         host = current.get(host_id)
         if host is None:
             continue
-        mode, _ = monitoring_mode.effective_mode(host.get("host_monitoring_mode"), host.get("group_monitoring_mode"))
+        mode = monitored_hosts.describe(host)["effective_monitoring_mode"]
         retype = host.get("device_type") != CATO_SOCKET_DEVICE_TYPE
         from_source = mode == monitoring_mode.MODE_SOURCE
         if not retype and not from_source:

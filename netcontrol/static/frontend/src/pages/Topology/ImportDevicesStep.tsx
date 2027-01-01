@@ -31,6 +31,7 @@ import { errorText } from "./helpers";
 import {
   backupCapableCount,
   buildImportRequest,
+  canImportDevice,
   capabilityText,
   defaultSelection,
   describeImportResult,
@@ -136,7 +137,11 @@ function DeviceRow({
           deviceTypeLabel(device.device_type)
         )}
       </td>
-      <td>{capabilityText(device)}</td>
+      <td>
+        {device.existing && canImportDevice(device)
+          ? "Switch to Full monitoring in the current group"
+          : capabilityText(device)}
+      </td>
     </tr>
   );
 }
@@ -183,7 +188,10 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
   const devices = useMemo(() => importable.data?.devices ?? [], [importable.data]);
   const max = importable.data?.max_devices ?? 500;
   const [picked, setPicked] = useState<Set<string> | null>(null);
-  const selected = picked ?? defaultSelection(devices, max);
+  // A refresh may have removed a device or changed its monitoring mode.
+  const selected = picked
+    ? new Set(devices.filter((d) => picked.has(d.key) && canImportDevice(d)).map((d) => d.key))
+    : defaultSelection(devices, max);
   const [query, setQuery] = useState("");
   const [targetMode, setTargetMode] = useState<"new" | "existing">("new");
   const [groupName, setGroupName] = useState<string | null>(null);
@@ -217,8 +225,13 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
 
   const profileList = profiles.data ?? [];
   const profileId = profileChoice ?? soleProfileId(profileList);
-  const target: ImportTarget =
-    targetMode === "new"
+  const chosen = devices.filter((d) => selected.has(d.key));
+  const updatesOnly = chosen.length > 0 && chosen.every((d) => d.existing);
+  // The API requires a target even when no hosts are added. Reuse a selected
+  // host's group without assigning it a profile or moving any of the hosts.
+  const target: ImportTarget = updatesOnly
+    ? { mode: "existing", groupId: chosen[0].existing!.group_id }
+    : targetMode === "new"
       ? { mode: "new", name: groupName ?? data.suggested_group_name }
       : { mode: "existing", groupId };
   const snmpCount = snmpCapableCount(devices, selected);
@@ -238,6 +251,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
       ? "Choose a credential for the backups, or untick the backup."
       : null);
   const already = devices.filter((d) => d.existing).length;
+  const eligible = devices.filter(canImportDevice).length;
 
   const submit = async () => {
     setError(null);
@@ -278,7 +292,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
         <span className="text-muted" style={{ fontSize: "0.9em" }}>
           {selected.size} of {devices.length} selected
           {already ? `, ${already} already in the inventory` : ""}
-          {devices.length - already > max ? ` (one import takes at most ${max})` : ""}
+          {eligible > max ? ` (one import takes at most ${max})` : ""}
         </span>
       </div>
 
@@ -300,7 +314,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
                 key={device.key}
                 device={device}
                 checked={selected.has(device.key)}
-                disabled={Boolean(device.existing) || (!selected.has(device.key) && selected.size >= max)}
+                disabled={!canImportDevice(device) || (!selected.has(device.key) && selected.size >= max)}
                 onToggle={() => setPicked(toggleDevice(selected, device, max))}
               />
             ))}
@@ -309,7 +323,13 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
         <ShowMoreButton hiddenCount={hiddenCount} onClick={showMore} style={{ marginTop: "0.5rem" }} />
       </div>
 
-      <fieldset className="form-group" style={{ border: "none", padding: 0, margin: 0 }}>
+      {chosen.some((d) => d.existing) && (
+        <p className="text-muted">
+          Selected Sockets already in the inventory switch to Full. They keep their
+          groups and need an SNMP profile there for SNMP polling.
+        </p>
+      )}
+      <fieldset className={updatesOnly ? "hidden" : "form-group"} style={{ border: "none", padding: 0, margin: 0 }}>
         <legend className="form-label">Inventory group</legend>
         <label style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
           <input
@@ -356,7 +376,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
         </label>
       </fieldset>
 
-      <div className="form-group">
+      <div className={updatesOnly ? "hidden" : "form-group"}>
         <label className="form-label" htmlFor={`${uid}-profile`}>
           SNMP profile
         </label>
@@ -391,14 +411,14 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
             </select>
             <div className="text-muted" style={NOTE}>
               The profile is assigned to the group: {snmpCount} of the selected
-              devices are polled over SNMP with it (a group that already has a
+              new devices are polled over SNMP with it (a group that already has a
               profile keeps its own).
             </div>
           </>
         )}
       </div>
 
-      <div className="form-group">
+      <div className={updatesOnly ? "hidden" : "form-group"}>
         <div className="form-label">Configuration backups</div>
         {backupCount === 0 ? (
           <div className="text-muted" style={NOTE}>

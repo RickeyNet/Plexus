@@ -546,8 +546,11 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   set to `full` when its effective mode is `source`, its own or its group's;
   `off` and `ping` are kept. The result's `updated` entries carry the
   `monitoring_mode` it has now and, when switched, `previous_monitoring_mode`.
-  **Import devices** in the app does not let you select a device already in
-  the inventory: switch such a Socket to `full` there. Hosts imported
+  Under **Map Sources**, choose **Import devices** on the Cato account and
+  select the Sockets to switch to **Full**. They stay in their current groups
+  and are left unchecked by **Select all new**. With an SNMP profile,
+  the device page shows [Socket status and WAN warnings](cato-topology.md#polling-sockets-over-snmp).
+  Hosts imported
   before links existed are linked best effort to a device of the stored
   collections: the device the collection matched to the host, else the only
   one with its address, else the only one with its name; this runs at every
@@ -2283,10 +2286,10 @@ alerts. When the interface has been quiet for the window, it resolves with a
 recovery notice if the interface is up; if it is down, it closes without one
 and the interface down alert is raised with its notice.
 
-- Only a port that **Interface down alerts** counts (all, critical, or links
-  between network devices; a critical interface always counts) raises one. A
-  suppression of `interface_flapping`, or of the port's down alerts, raises
-  none.
+- Flapping alerts cover the ports that **Interface down alerts** counts (all,
+  critical, or links between network devices), critical interfaces and
+  monitored Cato Socket WAN ports. Suppressing `interface_flapping` or all
+  of the port's down alerts prevents a new flapping alert.
 - The alert ends without a notice if the port stops counting, is shut down by
   an operator or leaves the interface table.
 - An operator shutting a port down or enabling it again is not a change, so

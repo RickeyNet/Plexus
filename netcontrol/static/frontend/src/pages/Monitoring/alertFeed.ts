@@ -54,6 +54,7 @@ export const ALERT_VIA_LABELS: Record<string, string> = {
   monitoring: 'Alert raised',
   notification: 'Notified',
   topology: 'Already notified (availability)',
+  host_down: 'Already notified (device down)',
   muted: 'Muted',
   not_monitored: 'Not monitored',
   port_not_counted: 'Not a network link',

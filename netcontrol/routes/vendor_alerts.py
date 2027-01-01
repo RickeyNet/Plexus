@@ -40,6 +40,14 @@ feed from a cursor; everything else is shared:
     does not alert on an entity an open vendor alert already notified
     (``vendor_alert_covers_entity``). The same rule as the Meraki feed's
     device-down alerts.
+  - **No second alert on a host reported down.** Such an alert whose
+    inventory host Plexus polls and already reports down (a Cato Socket
+    polled over SNMP, say) is the same outage as that host's down alert,
+    also when the event arrives before any collection has seen the entity
+    down: it is recorded without an alert or a notification (``alert_via``
+    ``host_down``). Once the host answers again, the tracker alerts on the
+    entity if a collection still shows it down (no open vendor alert
+    notified it).
   - **Mutes.** A topology mute of the entity or its site covers the alert:
     stored with ``alert_via`` ``muted`` and not raised; creating a mute
     acknowledges the open ones (:func:`mute_covered`).
@@ -114,6 +122,7 @@ from netcontrol.integrations.azure import alerts as azure_alerts
 from netcontrol.integrations.meraki.enrich import load_inventory_index
 from netcontrol.integrations.meraki.normalize import InventoryIndex
 from netcontrol.object_scope import readable_host_ids, scoped
+from netcontrol.routes.entity_root_cause import reported_down_hosts
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session
 from netcontrol.routes.topology_availability import (
     NOT_MONITORED_BY,
@@ -133,6 +142,9 @@ LOGGER = configure_logging("plexus.vendor_alerts")
 ALERT_TYPE = "vendor_alert"
 CONFIG_SETTING = "vendor_alert_feeds"
 MUTED_BY = "muted"
+# How an alert about an inventory host already reported down was handled
+# (``alert_via``): that host's own down alert stands for it.
+VIA_HOST_DOWN = "host_down"
 # Closed without a recovery: no notice, and the page does not say the source cleared it.
 ORPHANED_BY = "auto-resolved (source no longer polled)"
 EXPIRED_BY = "auto-resolved (expired)"
@@ -452,8 +464,9 @@ async def _tracked(provider: str, org_ref: int, cache: dict[int, list[dict]]) ->
 
 
 async def _raise(row: dict, index: InventoryIndex | None, tracked: list[dict]) -> tuple[str, int | None]:
-    """Raise one alert. Returns how (``monitoring``, ``notification`` or
-    ``topology``) and the host it was raised on."""
+    """Raise one alert. Returns how (``monitoring``, ``notification``,
+    ``topology`` or ``host_down``) and the host it was raised on, or the
+    host whose down alert stands for it."""
     if tracker_covered(row, tracked):
         return "topology", None
     if tracked and row.get("tracker_scope"):
@@ -467,6 +480,10 @@ async def _raise(row: dict, index: InventoryIndex | None, tracked: list[dict]) -
             return "topology", None  # its flapping alert stands for it
     host_id = host_id_for(row, index, tracked)
     host = await db.get_host(host_id) if host_id else None
+    if host and row.get("tracker_scope") and int(host["id"]) in await reported_down_hosts():
+        # The same outage as the host's own down alert, whether or not a
+        # collection has seen the entity down yet.
+        return VIA_HOST_DOWN, int(host["id"])
     name = str(row.get("entity_name") or row.get("site") or row.get("org_name") or "")
     via = await deliver_alert(
         host_id=int(host["id"]) if host else None,

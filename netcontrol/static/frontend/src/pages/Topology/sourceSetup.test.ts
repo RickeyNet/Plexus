@@ -72,12 +72,33 @@ describe('selection', () => {
     expect([...defaultSelection([ftd, known, core, ap], 2)]).toEqual(['d:1', 'x:1']);
   });
 
-  it('toggles a device but never selects one in the inventory or past the limit', () => {
+  it('skips ordinary inventory hosts and respects the import limit', () => {
     const none = new Set<string>();
     expect([...toggleDevice(none, ftd, 5)]).toEqual(['d:1']);
     expect([...toggleDevice(new Set(['d:1']), ftd, 5)]).toEqual([]);
     expect([...toggleDevice(none, known, 5)]).toEqual([]);
     expect([...toggleDevice(new Set(['d:1']), core, 1)]).toEqual(['d:1']);
+  });
+
+  it('only lets a source-monitored Socket be added explicitly to a batch of new devices', () => {
+    const socket = device('d:old', {
+      device_type: 'cato_socket',
+      existing: { ...existing, effective_monitoring_mode: 'source' },
+      capabilities: { snmp_polling: true, config_backup: false },
+    });
+    const devices = [socket, ftd];
+    const initial = defaultSelection(devices, 2);
+    expect([...initial]).toEqual([ftd.key]);
+    expect(toggleDevice(initial, socket, 1)).toEqual(initial);
+    const mixed = toggleDevice(initial, socket, 2);
+    expect([...mixed]).toEqual([ftd.key, socket.key]);
+    expect(snmpCapableCount(devices, mixed)).toBe(1);
+    expect(toggleDevice(mixed, socket, 2)).toEqual(initial);
+    for (const mode of ['off', 'ping', 'full', undefined] as const) {
+      const other = { ...socket, existing: { ...existing, effective_monitoring_mode: mode } };
+      expect(toggleDevice(initial, other, 2)).toEqual(initial);
+    }
+    expect(toggleDevice(initial, { ...socket, device_type: 'icmp_only' }, 2)).toEqual(initial);
   });
 
   it('filters by name, address, model, site and device type', () => {
@@ -168,19 +189,16 @@ describe('describeImportResult', () => {
     ]);
   });
 
-  it('tells the user to switch an existing Cato Socket kept in source mode to full', () => {
+  it('reports a switched Socket once instead of calling it unchanged', () => {
     const upd = { host_id: 1, hostname: 'sock-a', previous_device_type: 'icmp_only', device_type: 'cato_socket' };
     const lines = describeImportResult({
       ...base,
-      updated: [
-        { ...upd, monitoring_mode: 'full', previous_monitoring_mode: 'source' },
-        { ...upd, host_id: 2, hostname: 'sock-b', monitoring_mode: 'full' },
-      ],
+      updated: [{ ...upd, monitoring_mode: 'full', previous_monitoring_mode: 'source' }],
     });
-    expect(lines).toContain(
-      '1 Cato Socket already in the inventory (sock-a) switched from monitored from the source to Full, so Plexus polls it.',
-    );
-    expect(describeImportResult({ ...base, updated: [{ ...upd, monitoring_mode: 'full' }] })).toHaveLength(4);
+    expect(lines).toContain('1 Cato Socket already in the inventory (sock-a) switched to Full monitoring.');
+    expect(lines.join(' ')).not.toContain('left as they are');
+    expect(describeImportResult({ ...base, updated: [{ ...upd, monitoring_mode: 'full' }] }))
+      .toContain('Device type set to Cato Socket for sock-a.');
   });
 
   it('reports a kept profile, an existing policy and monitoring being off', () => {

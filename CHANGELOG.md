@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed: A [Cato alert](docs/cato-alerts.md#raising-and-clearing-alerts) for a site or link disconnect no longer raises a second alert and notification on a polled Cato Socket that Plexus already reports down, when the event arrives before a collection has seen the site down. It is listed under the Cato alerts as **Already notified (device down)**.
+- Fixed: **Map Sources > Import devices** now lets you select [Cato Sockets](docs/cato-topology.md#polling-sockets-over-snmp) already monitored from the source and switch them to **Full** in their current groups. Previously the list disabled every device already in the inventory.
+- Monitoring: A [Cato Socket polled over SNMP](docs/cato-topology.md#polling-sockets-over-snmp) now shows its firmware, serial number, WAN links, byte counters and Cloud tunnel codes on the device page. Each enabled WAN link reported down raises its own warning. Cato currently returns fixed role and health codes, so check the Cato source for live HA status.
 - Fixed: When you [cancel an Ansible job](docs/jobs.md), Plexus now waits until Ansible exits before deleting the playbook and inventory it was using.
 - Fixed: If the [job log](docs/jobs.md) stops accepting Ansible output, Plexus asks Ansible to stop the playbook. Cancelling the job while it is still running now leaves it **Cancelled** instead of **Failed**.
 - Fixed: When an [Ansible collection](docs/jobs.md#ansible-collections-in-the-image) contains a broken symbolic link, the image build now names the affected path instead of stopping with a Python traceback.

@@ -31,17 +31,10 @@ article states (fetched 2026-12-21):
 - MIB areas offered: System, Interfaces, IPv4 Addresses, Host Resources,
   IF-MIB Extensions, Cato Private MIB.
 
-**Not fetched.** The page "SNMP MIB files and supported OIDs"
-(`https://knowledge.catonetworks.com/v1/docs/snmp-mib-files-and-supported-oids`)
-first returned HTTP 404; on 2026-12-21 a recheck (with and without `/v1`)
-redirects to a Cato sign-in page (HTTP 200), so the content needs a signed-in
-Cato account, not a retry. So the list of which
-OIDs Cato supports, the Cato private enterprise number and the private MIB's
-object names are **unconfirmed**. Every row marked *unconfirmed* below is a
-placeholder to settle by reading that page, or by walking a real Socket once;
-none is to be coded from this file. The standard MIB OIDs (RFC 1213, 2790,
-2863) are fixed by their RFCs; whether Cato's agent answers each of them is
-also unconfirmed until that page is read.
+**Implementation update.** Cato's [supported OID list](https://knowledge.catonetworks.com/docs/ar/snmp-mib-files-and-supported-oids)
+and [downloadable CATO-SOCKET-MIB.mib](https://knowledge.catonetworks.com/docs/pt-br/snmp-mib-files-and-supported-oids)
+(revision 202611160000Z) confirm the objects below. The English URL still
+requires sign-in. A live Socket was not used.
 
 Out of scope: traps (Cato sends none), SET, changing the SNMP profile in the
 Cato Management Application, a "cross-source SNMP discovery" of Sockets.
@@ -52,20 +45,19 @@ Which Plexus code reads each one.
 
 | OID | Object | Read by | Status |
 |---|---|---|---|
-| `1.3.6.1.2.1.1.1` | sysDescr | the poll's identity read; reads the model/version text | standard; Cato answer unconfirmed |
-| `1.3.6.1.2.1.1.3` | sysUpTime | `uptime_oid` of the profile, `routes/metrics_engine.py` | standard; Cato answer unconfirmed |
+| `1.3.6.1.2.1.1.1` | sysDescr | the poll's identity read; reads the model/version text | listed |
+| `1.3.6.1.2.1.1.3` | sysUpTime | `uptime_oid` of the profile, `routes/metrics_engine.py` | listed; agent uptime |
 | `1.3.6.1.2.1.25.3.3.1.2` | hrProcessorLoad | `netcontrol/cpu_memory.py` `read_cpu` (`HR_PROCESSOR_LOAD`), the profile's `cpu_oid` | standard; "Host Resources" is a listed MIB area |
 | `1.3.6.1.2.1.25.2.3.1.2` / `.4` / `.5` / `.6` | hrStorageType, Units, Size, Used | `cpu_memory.read_memory` (`HR_STORAGE_*`; RAM row `1.3.6.1.2.1.25.2.1.2`), the profile's `mem_used_oid` / `mem_total_oid` | standard; "Host Resources" is a listed MIB area |
 | `1.3.6.1.2.1.2.2.1.*` | ifTable (descr, oper status, in/out octets, errors, discards) | the generic interface poll in `routes/monitoring.py` | standard; "Interfaces" is a listed area |
-| `1.3.6.1.2.1.31.1.1.1.6` / `.10` | ifHCInOctets / ifHCOutOctets | the same poll (`if_hc_in_oid`), deltas by `metrics_engine._counter_delta` with `bits=64` | "IF-MIB Extensions" is a listed area; exact columns unconfirmed |
+| `1.3.6.1.2.1.31.1.1.1.6` / `.10` | ifHCInOctets / ifHCOutOctets | the same poll (`if_hc_in_oid`), deltas by `metrics_engine._counter_delta` with `bits=64` | listed |
 | `1.3.6.1.2.1.4.20` | ipAddrTable | address-to-interface binding of the generic poll | "IPv4 Addresses" is a listed area |
-| Cato private subtree under `1.3.6.1.4.1.<enterprise>` | Cato private MIB | the new reader below | **unconfirmed**: enterprise number, object names, types and units unknown |
+| `1.3.6.1.4.1.64366.1` | socketInfo, socketIfExtEntry, socketTunnelEntry | `netcontrol/integrations/cato/snmp.py` | listed; types and columns next to each OID |
 
-Private fields worth keeping (all unconfirmed until the OID page is read):
-the Socket's software version, serial number, HA role and state, the
-tunnel-to-Cato-Cloud state, and per-WAN-link state and counters. Each is kept
-only if the page lists it with a stable OID; anything the API source already
-collects better (site, link names) is not read twice.
+The role and health codes are currently constants (3 and 1). Tunnel status
+is a code per tunnel, not a scalar; its index is independent of the parent
+ifIndex. No mapping to connectivity is published. WAN counters come from
+IF-MIB on the same ifIndex as the private interface row.
 
 Credentials: SNMPv3 `authPriv` with `sha256` and `aes128`. `routes/snmp.py`
 already offers these protocols (`DEFAULT_SNMP_PRIV_PROTOCOL = "aes128"`, the
@@ -99,7 +91,7 @@ that constant is the RFC 7860 SHA-256 with a 192-bit digest; confirm Cato's
 - `STATUS_KIND = "cato_socket"`, `RESULT_KEY`, the OID table as a documented
   dict (the module docstring lists each OID with type and unit, as the APC
   one does, and only OIDs confirmed from Cato's page or a live walk).
-- `parse_socket_status(values, sys_descr) -> dict`: pure, tolerant of missing
+- `parse_socket_status(values, wan_rows, tunnel_rows, interfaces=...) -> dict`: pure, tolerant of missing
   values (an old Socket answers fewer objects); `read_socket_status(get,
   walk)`: GET the scalars in requests of a few OIDs, return `{}` when the
   first GET gets no answer, as `read_ups_status` does.
@@ -110,14 +102,9 @@ that constant is the RFC 7860 SHA-256 with a 192-bit digest; confirm Cato's
   returns (model, software version, serial) so the host shows them.
 - The poll stores the result with `db.set_host_vendor_status(host_id,
   "cato_socket", status)`, shown on the device page like the UPS state.
-- Alerts: only on values the page defines as a state (for example a Cloud
-  tunnel not connected); thresholds come with the confirmed object list. None
-  is raised on an unconfirmed field.
-- TODO: `netcontrol/integrations/cato/snmp.py` is written and wired into the poll
-  but its OID tables (`SCALAR_OIDS`, `WAN_LINK_ENTRY_OID`, `WAN_LINK_COLUMNS`) are
-  empty, because no private OID is confirmed. Fill them from Cato's OID page or
-  a live walk; then add `socket_metric_samples`, `metric_value`, `alert_checks`,
-  `cleared_alerts`, `alert_dedup_key` and the alert/metric lookups.
+- Alerts: enabled WAN interfaces explicitly down in IF-MIB, keyed by host and
+  ifIndex. The private state text can be a description. Only a confirmed up
+  reading clears that interface's alert.
 - Tests: parse fixtures with invented values, a reader test with fake
   `get` / `walk`, and the "no answer returns `{}`" case.
 
@@ -185,7 +172,3 @@ appears; this design adds no second handling. Two rules for the new reader:
 - `docs/monitoring.md`: the `cato_socket` device type in the list of types.
 - `CHANGELOG.md`: one Unreleased entry for the feature, in user terms.
 - Rebuild the agent index (`python tools/verify.py --strict`).
-- Open item: read "SNMP MIB files and supported OIDs" (a signed-in Cato
-  account is needed; the public URL redirects to a sign-in page) or walk a real
-  Socket once, and
-  fill the *unconfirmed* rows before the reader is coded.

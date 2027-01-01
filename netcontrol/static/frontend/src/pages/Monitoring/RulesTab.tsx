@@ -102,6 +102,7 @@ const METRIC_OPTIONS: { value: string; label: string }[] = [
   { value: 'wireless_max_channel_util', label: 'Wireless Busiest Channel Utilization %' },
   { value: 'dhcp_pool_max_utilization', label: 'DHCP Pool Utilization % (fullest pool, Cisco IOS)' },
   { value: 'uptime', label: 'Uptime (seconds)' },
+  { value: 'cato_wan_links_down', label: 'Cato Socket WAN links down' },
   ...VSPHERE_METRIC_OPTIONS,
   ...HYPERV_METRIC_OPTIONS,
   { value: 'ups_battery_capacity_pct', label: 'UPS battery capacity %' },

@@ -47,7 +47,10 @@ from netcontrol import (
     layer2_health,
     measured_values,
 )
+from netcontrol.integrations.cato import snmp as cato_snmp
 from netcontrol.integrations.synology.snmp import RESULT_KEY as _SYNOLOGY_KEY
+
+_VENDOR_KEYS = ("ups", _SYNOLOGY_KEY, cato_snmp.RESULT_KEY)
 
 PROTOCOL_VERSION = 1
 API_PREFIX = "/api/poller/v1"
@@ -250,6 +253,8 @@ def _interface(raw: Any) -> dict[str, Any]:
         row["alias"] = _text(raw["alias"], MAX_TEXT)
     if "alias_read" in raw:
         row["alias_read"] = _bool(raw, "alias_read")
+    if "if_type" in raw:
+        row["if_type"] = _int(raw, "if_type", 0, 2**31 - 1, nullable=True)
     return row
 
 
@@ -287,11 +292,11 @@ def read_time(value: Any, now: float | None = None) -> str | None:
 def extra_result_keys() -> frozenset[str]:
     """The health entries a result may carry besides the core fields: the
     state of every SNMP health check (``health_checks``), the HA role
-    changes, the layer 2 lists, the IPsec state, an APC UPS state, a
-    Synology NAS state and each processor row's CPU percent."""
+    changes, the layer 2 lists, the IPsec state, vendor states and each
+    processor row's CPU percent."""
     keys = {check.result_key for check in (*health_checks.CHECKS, *health_checks.STATE_ONLY_CHECKS)}
     keys.update(layer2_health.TABLE_LISTS)
-    keys.update({ha_health.ROLE_CHANGES_KEY, ipsec_health.RESULT_KEY, "ups", _SYNOLOGY_KEY, cpu_memory.PER_CPU_KEY})
+    keys.update({ha_health.ROLE_CHANGES_KEY, ipsec_health.RESULT_KEY, *_VENDOR_KEYS, cpu_memory.PER_CPU_KEY})
     # IP SLA operation statistics and sensor readings (``measured_values``).
     keys.update(measured_values.RESULT_KEYS)
     return frozenset(keys)
@@ -433,10 +438,12 @@ def clean_result(host_id: int, raw: Any, extra_keys: frozenset[str] | None = Non
     for key, value in raw.items():
         if key in _CORE_KEYS or key in _CUSTOM_KEYS:
             continue
+        if key == cato_snmp.RESULT_KEY and key in allowed and not cato_snmp.valid_status(value):
+            raise InvalidResult("cato_socket has invalid fields or interface or tunnel rows")
         if key not in allowed or value is None:
             dropped += 1
             continue
-        if key in ("ups", _SYNOLOGY_KEY) and not isinstance(value, dict):
+        if key in _VENDOR_KEYS and not isinstance(value, dict):
             raise InvalidResult(f"{key} must be an object")
         result[key] = _bounded(value, MAX_EXTRA_DEPTH, budget)
     return result, dropped
