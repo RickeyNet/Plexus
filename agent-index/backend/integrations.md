@@ -92,16 +92,14 @@ not tracked.
 
 ## Software tracking
 
-Recipe: [change-software-tracking](../../.claude/skills/change-software-tracking/SKILL.md).
-Start from the Software tab or endpoint in the [feature lookup](../generated/feature-lookup.md).
+[change-software-tracking](../../.claude/skills/change-software-tracking/SKILL.md) · [Workflow](../generated/feature-lookup.md)
 
-- `PLATFORMS` in `versions.py`: one key per OS; `"psirt"` is the openVuln OSType or `None`.
-- Inventory hosts: `classify_host(device_type, model, raw_version)` via `DEVICE_TYPE_PLATFORMS` then `_TEXT_PLATFORMS`.
-- Snapshots: `snapshot_platform(provider, node)` + `snapshot_devices(snapshot, provider)`; version is read from a node kv row named in `VERSION_ROW_KEYS` (`Firmware`, `Software`, `Socket version`, `Version`). Device key `snapshot_device_key` = `<provider>:<org_ref>:<serial|node id>`.
+- `versions.py`: `PLATFORMS` per OS (`psirt` = OSType or None); `classify_host` checks `DEVICE_TYPE_PLATFORMS` then `_TEXT_PLATFORMS`.
+- `snapshot_devices` uses `snapshot_platform`, kv `VERSION_ROW_KEYS`; `snapshot_device_key` = provider:org_ref:serial-or-node.
+- [ACI](../../docs/cisco-aci.md#software-versions-and-support): source:DN:serial, `aci_version`, `_ACI_SUPPORT`. PSIRT `aci` switch releases; APIC product hits unconfirmed.
 - vSphere snapshots have no nodes: `vsphere_devices(snapshot)` reads `snapshot["inventory"]` (hosts' product, the vCenter's `about`), version `vsphere_version` = `<version>-<build>`, platforms `esxi` / `vcenter`, key `vsphere:<org_ref>:<host ref|server>`. End of general support per release: `VSPHERE_GENERAL_SUPPORT` in `lifecycle.py` (source `published`). No advisory sync (documented gap). A Hyper-V server has no snapshot either: `hyperv_monitoring.tracked_devices()` gives its Windows version (`windows_server_version`, key `hyperv:<host id>`, platform `windows-server`), end of extended support per build in `WINDOWS_SERVER_SUPPORT`.
-- `refresh_software` (schedule, after each collection, Refresh button) -> `software_versions`, history, `find_advisory_matches` -> `software_alerts` -> notification channels (not `monitoring_alerts`).
-- Advisory specs use `version_matches` grammar (`<17.6.5`, `17.9.*`, `*` alone = every version); validate with `validate_version_spec`.
-- Catalogue entries have a `kind` (`advisory` or `field-notice`, `ADVISORY_KINDS`; field notices are manual/import only, `normalize_field_notice_id`) and `bug_ids` (`normalize_bug_id(s)`; PSIRT `bugIDs` merge across syncs). Overview search: `list_software_versions(search=..., match_advisories=True)` also finds devices by an open alert's advisory ID, CVE or bug ID, and `advisory_matches_search` narrows the catalogue; the default (MCP host filter) does not.
+- `refresh_software` (schedule/collection/button) -> `software_versions`, history, `find_advisory_matches` -> `software_alerts` -> channels.
+- `validate_version_spec`, `version_matches` (`*` = all). `ADVISORY_KINDS`: advisory or manual/import field notice (`normalize_field_notice_id`); `normalize_bug_ids` (PSIRT merges). `list_software_versions(match_advisories=True)` searches open advisory IDs, CVEs and bugs; `advisory_matches_search` filters the catalogue.
 
 ## Vendor Monitoring Parity Standard: checklist
 

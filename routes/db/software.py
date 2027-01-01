@@ -559,6 +559,23 @@ async def rename_software_advisory(old_id: str, new_id: str) -> bool:
 _ALERT_SYNC_LOCK_KEY = 0x5357414C  # SWAL
 
 
+async def retire_aci_software(db, org_ref: int) -> None:
+    """Retire one source in the access edit/delete transaction, retaining closed history."""
+    # Serialize against a matcher that already read the old device set.
+    await db.execute("SELECT pg_advisory_xact_lock(?)", (_ALERT_SYNC_LOCK_KEY,))
+    prefix = f"cisco_aci:{org_ref}:"
+    now = _now()
+    await db.execute(
+        "UPDATE software_alerts SET resolved_at = ? WHERE resolved_at = '' AND starts_with(device_key, ?)",
+        (now, prefix),
+    )
+    await db.execute(
+        "UPDATE software_version_history SET seen_until = ? WHERE seen_until = '' AND starts_with(device_key, ?)",
+        (now, prefix),
+    )
+    await db.execute("DELETE FROM software_versions WHERE source = ? AND org_ref = ?", ("cisco_aci", org_ref))
+
+
 async def sync_software_alerts(matches: list[dict] | None) -> dict:
     """Pass ``None`` to evaluate current devices and advisories under the lock.
     An explicit list supplies the complete match set (empty resolves all).

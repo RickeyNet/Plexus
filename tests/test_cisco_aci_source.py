@@ -7,9 +7,10 @@ import httpx
 import netcontrol.routes.meraki_topology as topology
 import pytest
 import routes.database as db
+from fastapi import HTTPException
 from netcontrol.integrations.cisco_aci import client, metrics, sample, source
 from netcontrol.integrations.cisco_aci.normalize import build_snapshot
-from netcontrol.routes import entity_values, monitoring, net_guard, state, topology_availability, topology_sla
+from netcontrol.routes import entity_values, monitoring, net_guard, software, state, topology_availability, topology_sla
 
 from mcp_helpers import admin_client, user_client
 from source_build_wait import wait_for_build
@@ -183,6 +184,55 @@ def test_aci_narrower_login_retires_monitoring_even_on_partial_read(api, server)
     assert "border-leaf" not in str(visible)
     host, = api.get(f"/api/inventory/{group}/hosts").json()
     assert host["source_device_id"] == sample.LEAF and host["source_org_ref"] == ref
+
+
+@pytest.mark.parametrize("change", ["login", "delete"])
+def test_aci_access_retires_software_and_rejects_delayed_refresh(api, server, monkeypatch, change):
+    path = _add(api)
+    portal = api.raw.portal
+    assert _collect(api, path)["status"] == "completed"
+    advisory = {"advisory_id": "example-aci", "platform": "aci-switch", "affected_versions": ["16.1(2a)"]}
+    assert api.post("/api/software/advisories", json=advisory).status_code == 201
+    url = "/api/software/overview"
+    overview = api.get(url).json()  # Prime the unrestricted cache.
+    leaf = next(d["device_key"] for d in overview["devices"] if d["name"] == "border-leaf")
+    assert any(a["device_key"] == leaf for a in overview["alerts"])
+    paused, resume = asyncio.Event(), asyncio.Event()
+    collect = software.collect_software_entries
+
+    async def delayed():
+        entries = await collect()
+        assert any(d["device_key"] == leaf for d in entries)
+        paused.set()
+        await asyncio.wait_for(resume.wait(), 20)
+        return entries
+
+    with monkeypatch.context() as patch:
+        patch.setattr(software, "collect_software_entries", delayed)
+        task = portal.start_task_soon(software.refresh_software)
+        try:
+            portal.call(asyncio.wait_for, paused.wait(), 10)
+            if change == "login":
+                server.username = "limited"
+                server.data["fabricNode"] = [n for n in server.data["fabricNode"] if n["dn"] != sample.LEAF]
+                assert api.put(path, json={"options": {"username": server.username}}).status_code == 200
+            else:
+                assert api.delete(path).status_code == 200
+            retired = api.get(url).json()
+            assert not retired["devices"] and not retired["alerts"]
+            assert not software._psirt_targets(portal.call(db.list_software_versions))
+            history, = portal.call(db.get_software_history, leaf)
+            assert history["seen_until"] and history["version"] == "16.1(2a)"
+        finally:
+            portal.call(resume.set)
+        with pytest.raises(HTTPException) as error:
+            task.result(timeout=10)
+        assert error.value.status_code == 409
+    assert not portal.call(db.list_software_versions) and not portal.call(db.list_software_alerts)
+    if change == "login":
+        _collect(api, path)
+        fresh = api.get(url).json()
+        assert len(fresh["devices"]) == 2 and all(d["device_key"] != leaf for d in fresh["devices"])
 
 
 def test_aci_unreachable_is_unknown_and_does_not_clear_an_outage(api, server):

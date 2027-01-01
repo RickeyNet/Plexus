@@ -57,9 +57,10 @@ In **Edit**, leave the password blank to keep it. Changing the address
 or CA requires entering the password again. Plexus checks login changes
 against the same fabric before saving. A failed check leaves the old
 settings in place. Changing access clears the previous account's devices
-from Monitoring. Use **Collect Now** to refresh Monitoring and the device
-list before importing again. **Delete** removes the login and collection history;
-imported inventory hosts remain.
+from Monitoring and Software Versions. Use **Collect Now** to refresh both
+before importing again. **Delete** removes the login and collection history;
+imported inventory hosts remain. Both actions close the source's software
+alerts and end its current version records, keeping their history.
 
 ## Availability and SLA
 
@@ -98,12 +99,63 @@ to `< 80` without a device or group scope. Each tenant alerts separately.
 Missing scores cannot clear this threshold alert. The next qualifying
 healthy score clears it.
 
+## Software versions and support
+
+Open **Network > Software > Versions** after collection. Each controller
+(`aci-apic`), leaf and spine (`aci-switch`) has its own history, keyed by
+source, node distinguished name (including pod) and serial number when
+reported. Importing the device is optional. A replacement with a different
+serial starts a new history.
+
+Plexus uses the node's running image (`firmwareCtrlrRunning` on APIC,
+`firmwareRunning` on switches), then `topSystem.version`, then
+`fabricNode.version`. The switch prefix `n9000-` is removed for matching:
+`n9000-16.1(2a)` is release `16.1(2a)`, distinct from `16.1(2b)`. The
+original string stays in the snapshot. A missing build leaves no current
+version row. Conflicting readings and unfamiliar builds appear as
+**Cisco ACI (conflicting or unfamiliar build)**, with history only. Check
+the node's version source and conflicting readings in the topology.
+
+An administrator can enable [Cisco PSIRT](software-versions.md#cisco-psirt-openvuln)
+or run **Sync > Cisco PSIRT** with separate Cisco API credentials.
+
+- **Leaves and spines:** Plexus checks only exact releases in Cisco's `aci`
+  catalogue. [Cisco Software Checker](https://developer.cisco.com/docs/psirt/obtain-advisory-by-software/)
+  covers ACI-mode switch advisories first published from July 2019.
+  Coverage and the last successful check are separate for each release.
+  Standalone NX-OS results do not apply.
+- **Controllers:** Cisco has no APIC version query. Plexus keeps product
+  search results naming **Cisco Application Policy Infrastructure Controller
+  (APIC)** as **Unconfirmed**. They do not send notifications. Review the
+  Cisco bulletin and replace `*` with the affected versions in **Advisories
+  & Field Notices**. Later searches preserve that reviewed range.
+- The catalogue adds `:aci-switch` or `:aci-apic` to the Cisco ID so a
+  shared bulletin cannot mix the two products. Unlisted switch releases,
+  empty replies, incomplete pages and missing product names in an APIC
+  search make the sync partial. Plexus flags the gap and keeps earlier
+  findings and the last successful check. No automatic first-fixed versions or field
+  notices. Add or import reviewed advisories for gaps.
+
+**Software End of Life** uses the end of security fixes for alerts. The
+explanation also gives Cisco's last date of contract support.
+
+| APIC | ACI switch | Security fixes end | Last support | Cisco bulletin |
+|---|---|---|---|---|
+| 5.0, 5.1 | 15.0, 15.1 | 2023-03-15 | 2023-12-31 | [5.0 and 5.1](https://www.cisco.com/c/en/us/products/collateral/cloud-systems-management/application-policy-infrastructure-controller-apic/apic-5x-15x-sw-eol.pdf) |
+| 5.2 | 15.2 | 2025-12-31 | 2026-12-31 | [5.2](https://www.cisco.com/c/en/us/products/collateral/cloud-systems-management/application-policy-infrastructure-controller-apic/aci-software-releases-5-2-and-15-2-eol.html) |
+| 5.3 | 15.3 | 2025-12-31 | 2026-12-31 | [5.3](https://www.cisco.com/c/en/us/products/collateral/cloud-systems-management/application-policy-infrastructure-controller-apic/aci-software-releases-5-3-and-15-3-eol.html) |
+
+These are built-in dates, not a live feed or a check of your contract.
+For other series, including sample releases 6.1 and 16.1, Plexus has no
+verified bulletin date and shows **Unknown**. An administrator's matching
+entry supplies or overrides the date for a recognized release.
+
 ## Limits
 
 No APIC release has been qualified on a live fabric. An external port or
 neighbor does not establish end-to-end reachability. APIC supplies no
-latency, jitter or loss readings in this collection. The reported builds
-are inventory details only. See
+latency, jitter or loss readings in this collection. The openVuln catalogue
+and paging formats have not been verified against a live response. See
 [vendor monitoring coverage](vendor-monitoring-coverage.md) for the
 availability, SLA and software tracking gaps.
 

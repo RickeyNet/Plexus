@@ -322,6 +322,8 @@ export interface SoftwareCoverageSource {
 /** What checks one platform's tracked devices for advisories. */
 export interface SoftwareAdvisoryCoverage {
   platform: string;
+  /** ACI switch coverage is specific to the exact maintenance release. */
+  version?: string;
   label: string;
   devices: number;
   advisories: number;

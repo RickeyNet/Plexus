@@ -6,6 +6,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime
 
 from netcontrol.integrations.meraki.normalize import SCHEMA_VERSION, _layout, kv_section
+from netcontrol.integrations.software.versions import aci_version, reported_build
 
 from . import PROVIDER, availability, metrics
 from .model import FABRIC_ROUTING_PROFILE, FIELDS, attachment, segments
@@ -41,11 +42,15 @@ def _device(row: dict, details: dict) -> dict:
             ):
                 conflict = True
                 continue
-            if image.get("version"):
-                evidence[name] = image["version"]
+            if build := reported_build(image.get("version")):
+                evidence[name] = build
     version = next(iter(evidence.values()), "")
+    if platform:
+        conflict = conflict or len({aci_version(platform, value) or value for value in evidence.values()}) > 1
     section = kv_section("Cisco ACI", [
         ("Role", role), ("Version", version), ("Version source", next(iter(evidence), "")),
+        ("Version conflict", "Check node identity and builds" if conflict else ""),
+        *((name, build) for name, build in evidence.items() if conflict),
         ("Fabric membership", row.get("fabricSt")),
     ])
     return {
@@ -53,7 +58,7 @@ def _device(row: dict, details: dict) -> dict:
         "kind": "switch" if platform == "aci-switch" else "appliance" if platform else "other",
         "role": role, "platform": platform, "model": row.get("model", ""), "serial": row.get("serial", ""),
         "fabric_ip": row.get("address", "").strip(),
-        "version": version, "version_evidence": evidence, "version_conflict": conflict or len(set(evidence.values())) > 1,
+        "version": version, "version_evidence": evidence, "version_conflict": conflict,
         "status": "unknown", "sections": [section] if section else [],
     }
 

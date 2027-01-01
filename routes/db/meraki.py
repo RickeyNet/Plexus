@@ -348,9 +348,12 @@ async def update_meraki_org(org_ref: int, *, expected: dict | None = None, **kwa
 
 
 async def _clear_aci_monitoring(db, org_ref: int) -> None:
+    from routes.db.software import retire_aci_software
+
     # Also protects direct database callers. An edit through Sources already
     # owns this lock until it finishes closing the previous login's alerts.
     await db.execute("SELECT pg_advisory_xact_lock(?, ?)", (_ACI_PUBLICATION, org_ref))
+    await retire_aci_software(db, org_ref)
     for table in (
         "topology_entity_state", "topology_availability_transitions", "topology_entity_values",
         "topology_entity_value_daily", "topology_sla_target_status", "topology_sla_target_status_history",

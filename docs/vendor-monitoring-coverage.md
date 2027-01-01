@@ -13,9 +13,9 @@ or imported data. **No** = not implemented.
 
 [Cisco ACI](cisco-aci.md) in **Sources** reads controller and switch inventory,
 fabric links and external connections from APIC, on demand or on a schedule.
-Selected devices can be imported. No release has been qualified. Reported
-APIC and ACI switch builds do not yet feed version history or advisory
-checks. There is no APIC fault feed.
+Selected devices can be imported. [Software Versions](cisco-aci.md#software-versions-and-support)
+tracks APIC and ACI switches separately. No release has been qualified
+on a live fabric. There is no APIC fault feed.
 
 ## Availability and SLA
 
@@ -804,6 +804,8 @@ per CVE (`cve_enrichment`) and persisted on the advisory. See
 
 | Vendor / platform | Version source | Advisory source | Status | Notes |
 |---|---|---|---|---|
+| [Cisco ACI controllers](cisco-aci.md#software-versions-and-support) (`aci-apic`) | Running controller image, then the node's system and fabric records | Cisco PSIRT exact APIC product name after wildcard search; manual / import | Partial | No APIC version query. Product hits are unconfirmed and do not notify. Reviewed affected ranges can confirm them. Separate catalogue ID from switch results. |
+| [Cisco ACI leaves and spines](cisco-aci.md#software-versions-and-support) (`aci-switch`) | Running switch image, then the node's system and fabric records. Keeps maintenance suffixes. | Cisco PSIRT `aci` for exact catalogued releases; manual / import | Partial | ACI mode only, advisories first published from July 2019. Coverage is per release. Unlisted releases and failed checks show a gap and keep earlier findings. No standalone NX-OS match. For both ACI platforms: missing build means no current row; conflicting or unfamiliar builds (`aci-unverified`) have history only. No automatic fixed versions or field notices. Empty or incomplete queries are partial. API responses not verified live. |
 | [Cisco Catalyst SD-WAN](cisco-sdwan.md#software-versions-and-support) | Per source and UUID, device version then inventory. Manager, Controller, Validator, identified IOS XE and vEdge models; unclassified builds retain history. No row without a reported version. | Cisco PSIRT version sync for identified IOS XE edges with plain 16.x, 17.x or 26.x releases only; manual / import for other builds and platforms | Partial | No verified openVuln version query for the three control roles or vEdge. Product names alone do not identify affected releases. No build truncation. Shared PSIRT IDs require a confirmed IOS XE and release pair; older shared records need reconfirmation. Unknown models require explicit unclassified notices; opaque builds are history only. Model mappings not verified live. |
 | F5 BIG-IP | Each appliance and peer reporting a version in the latest collection; active software volume as fallback for the local appliance. Platform `bigip`. | Manual / import | Manual | No verified feed for F5's security or support policy articles. A build-only fix still matches the affected version. [Advisory and lifecycle examples](f5-big-ip.md#software-versions-advisories-and-end-of-support) |
 | Cisco IOS / IOS XE / IOS XR / NX-OS / ASA / FTD / FMC / FXOS | SNMP sysDescr, SSH `show version` at inventory discovery / sync (service credential by default; also sets model, serial and device type), FMC snapshot | Cisco PSIRT openVuln (version query, with the advisories' Cisco bug IDs), manual, import. Cisco field notices: manual / import (kind `field-notice`, matched and alerted like advisories; `*` with a model match for hardware notices) | Yes (advisories); Manual (field notices) | Scheduled sync; advisories without a version match (product-family only) are not synced. Field notices: gap, no automatic source (Cisco publishes no public field notice feed, and cisco.com refuses automated clients); candidate: the CX Cloud API product-alerts field notices (`apix.cisco.com/cs/api/v2/product-alerts/field-notices`), which needs a CX Cloud API entitlement. |
@@ -899,7 +901,7 @@ The software lifecycle (`netcontrol/integrations/software/lifecycle.py`,
 gives every tracked device the end-of-life status of the release series it
 runs (`supported`, `ending` within the warning window, `end_of_life`,
 `unknown`), from an administrator's entry per platform and series, for
-OPNsense from a built-in estimate, or for Cisco Catalyst SD-WAN,
+OPNsense from a built-in estimate, or for Cisco ACI, Cisco Catalyst SD-WAN,
 VMware ESXi, vCenter Server and Windows Server
 from a built-in list of published dates. A series that is ending or end of life
 becomes a generated advisory (source `lifecycle`, `high` once end of life,
@@ -909,6 +911,7 @@ tracker's channels, which resolve when the device is upgraded.
 
 | Vendor / platform | Series source | End-of-life source | Alerting | Notes |
 |---|---|---|---|---|
+| [Cisco ACI](cisco-aci.md#software-versions-and-support) | First two release numbers, separately for APIC and switches | Partial: Cisco bulletins for APIC 5.0, 5.1 and switch 15.0, 15.1 (security fixes end 2023-03-15, last support 2023-12-31); APIC 5.2, 5.3 and switch 15.2, 15.3 (2025-12-31 and 2026-12-31) | Yes, on security support | Built-in dates, no live feed. Administrator entries override. Other series have no verified built-in date and remain unknown without an entry. No hardware or contract lookup. |
 | [Cisco Catalyst SD-WAN](cisco-sdwan.md#software-versions-and-support) | First two release numbers. Manager, Controller and Validator: 20.6, 20.9, 20.12, 20.15, 20.18; vEdge: 20.6 and 20.9 only; Manager-collected IOS XE: 17.6, 17.9, 17.12, 17.15, 17.18 | Partial: built-in Cisco bulletin dates for the end of security fixes. Last date of support shown separately in the explanation. | Yes | Administrator entries override. No live date feed; no verified mapping for other series or unclassified software, so unknown without an entry. No automatic hardware or contract check. |
 | F5 BIG-IP | Version prefix on a component boundary, such as `17.1` | Manual | Yes, once entered | Unknown until a matching release series has a date. |
 | OPNsense | The version (`25.1.4_1` is `25.1`; business edition `24.10`) | Yes: built-in estimate by release cadence (a series ends when its successor ships; estimated as the last day of the successor's release month, never early), confirmed by the firewall's own major-upgrade report (`upgrade_major_version`), administrator entry overrides | Yes | The firewall's details show the series status and an end-of-life series is an informational collection warning. |

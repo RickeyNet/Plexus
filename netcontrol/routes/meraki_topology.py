@@ -2144,6 +2144,11 @@ async def _values_source_deleted(org_ref: int, provider: str) -> None:
     """A measured source was deleted or its access changed: close
     the alerts on its measured values, which no collection would judge
     again. Best-effort; never raises."""
+    if provider == PROVIDER_ACI:
+        # The access edit retired current software and resolved its alerts.
+        from netcontrol.routes.software import invalidate_software_overview
+
+        invalidate_software_overview()
     try:
         from netcontrol.routes.entity_values import close_source_alerts
 

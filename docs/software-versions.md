@@ -28,7 +28,7 @@ network firmware advisories. See [Ubuntu host monitoring](ubuntu-host-monitoring
 
 1. Make sure Plexus knows some versions. An inventory host gets its version
    from SNMP enrichment or an SSH poll (the **Software** column on the
-   Inventory page); a Meraki organization, Cato account, Cisco FMC,
+   Inventory page); a Meraki organization, Cato account, Cisco FMC, Cisco ACI,
    [Cisco Catalyst SD-WAN fabric](cisco-sdwan.md#software-versions-and-support) or F5 BIG-IP
    gets it from its topology collection (**Network → Topology → Sources**).
    **Load Sample** on the Topology page is enough to try the page.
@@ -59,6 +59,7 @@ counts. Each source with matching devices also has its own tab.
 
 | Source | Devices | Version read | Platform |
 |---|---|---|---|
+| [Cisco ACI](cisco-aci.md#software-versions-and-support) | Every controller, leaf and spine with a reported build, by source, node and serial | Running image, then system and fabric node versions | APIC (`aci-apic`), ACI switch (`aci-switch`) or history only for conflicting and unfamiliar builds (`aci-unverified`) |
 | [Cisco Catalyst SD-WAN](cisco-sdwan.md#software-versions-and-support) | Every controller and edge with a reported version, by source and UUID | Manager's device list, falling back to device inventory. Keeps build suffixes. | Manager (`sdwan-manager`), Controller (`sdwan-controller`), Validator (`sdwan-validator`), vEdge (`sdwan-vedge`), IOS XE (`ios-xe`) or `sdwan-unclassified` |
 | Inventory | every host with a stored software version | `software_version` of the host (SNMP sysDescr, or SSH `show version` read by inventory **Discover devices** / **Sync** with the Plexus service credential or a picked one; that read also sets the host's model, serial and device type, so IOS XE switches are `cisco_xe` without SNMP) | from the host's driver: `cisco_ios` is IOS XE when the version is 16.x or later, `cisco_nxos`, `cisco_xr`, `cisco_ftd` (ASA when the model says so), `juniper_junos`, `arista_eos`, `fortinet_fortios`, `paloalto_panos`, `aruba_aoscx` (AOS-CX), `aruba_osswitch` and `hp_procurve` (AOS-Switch), `aruba_instant_on` (Instant On), `netgear_prosafe`, `netgear_smart` and `netgear_ap` (Netgear managed switch, smart switch, access point), `apc_ups` (APC Network Management Card: the card's firmware), `synology_dsm` (Synology DSM: SYNOLOGY-SYSTEM-MIB `version`, `DSM 7.2.1-69057 Update 5` is tracked as `7.2.1-69057-5`, ordered by version, build, then update; see [synology.md](synology.md)); otherwise guessed from the text, else **Other** |
 | Inventory (APC UPS) | every `apc_ups` host the monitoring poll has read | the UPS firmware (`upsAdvIdentFirmwareRevision`, `UPS 09.3 (ID18)` is shown as `9.3`), as a device of its own named `<host> (UPS)` | APC Smart-UPS firmware (`apc-ups`); see [apc-ups.md](apc-ups.md) |
@@ -318,8 +319,7 @@ use it:
    schedule**. A stored secret that can no longer be decrypted (the
    encryption key changed) is reported as such: enter it again.
 
-A sync asks Cisco about every distinct version of every tracked Cisco
-platform that openVuln covers: IOS, IOS XE, IOS XR, NX-OS, ASA, FTD, FMC
+A sync asks Cisco about eligible releases of IOS, IOS XE, IOS XR, NX-OS, ASA, FTD, FMC
 and FXOS (Meraki is not in that query; see Meraki families below). One request is sent
 per version, paced to stay inside Cisco's rate limits, so a fleet with
 twenty distinct Cisco versions takes about a minute. Every advisory Cisco
@@ -338,6 +338,13 @@ like any other. A sync runs as a
 background job whose progress is shown on the page; a version Cisco has no
 advisory for is simply skipped, and a refused login stops the sync and is
 reported.
+
+**[Cisco ACI](cisco-aci.md#software-versions-and-support).** The same sync
+checks ACI switches separately, only for exact releases listed by Cisco.
+APIC has no version query: exact product matches appear as **Unconfirmed**
+until you enter affected versions. Controller and switch records keep
+separate IDs. Neither uses first-fixed versions from the feed. A partial
+sync retains previous results.
 
 The credentials only ever reach `id.cisco.com` (the OAuth2 token) and
 `apix.cisco.com` (the API); redirects are not followed.
@@ -578,6 +585,9 @@ support of a device model) is the **Lifecycle** tab
 - **VMware ESXi and vCenter Server** take the release, the first two
   numbers of the version (`8.0.3-24022510` is series `8.0`), unless an
   entry matches the version.
+- **[Cisco ACI](cisco-aci.md#software-versions-and-support)** uses the first
+  two numbers, with built-in support dates for APIC 5.0–5.3 and switches
+  15.0–15.3. The security support date drives alerts.
 - **[Cisco Catalyst SD-WAN](cisco-sdwan.md#software-versions-and-support)**
   uses the first two numbers for identified platforms. The linked table
   lists the releases with built-in security support dates.
@@ -596,7 +606,7 @@ Anyone with the `software` feature can see the list. Entries can also be
 imported over the API (create or replace
 by platform and series, source `import`). An entry is how every platform
 gets a status; for OPNsense it overrides the built-in estimate, and for
-VMware ESXi, vCenter Server, Windows Server and Cisco Catalyst SD-WAN
+VMware ESXi, vCenter Server, Windows Server, Cisco ACI and Cisco Catalyst SD-WAN
 the built-in published date.
 
 ### The OPNsense estimate

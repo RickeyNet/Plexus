@@ -22,6 +22,7 @@ import netcontrol.app as app_module
 import netcontrol.routes.software as software_routes
 import pytest
 import routes.database as db_module
+from netcontrol.integrations.cisco_aci import normalize as aci, sample as aci_sample
 from netcontrol.integrations.cisco_sdwan import normalize as sdwan, sample as sdwan_sample
 from netcontrol.integrations.fmc.normalize import build_snapshot as build_fmc_snapshot
 from netcontrol.integrations.fmc.sample import build_sample_raw as build_fmc_raw
@@ -44,6 +45,7 @@ from netcontrol.integrations.software.versions import (
     normalize_bug_ids,
     normalize_field_notice_id,
     severity_at_least,
+    snapshot_device_key,
     snapshot_devices,
     validate_version_spec,
     version_matches,
@@ -167,6 +169,46 @@ def test_classify_host_tells_ios_xe_from_ios_and_knows_the_drivers():
     assert classify_host("unknown", "Arista DCS-7050", "4.28.3M") == ("eos", "4.28.3M")
     assert classify_host("unknown", "", "3.1.0") == ("other", "3.1.0")
     assert classify_host("cisco_ios", "", "") == ("ios", "")
+
+
+def test_aci_versions_use_each_nodes_running_image_and_full_suffix():
+    raw = aci_sample.build_sample_raw()
+    raw["firmwareRunning"][0]["version"] = "n9000-16.1(2a)"
+    raw["firmwareRunning"].pop()  # The spine falls back to topSystem.
+    raw["fabricNode"][2].pop("version")
+    snapshot = aci.build_snapshot(raw)
+    controller, leaf, spine = snapshot_devices(snapshot, "cisco_aci")
+    assert (controller["platform"], controller["version"]) == ("aci-apic", "6.1(2a)")
+    assert (leaf["platform"], leaf["version"], leaf["raw_version"]) == ("aci-switch", "16.1(2a)", "n9000-16.1(2a)")
+    assert (spine["platform"], spine["version"]) == ("aci-switch", "16.1(2a)")
+    assert software_routes._psirt_targets([controller, leaf, spine]) == [("aci", "16.1(2a)")]
+    notice = {"platform": "aci-switch", "affected_versions": [">=16.1(1a),<16.1(2b)"]}
+    assert advisory_applies(leaf, notice)
+    assert not advisory_applies({**leaf, "version": "16.1(2b)", "raw_version": "16.1(2b)"}, notice)
+    assert not advisory_applies(leaf, {**notice, "platform": "nx-os"})
+    assert advisory_applies(controller, {"platform": "aci-apic", "affected_versions": ["6.1(2a)"]})
+    assert not advisory_applies(controller, {"platform": "aci-apic", "affected_versions": ["6.1(2b)"]})
+    key = snapshot_device_key("cisco_aci", 7, leaf)
+    assert key != snapshot_device_key("cisco_aci", 8, leaf)
+    assert key != snapshot_device_key("cisco_aci", 7, {**leaf, "serial": "SAMPLE-NEW"})
+    assert key != snapshot_device_key("cisco_aci", 7, {**leaf, "node_id": "topology/pod-2/node-101"})
+
+
+def test_aci_conflicts_and_unfamiliar_builds_are_history_only_and_missing_is_a_gap():
+    raw = aci_sample.build_sample_raw()
+    raw["firmwareRunning"][0]["version"] = "16.1(2b)"
+    raw["firmwareRunning"][1]["version"] = "16.1(2a) custom-8"
+    raw["fabricNode"][2].pop("version")
+    raw["topSystem"][2].pop("version")
+    raw["firmwareCtrlrRunning"] = []
+    raw["fabricNode"][0]["version"] = raw["topSystem"][0]["version"] = "unknown"
+    snapshot = aci.build_snapshot(raw)
+    assert snapshot["nodes"][1]["version_conflict"] and not snapshot["nodes"][2]["version_conflict"]
+    devices = snapshot_devices(snapshot, "cisco_aci")
+    assert [d["version"] for d in devices] == ["16.1(2b)", "16.1(2a) custom-8"]
+    assert software_routes._psirt_targets(devices) == []
+    assert version_spread(devices)[0]["behind_newest"] == 0
+    assert all(not advisory_applies(d, {"affected_versions": ["*"]}) for d in devices)
 
 
 def test_snapshot_devices_read_the_opnsense_firewall_version():
@@ -1463,6 +1505,110 @@ def test_api_psirt_sync_stores_advisories_for_the_tracked_versions(api, monkeypa
     job = _wait(api, api.post("/api/software/psirt/sync").json()["job_id"])
     assert job["status"] == "failed" and "rejected the client ID or secret" in job["error"]
     assert api.get("/api/software/settings").json()["settings"]["psirt_last_sync_status"] == "failed"
+
+
+def test_aci_psirt_scopes_shared_ids_and_keeps_acknowledgements_on_partial_sync(api, monkeypatch):
+    raw = aci_sample.build_sample_raw()
+    ref = api.post("/api/sources/sample?provider=cisco_aci").json()["org_ref"]
+
+    async def snapshots():
+        return [(ref, aci.build_snapshot(raw))]
+
+    monkeypatch.setattr(software_routes, "latest_snapshots", snapshots)
+    fake = _install_psirt(monkeypatch)
+    product = "Cisco Application Policy Infrastructure Controller"
+    release = "16.1(2a)"
+    calls = []
+    partial = False
+    products = [
+        {**_ADVISORY, "productNames": [product + " (APIC)"]},
+        {**_ADVISORY, "advisoryId": "unrelated", "productNames": [product + " Enterprise Module"]},
+    ]
+
+    def handler(request):
+        if request.url.host == "id.cisco.com":
+            return fake.handler(request)
+        path, params = request.url.path, request.url.params
+        calls.append(path.rsplit("/", 1)[-1])
+        if path.endswith("/OS_version/OS_data"):
+            assert params["OSType"] == "aci"
+            return httpx.Response(200, json=[{"nos_type": "ACI", "nos_version": release}])
+        assert params["pageIndex"] == "1" and params["pageSize"] == "100"
+        if path.endswith("/product"):
+            assert params["product"] == product
+            rows = products
+        else:
+            assert path.endswith("/OSType/aci") and params["version"] == release
+            if partial:
+                return httpx.Response(200, json={"errorCode": "NOT_FOUND"})
+            rows = [_ADVISORY]
+        return httpx.Response(200, json={"advisories": rows, "paging": {"next": "NA", "count": len(rows)}})
+
+    monkeypatch.setattr(software_routes, "_PSIRT_TRANSPORT", httpx.MockTransport(handler))
+    assert api.post("/api/software/refresh").status_code == 200
+    api.put("/api/software/settings", json={"psirt_client_id": "client", "psirt_client_secret": "secret"})
+
+    def sync():
+        return _wait(api, api.post("/api/software/psirt/sync").json()["job_id"])
+
+    assert sync()["status"] == "completed"
+    assert calls == ["OS_data", "aci", "product"]
+    overview = api.get("/api/software/overview").json()
+    assert len(overview["devices"]) == 3
+    alerts = overview["alerts"]
+    assert len(alerts) == 3
+    apic, = (a for a in alerts if a["advisory_id"].endswith(":aci-apic"))
+    assert apic["match_confidence"] == "unconfirmed"
+    switches = [a for a in alerts if a["advisory_id"].endswith(":aci-switch")]
+    assert len(switches) == 2 and all(a["match_confidence"] == "confirmed" for a in switches)
+    leaf = _device(overview, "border-leaf")
+    item = next(a for a in overview["advisories"] if a["platform"] == "aci-switch")
+    assert item["psirt_releases"] == ["aci-switch:16.1(2a)"]
+    assert not advisory_applies(leaf, {**item, "platform": "", "psirt_releases": ["nx-os:16.1(2a)"]})
+    alert_id = next(a["id"] for a in switches if a["device_key"] == leaf["device_key"])
+    assert api.post(f"/api/software/alerts/{alert_id}/acknowledge").status_code == 200
+    reviewed = {"advisory_id": apic["advisory_id"], "platform": "aci-apic", "affected_versions": ["6.1(2a)"]}
+    assert api.put(f"/api/software/advisories/{apic['advisory_id']}", json=reviewed).status_code == 200
+    previous = "2026-01-02 03:04:05"
+    asyncio.run(db_module.set_software_settings({
+        software_routes.ACI_SWITCH_LAST_SUCCESS + release: previous,
+        software_routes.APIC_LAST_SUCCESS: previous,
+    }))
+    partial = True
+    products[1].pop("productNames")  # One incomplete hit invalidates the whole page.
+    job = sync()
+    assert job["status"] == "partial" and job["result"]["versions_checked"] == 0
+    overview = api.get("/api/software/overview").json()
+    for row in overview["advisory_coverage"]:
+        assert row["reason"] == "aci_check_failed"
+        assert row["sources"][0]["last_sync_at"] == previous
+    assert next(a for a in overview["alerts"] if a["id"] == alert_id)["acknowledged_at"]
+    assert next(a for a in overview["alerts"] if a["id"] == apic["id"])["match_confidence"] == "confirmed"
+    partial = False
+    products = [{**_ADVISORY, "productNames": [product + " Enterprise Module"]}]
+    assert sync()["status"] == "completed"  # A named, different product is a valid answer.
+    for bad in ([], [" "], ["NA"], [None], product):
+        products[0]["productNames"] = bad
+        job = sync()
+        assert job["status"] == "partial" and job["result"]["errors"][0].startswith("APIC:")
+    products[0]["productNames"] = [product + " (APIC)"]
+    for name, index in (("fabricNode", 1), ("topSystem", 1), ("firmwareRunning", 0)):
+        raw[name][index]["version"] = "16.1(2b)"
+    assert api.post("/api/software/refresh").json()["changed"] == 1
+    history = api.get("/api/software/history", params={"device_key": leaf["device_key"]}).json()["history"]
+    assert {h["version"] for h in history} == {"16.1(2a)", "16.1(2b)"}
+    calls.clear()
+    job = sync()
+    assert job["status"] == "partial" and job["result"]["versions_checked"] == 1
+    assert "1 version(s) checked" in job["result"]["message"]
+    assert calls == ["OS_data", "aci", "product"]  # Unlisted 2b never reached the version endpoint.
+    coverage = api.get("/api/software/overview").json()["advisory_coverage"]
+    builds = {c["version"]: c for c in coverage if c["platform"] == "aci-switch"}
+    valid, missing = builds[release], builds["16.1(2b)"]
+    assert valid["devices"] == missing["devices"] == 1
+    assert valid["reason"] == "" and valid["advisories"] == 1 and valid["sources"][0]["last_sync_at"]
+    assert missing["reason"] == "aci_unlisted" and missing["advisories"] == 0
+    assert missing["sources"][0]["last_sync_at"] == ""
 
 
 def test_sdwan_psirt_shared_id_retains_the_confirmed_edge_alert(api, monkeypatch):
