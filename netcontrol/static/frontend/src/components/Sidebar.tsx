@@ -13,7 +13,7 @@ import {
 } from '@/lib/sidebarState';
 import { useMediaQuery } from '@/lib/useMediaQuery';
 
-import { useAddSource } from './AddSourceProvider-context';
+import { ADD_SOURCE_TITLE, useAddSource } from './AddSourceProvider-context';
 import { ic, isGroup, isRoute, type LegacyItem, type NavGroup, type RouteItem } from './navItems';
 import { useVisibleNav } from './useVisibleNav';
 
@@ -161,7 +161,7 @@ export function Sidebar({ username, mobileOpen, onMobileClose, onOpenUserMenu }:
           <button
             type="button"
             className="nav-link nav-action"
-            title={collapsed ? 'Add source' : 'Connect Meraki, Cato, a firewall manager or a cloud account'}
+            title={collapsed ? 'Add source' : ADD_SOURCE_TITLE}
             onClick={addSource.open}
           >
             {ic.addSource}

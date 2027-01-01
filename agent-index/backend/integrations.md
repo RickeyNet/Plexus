@@ -1,12 +1,8 @@
 # Vendor integrations (`netcontrol/integrations/`)
 
-Read this when you touch a vendor API integration (Meraki, Cato, Cisco FDM/FMC,
-Panorama, Appgate, OPNsense, AWS, Azure, GCP), topology snapshots, the topology
-availability tracker, software/CVE tracking, vendor alert feeds, or when a change
-must satisfy the Vendor Monitoring Parity Standard. Per-file one-liners:
-[../generated/backend-files/](../generated/backend-files/README.md); routes and gates in
-[../generated/api-routes/](../generated/api-routes/README.md); tables in
-[../generated/db-tables.md](../generated/db-tables.md). No `generated/`? Run `python tools/build_agent_index.py`.
+Vendor APIs, snapshots, availability, software, CVEs and alert feeds.
+[Files](../generated/backend-files/README.md) · [Routes and gates](../generated/api-routes/README.md) ·
+[Tables](../generated/db-tables.md). Missing maps: `python tools/build_agent_index.py`.
 
 ## Key files
 
@@ -45,7 +41,7 @@ must satisfy the Vendor Monitoring Parity Standard. Per-file one-liners:
 | `cisco_fdm/` | `FdmClient` | feeds the **inventory poll** (`monitoring._process_poll_result`), not a snapshot | yes | no | the odd one out |
 | `vsphere/` | SOAP `client.py` (`VsphereClient`, `READ_METHODS`; certificate always checked) | `collector.py` (`collect_vsphere`: vCenter or one ESXi host, read part by part and page by page) | `source.py` `build_snapshot`: the inventory as read under `snapshot["inventory"]`, no nodes | yes (`build_sample_objects`, `build_sample_raw`) | a source (`provider` `vsphere`: `source.py` holds its options, CA check, failure messages and reasons; `collector.check_access` is the test; `org_id` pins the vCenter instance ID) whose collection is stored and mirrored as virtualization records (`records.py`: the pure mapping; `netcontrol/routes/virtualization.py` `sync_vsphere_virtual_machines`, called from `_store_snapshot`; records bound by `source_id`/`source_uid`, host placements in `cluster_host_sources`, migration 0277; tests `tests/test_vsphere_virtualization.py`) and tracked for availability and SLA (`availability.py`: the pure state rules of hosts, virtual machines, clusters and datastores, read by `extract_entity_states`; a switched-off machine or a host in maintenance mode is `unknown`, never `down`; tests `tests/test_vsphere_availability.py`) and measured (`perf.py` `collect_performance`: disk latency and traffic from the performance manager after `collect_vsphere`, never fatal; `metrics.py`: the pure values by metric name of each host, machine and datastore, `None` for one not read, and the built-in alert levels; `netcontrol/routes/entity_values.py` `record_vsphere_values`, called from `_store_snapshot`, stores them in `topology_entity_values` (raw, `retention_days`) and `topology_entity_value_daily` (`sla_retention_days`; migration 0278, both pruned by `purge_topology_entity_metrics`) and raises and resolves the built-in alerts and the alert rules on a `vsphere_*` metric; tests `tests/test_vsphere_values.py`) and drawn with the Hyper-V servers (`netcontrol/integrations/virtual_hosts.py`, read by `netcontrol/routes/virtual_topology.py`; tests `tests/test_virtual_hosts_topology.py`); tests `tests/test_vsphere_source.py`; design in `docs/superpowers/specs/2026-12-29-vsphere-hyper-v-collection-design.md`; tests `tests/test_vsphere_collection.py` |
 | `hyperv/` | none: the Windows server agent pushes a `virtualization` report (`report.py`, strict; `deploy/windows/server-agent`) | - | no snapshot: `netcontrol/routes/server_agents.py` stores it (`routes/db/hyperv.py`, migration 0279) | yes (`sample.report`) | `records.py` (pure mapping); `netcontrol/routes/hyperv_virtualization.py` mirrors it as virtualization records under the vSphere rules, one record per machine GUID across servers (holder, move, `held`); run by `server_agent_loop` through `netcontrol/routes/hyperv_monitoring.py` `run_pass`, which then builds one inventory from every stored report (`availability.build_inventory`) and records it as provider `hyperv`, source 1 (`availability.py` states, `metrics.py` values and built-in alerts, judged by `entity_values.record_hyperv_values`) and gives Software Versions each server's Windows version (`tracked_devices`, platform `windows-server`); tests `tests/test_hyperv_virtualization.py`, `tests/test_hyperv_monitoring.py` |
-| `bigip/` | iControl REST, token sign-in, TLS always checked | `collector.py` | `normalize.py`: appliance nodes, allow-listed data under `bigip`; `forwarding.py`: map and path trace (`tests/test_path_trace_bigip.py`); `availability.py`: HA links, services, counters and connections | `sample.build_sample_raw` | `source.py`: options, access check, failures; `org_id` pins the chassis after collection; `tests/test_bigip_source.py`, `tests/test_bigip_availability.py`; software tracker (version, advisory match, end-of-support entries): `tests/test_bigip_software.py` |
+| `bigip/` ([F5 BIG-IP](../../docs/f5-big-ip.md)) | iControl REST token, verified TLS | `collector.py` | `normalize.py` (appliances); `forwarding.py` (map, path); `availability.py` (HA, services, traffic) | `sample.build_sample_raw` | `source.py` (rights, chassis pin in `org_id`), `metrics.py`, `certificates.py`, `config.py`, `netcontrol/routes/bigip_backup.py`; `tests/test_bigip_collection.py`, `tests/test_bigip_source.py`, `tests/test_bigip_availability.py`, `tests/test_bigip_software.py`, `tests/test_path_trace_bigip.py` |
 | `apc/`, `synology/` | SNMP readers used by the poll | - | - | - | see [monitoring.md](monitoring.md) |
 | `apps/` | `base.AppMonitor` per app, `APPS` registry | - | - | yes | app probes (Home Assistant, Jellyfin) |
 | `pathtrace/`, `software/`, `os_cves/` | engines, not vendors | | | | no `anyconnect/` package: legacy key `anyconnect` is read as `fmc` |
@@ -133,14 +129,13 @@ Steps: the `add-vendor-integration` skill (`.claude/skills/add-vendor-integratio
 
 ## Gotchas
 
-- Everything is "meraki"-named (`meraki_orgs`, `create_meraki_snapshot`, `MerakiOrgCreate`) but holds every provider; routes are `/api/sources/*`.
-- `routes/db/topology.py` is NOT API snapshots: it holds SNMP neighbor links, interfaces, STP, config baselines/backups/drift, compliance, risk and deployments.
-- Cloud snapshots are not stored per account: fixed `org_ref` `AWS_ORG_REF=-1`, `AZURE_ORG_REF=-2`, `GCP_ORG_REF=-3`, rebuilt from Cloud Visibility rows.
-- A first-seen entity is a baseline (no alert). An entity down behind another down entity raises none (root cause).
-- `record_snapshot_states` and the post-store hooks are best-effort: they log and never fail the build. Check logs, not job status.
-- For availability ingestion, retention and alert dispatch, see [inventory and topology SLA workflows](monitoring.md#inventory-and-topology-sla-workflows).
-- `snapshot_devices` returns nothing for AWS/Azure/GCP: clouds have no software tracking yet (documented gap).
-- Status reads exist only for Meraki, Cato, AWS, Azure (`source_status.py`); GCP, FMC, Panorama, Appgate, OPNsense change state per collection only.
+- All `/api/sources/*` providers use `meraki_orgs`, `create_meraki_snapshot`, `MerakiOrgCreate`.
+- `routes/db/topology.py` holds SNMP neighbors, interfaces, STP, configs, compliance, risk and deployments, not API snapshots.
+- Cloud Visibility rebuilds one snapshot per cloud: `AWS_ORG_REF=-1`, `AZURE_ORG_REF=-2`, `GCP_ORG_REF=-3`.
+- First state = baseline; expiry and health can alert immediately. Root cause holds dependent down alerts.
+- `record_snapshot_states` and post-store hook failures only log. See [SLA workflows](monitoring.md#inventory-and-topology-sla-workflows).
+- `snapshot_devices` skips AWS/Azure/GCP (no versions).
+- Only Meraki, Cato, AWS and Azure have between-collection reads (`source_status.py`).
 - `cisco_fdm` hosts are inventory hosts polled by `fdm_poll_loop`, not topology sources.
 - Legacy provider key `anyconnect` is read as `fmc` (`LEGACY_PROVIDERS` and `provider_key` in
   `provider_keys.py`, which imports nothing; the source routes, device import, software tracker and

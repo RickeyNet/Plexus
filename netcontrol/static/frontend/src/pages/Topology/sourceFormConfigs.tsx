@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import type { CloudProvider, MerakiOrg, MerakiOrgInput, OrgBuildOptions } from '@/api/meraki';
+import { GuideLink } from '@/components/GuideLink';
 
 import {
   APPGATE_OPTION_TOGGLES,
@@ -458,7 +459,13 @@ const BIGIP: SourceFormConfig = {
   blocks: [
     {
       kind: 'note',
-      content: 'Use a read-only account with access to the partitions you want to collect. Plexus reads the appliance and its peers through iControl REST. The password is stored encrypted.',
+      content: (
+        <>
+          Use a read-only account with iControl REST access to the partitions you want to collect.
+          Plexus reads the appliance and its peers and stores the password encrypted.{' '}
+          <GuideLink guide="F5-BIG-IP#where-it-is-and-what-you-need" newTab>Account and permissions (new tab)</GuideLink>
+        </>
+      ),
     },
     { kind: 'fields', fields: [{ ...NAME_FIELD, placeholder: 'East load balancer' }] },
     {
