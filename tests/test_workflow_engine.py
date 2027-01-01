@@ -1786,10 +1786,19 @@ def test_a_failed_run_runs_again_from_its_failed_step_and_keeps_the_earlier_resu
     assert run["state"] == "success" and run["finished_at"] is not None and len(_jobs()) == 5
 
 
-def test_a_run_that_fails_again_can_be_run_again_once_more(env):
-    run_id = _failed_change(env)
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_run_that_fails_again_can_be_run_again_once_more(env, monkeypatch, legacy):
+    run_id = _failed_change(env, max_run_minutes=45)
+    original = _stored(run_id)
+    started = datetime.fromisoformat(original["started_at"])
+    if not legacy:
+        # The run keeps its own limit even if its workflow is gone.
+        assert _run(db.delete_workflow(original["workflow_id"], expected_version=original["workflow_version"]))
+    first = started + timedelta(days=1)
+    _at(monkeypatch, first.isoformat())
     r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": _stored(run_id)["state_rev"]})
     assert r.status_code == 200, r.text
+    assert datetime.fromisoformat(_stored(run_id)["deadline_utc"]) == first + timedelta(minutes=45)
     _end(_job_id(run_id, "change"), "failed", hosts_failed=2)
     _pass()
     assert _states(run_id)["rollback"] == "queued"
@@ -1797,9 +1806,17 @@ def test_a_run_that_fails_again_can_be_run_again_once_more(env):
     _pass()
     assert _stored(run_id)["state"] == "failed"
     assert _offered(env["owner"], run_id)["change"] is True
+    if legacy:
+        # Simulate an upgrade after the first rerun already moved the deadline.
+        _run(_write("UPDATE workflow_runs SET max_run_minutes = NULL WHERE id = ?", (run_id,)))
+    second = first + timedelta(days=1)
+    _at(monkeypatch, second.isoformat())
     r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": _stored(run_id)["state_rev"]})
     assert r.status_code == 200, r.text
-    assert _steps(run_id)["change"]["attempt"] == 3 and _stored(run_id)["state"] == "running"
+    run = _stored(run_id)
+    assert _steps(run_id)["change"]["attempt"] == 3 and run["state"] == "running"
+    assert run["started_at"] == original["started_at"]
+    assert datetime.fromisoformat(run["deadline_utc"]) == second + timedelta(minutes=45)
 
 
 def test_only_the_starter_or_an_admin_runs_a_failed_run_again(env):

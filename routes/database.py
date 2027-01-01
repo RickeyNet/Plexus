@@ -844,6 +844,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     workflow_id      INTEGER REFERENCES workflows(id) ON DELETE SET NULL,
     workflow_name    TEXT    NOT NULL DEFAULT '',
     workflow_version INTEGER NOT NULL DEFAULT 0,
+    -- The original limit survives a new deadline on every rerun. NULL on older runs.
+    max_run_minutes  INTEGER,
     exclusive        INTEGER NOT NULL DEFAULT 1,
     graph_json       TEXT    NOT NULL DEFAULT '{}',
     inputs_json      TEXT    NOT NULL DEFAULT '{}',

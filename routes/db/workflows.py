@@ -384,9 +384,9 @@ async def insert_workflow_run(
     # between the two statements leaves no row to copy.
     cursor = await db.execute(
         """INSERT INTO workflow_runs
-               (workflow_id, workflow_name, workflow_version, exclusive, graph_json, inputs_json,
+               (workflow_id, workflow_name, workflow_version, max_run_minutes, exclusive, graph_json, inputs_json,
                 host_ids, started_by_id, started_by, started_via, state, started_at, deadline_utc, advanced_at)
-           SELECT w.id, w.name, w.version, w.exclusive, w.graph_json, ?, ?, ?, ?, ?, 'running', ?, ?, ?
+           SELECT w.id, w.name, w.version, w.max_run_minutes, w.exclusive, w.graph_json, ?, ?, ?, ?, ?, 'running', ?, ?, ?
            FROM workflows w WHERE w.id = ? AND w.version = ?
            RETURNING id""",
         (
@@ -1049,14 +1049,14 @@ async def settle_workflow_run_notice(
         await db.close()
 
 
-def _run_minutes(started_at: object, deadline_utc: object) -> int:
-    """The time limit a run was started with, in minutes: what lies between
-    its start and its deadline. A day when either cannot be read."""
+def _legacy_run_minutes(started_at: object, deadline_utc: object) -> int:
+    """Best estimate for an older run whose original workflow version is gone.
+    A previous rerun may have moved the deadline beyond the seven-day limit."""
     try:
         span = datetime.fromisoformat(str(deadline_utc)) - datetime.fromisoformat(str(started_at))
     except TypeError, ValueError:
         return 1440
-    return max(1, int(span.total_seconds() // 60))
+    return min(10080, max(1, int(span.total_seconds() // 60)))
 
 
 def _steps_behind(graph: dict, step_key: str) -> set[str]:
@@ -1101,8 +1101,15 @@ async def rerun_workflow_run_from_step(run_id: int, step_key: str, *, state_rev:
                 await db.execute("SELECT id FROM workflows WHERE id = ? FOR UPDATE", (int(workflow_id),))
             if await _lock_run(db, int(run_id), state_rev, ("failed",)) is None:
                 return False
+            # Older runs have no saved limit. Only the exact workflow version
+            # can recover it if a previous rerun already moved the deadline.
             cursor = await db.execute(
-                "SELECT reason, graph_json, started_at, deadline_utc FROM workflow_runs WHERE id = ?", (int(run_id),)
+                """SELECT r.reason, r.graph_json, r.started_at, r.deadline_utc,
+                          COALESCE(r.max_run_minutes, w.max_run_minutes) AS max_run_minutes
+                   FROM workflow_runs r LEFT JOIN workflows w
+                     ON w.id = r.workflow_id AND w.version = r.workflow_version
+                   WHERE r.id = ?""",
+                (int(run_id),),
             )
             run = row_to_dict(await cursor.fetchone()) or {}
             if run.get("reason"):
@@ -1127,11 +1134,12 @@ async def rerun_workflow_run_from_step(run_id: int, step_key: str, *, state_rev:
                 (step_key, int(run_id), *keys),
             )
             now = await _dbcore.database_utc_now()
-            deadline = now + timedelta(minutes=_run_minutes(run.get("started_at"), run.get("deadline_utc")))
+            minutes = run["max_run_minutes"] or _legacy_run_minutes(run["started_at"], run["deadline_utc"])
+            deadline = now + timedelta(minutes=minutes)
             await db.execute(
                 "UPDATE workflow_runs SET state = 'running', reason = '', finished_at = NULL, notified_at = NULL, "
-                "deadline_utc = ?, advanced_at = ?, state_rev = state_rev + 1 WHERE id = ?",
-                (deadline.isoformat(), now.isoformat(), int(run_id)),
+                "max_run_minutes = ?, deadline_utc = ?, advanced_at = ?, state_rev = state_rev + 1 WHERE id = ?",
+                (minutes, deadline.isoformat(), now.isoformat(), int(run_id)),
             )
         await db.commit()
         return True
