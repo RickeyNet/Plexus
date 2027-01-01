@@ -206,6 +206,12 @@ occurrence), `word` (keep the n-th whitespace-separated word, from 1),
 makes that source unusable, so a changed format falls through to the next
 source and then to today's value, and never stores half a string.
 
+A source may also carry `join`: up to three more scalar instances whose
+text follows the first, a dot between each, for a version its MIB gives as
+separate numbers. The steps then apply to the joined text, and a missing
+part makes the source unusable. The joined instances count towards the
+limit of the identity GET below.
+
 Usable means: not an SNMP "no such" answer, not empty after the steps, at
 most 255 characters, and, for a serial, passing `real_serial` (the existing
 placeholder filter), for a name, `configured_device_name`.

@@ -1,0 +1,73 @@
+{
+  "walk": {
+    "1.3.6.1.2.1.1.1.0": "Eaton UPS network card",
+    "1.3.6.1.2.1.1.2.0": "1.3.6.1.4.1.534.1",
+    "1.3.6.1.2.1.1.3.0": 360000,
+    "1.3.6.1.2.1.1.5.0": "device-1.example.com",
+    "1.3.6.1.2.1.2.2.1.7.1": 1,
+    "1.3.6.1.2.1.2.2.1.8.1": 1,
+    "1.3.6.1.2.1.33.1.1.2.0": "EXAMPLE-UPS",
+    "1.3.6.1.2.1.33.1.1.3.0": "1.40",
+    "1.3.6.1.2.1.33.1.1.4.0": "2.1.5",
+    "1.3.6.1.2.1.33.1.2.1.0": 3,
+    "1.3.6.1.2.1.33.1.2.3.0": 12,
+    "1.3.6.1.2.1.33.1.2.4.0": 35,
+    "1.3.6.1.2.1.33.1.2.7.0": 27,
+    "1.3.6.1.2.1.33.1.3.3.1.2.1": 0,
+    "1.3.6.1.2.1.33.1.3.3.1.3.1": 0,
+    "1.3.6.1.2.1.33.1.4.1.0": 5,
+    "1.3.6.1.2.1.33.1.4.4.1.2.1": 230,
+    "1.3.6.1.2.1.33.1.4.4.1.5.1": 64,
+    "1.3.6.1.2.1.33.1.6.2.1.2.1": "1.3.6.1.2.1.33.1.6.3.2",
+    "1.3.6.1.2.1.33.1.6.2.1.2.2": "1.3.6.1.2.1.33.1.6.3.16"
+  },
+  "identity": {
+    "name": [
+      "device-1.example.com"
+    ],
+    "model": [
+      "EXAMPLE-UPS"
+    ],
+    "version": [
+      "2.1.5"
+    ]
+  },
+  "expected": {
+    "uptime_seconds": 3600,
+    "interfaces": {
+      "1": "up"
+    },
+    "ups": {
+      "unit": "ups",
+      "reader": "rfc1628",
+      "model": "EXAMPLE-UPS",
+      "firmware": "1.40",
+      "firmware_version": "",
+      "serial": "",
+      "output_status": 3,
+      "output_status_label": "On battery",
+      "battery_status": 3,
+      "battery_status_label": "Low",
+      "battery_capacity_pct": 35,
+      "runtime_minutes": 12.0,
+      "output_load_pct": 64,
+      "battery_needs_replacing": false,
+      "input_voltage_v": 0.0,
+      "input_frequency_hz": 0.0,
+      "output_voltage_v": 230.0,
+      "last_transfer_cause": null,
+      "last_transfer_cause_label": "",
+      "battery_temperature_c": 27.0,
+      "probe_temperature_c": null,
+      "nmc_model": "",
+      "nmc_firmware": "2.1.5",
+      "input_power_w": null,
+      "outlets": [],
+      "outlet_power_max_w": null,
+      "overloaded": false,
+      "faults": [
+        "fan failure"
+      ]
+    }
+  }
+}

@@ -1,0 +1,84 @@
+# Eaton UPS (network card): what the monitoring poll reads from one. Format:
+# netcontrol/device_definitions/__init__.py. Eaton lists the standard
+# UPS-MIB (RFC 1628) among the MIBs its card answers; every UPS object here
+# is from that RFC. The power state itself (battery, load, runtime, input,
+# output, alarms) is read by netcontrol/power_units.py into the checks and
+# alerts an APC UPS has.
+
+schema: 1
+key: eaton_ups
+revision: 1
+title: Eaton UPS (network card)
+vendor: Eaton
+device_type: eaton_ups
+os: eaton-ups-card
+category: ups
+
+match:
+  # Eaton documents no sysObjectID that could be read here: any
+  # number under its registered enterprise (534) that also answers the
+  # UPS-MIB battery status is one of its UPS cards.
+  sys_object_id: ["1.3.6.1.4.1.534"]
+  answers: ["1.3.6.1.2.1.33.1.2.1.0"]            # upsBatteryStatus
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+  model:
+    - oid: "1.3.6.1.2.1.33.1.1.2.0"              # upsIdentModel
+      prefer: true
+  version:
+    - oid: "1.3.6.1.2.1.33.1.1.4.0"              # upsIdentAgentSoftwareVersion
+      prefer: true
+
+# The card documents no processor or memory object: none is asked.
+cpu:
+  oid: ""
+memory:
+  used: ""
+  free: ""
+  total: ""
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+health: []
+
+notes: |
+  Eaton Gigabit Network Card (Network-M2) user guide, supported MIBs: xUPS MIB,
+  Standard IETF UPS MIB (RFC 1628), Sensor MIB.
+  https://www.eaton.com/content/dam/eaton/products/backup-power-ups-surge-it-power-distribution/power-management-software-connectivity/eaton-gigabit-network-card/eaton-network-m2-user-guide.pdf
+  RFC 1628, UPS Management Information Base: https://www.rfc-editor.org/rfc/rfc1628
+  IANA enterprise number 534, Eaton Corporation: 1.3.6.1.4.1.534
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  UPS-MIB::upsIdentModel 1.3.6.1.2.1.33.1.1.2
+  UPS-MIB::upsIdentUPSSoftwareVersion 1.3.6.1.2.1.33.1.1.3
+  UPS-MIB::upsIdentAgentSoftwareVersion 1.3.6.1.2.1.33.1.1.4
+  UPS-MIB::upsBatteryStatus 1.3.6.1.2.1.33.1.2.1
+  UPS-MIB::upsEstimatedMinutesRemaining 1.3.6.1.2.1.33.1.2.3
+  UPS-MIB::upsEstimatedChargeRemaining 1.3.6.1.2.1.33.1.2.4
+  UPS-MIB::upsBatteryTemperature 1.3.6.1.2.1.33.1.2.7
+  UPS-MIB::upsInputFrequency 1.3.6.1.2.1.33.1.3.3.1.2
+  UPS-MIB::upsInputVoltage 1.3.6.1.2.1.33.1.3.3.1.3
+  UPS-MIB::upsOutputSource 1.3.6.1.2.1.33.1.4.1
+  UPS-MIB::upsOutputVoltage 1.3.6.1.2.1.33.1.4.4.1.2
+  UPS-MIB::upsOutputPercentLoad 1.3.6.1.2.1.33.1.4.4.1.5
+  UPS-MIB::upsAlarmDescr 1.3.6.1.2.1.33.1.6.2.1.2
+  UPS-MIB::upsWellKnownAlarms 1.3.6.1.2.1.33.1.6.3
+
+  Units: minutes, percent, degrees Centigrade, RMS volts, 0.1 Hz. The
+  version is the card's (the agent's); the UPS firmware is shown, not
+  tracked. upsOutputSource and upsBatteryStatus are translated to the
+  codes the UPS checks read; battery bad sets the replace flag, output
+  overload the overload alert, and the fault alarms (temperature, input,
+  output, bypass, charger, fan, fuse, general, test failed,
+  communications lost) the UPS fault alert.
+  Gaps: the serial number, the environment probe and anything else only
+  Eaton's own xUPS and Sensor MIBs hold are not read: those MIB files are
+  served by the card itself and were not reviewed, so nothing from them is
+  assumed. No serial object exists in RFC 1628. No CPU or memory object is
+  documented. A card whose object ID is outside enterprise 534 is not
+  recognised: set its type by hand.

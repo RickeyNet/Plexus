@@ -1,0 +1,84 @@
+# Vertiv Liebert UPS: what the monitoring poll reads from one. Format:
+# netcontrol/device_definitions/__init__.py. Vertiv lists the standard
+# UPS-MIB (RFC 1628) among the MIBs its card answers; every UPS object here
+# is from that RFC. The power state itself (battery, load, runtime, input,
+# output, alarms) is read by netcontrol/power_units.py into the checks and
+# alerts an APC UPS has.
+
+schema: 1
+key: vertiv_ups
+revision: 1
+title: Vertiv Liebert UPS
+vendor: Vertiv
+device_type: vertiv_ups
+os: liebert-ups-card
+category: ups
+
+match:
+  # Vertiv (Liebert) documents no sysObjectID that could be read here: any
+  # number under its registered enterprise (476) that also answers the
+  # UPS-MIB battery status is one of its UPS cards.
+  sys_object_id: ["1.3.6.1.4.1.476"]
+  answers: ["1.3.6.1.2.1.33.1.2.1.0"]            # upsBatteryStatus
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+  model:
+    - oid: "1.3.6.1.2.1.33.1.1.2.0"              # upsIdentModel
+      prefer: true
+  version:
+    - oid: "1.3.6.1.2.1.33.1.1.4.0"              # upsIdentAgentSoftwareVersion
+      prefer: true
+
+# The card documents no processor or memory object: none is asked.
+cpu:
+  oid: ""
+memory:
+  used: ""
+  free: ""
+  total: ""
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+health: []
+
+notes: |
+  Liebert IntelliSlot Unity Card Installer/User Guide (SL-52645), SNMP
+  settings: RFC-1628 MIB and Liebert Global Products (LGP) MIB, each enabled
+  on the card. The RFC-1628 MIB must be enabled for this definition.
+  https://www.vertiv.com/globalassets/shared/Liebert-IntelliSlot-Unity-Card-UM-EN-NA-SL-52645.pdf
+  RFC 1628, UPS Management Information Base: https://www.rfc-editor.org/rfc/rfc1628
+  IANA enterprise number 476, Liebert Corporation: 1.3.6.1.4.1.476
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  UPS-MIB::upsIdentModel 1.3.6.1.2.1.33.1.1.2
+  UPS-MIB::upsIdentUPSSoftwareVersion 1.3.6.1.2.1.33.1.1.3
+  UPS-MIB::upsIdentAgentSoftwareVersion 1.3.6.1.2.1.33.1.1.4
+  UPS-MIB::upsBatteryStatus 1.3.6.1.2.1.33.1.2.1
+  UPS-MIB::upsEstimatedMinutesRemaining 1.3.6.1.2.1.33.1.2.3
+  UPS-MIB::upsEstimatedChargeRemaining 1.3.6.1.2.1.33.1.2.4
+  UPS-MIB::upsBatteryTemperature 1.3.6.1.2.1.33.1.2.7
+  UPS-MIB::upsInputFrequency 1.3.6.1.2.1.33.1.3.3.1.2
+  UPS-MIB::upsInputVoltage 1.3.6.1.2.1.33.1.3.3.1.3
+  UPS-MIB::upsOutputSource 1.3.6.1.2.1.33.1.4.1
+  UPS-MIB::upsOutputVoltage 1.3.6.1.2.1.33.1.4.4.1.2
+  UPS-MIB::upsOutputPercentLoad 1.3.6.1.2.1.33.1.4.4.1.5
+  UPS-MIB::upsAlarmDescr 1.3.6.1.2.1.33.1.6.2.1.2
+  UPS-MIB::upsWellKnownAlarms 1.3.6.1.2.1.33.1.6.3
+
+  Units: minutes, percent, degrees Centigrade, RMS volts, 0.1 Hz. The
+  version is the card's (the agent's); the UPS firmware is shown, not
+  tracked. upsOutputSource and upsBatteryStatus are translated to the
+  codes the UPS checks read; battery bad sets the replace flag, output
+  overload the overload alert, and the fault alarms (temperature, input,
+  output, bypass, charger, fan, fuse, general, test failed,
+  communications lost) the UPS fault alert.
+  Gaps: the serial number and anything else only the Liebert Global
+  Products MIB holds are not read: the MIB download was not reviewed, so
+  nothing from it is assumed. No serial object exists in RFC 1628. No CPU
+  or memory object is documented. A card with the RFC-1628 MIB disabled, or
+  an object ID outside enterprise 476, is not recognised.

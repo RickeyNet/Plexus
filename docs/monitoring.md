@@ -855,6 +855,95 @@ description and an answer to Ubiquiti's model object. Each file's notes name the
 number and what the vendor does not document; the
 [coverage page](vendor-monitoring-coverage.md) lists the gaps.
 
+Three firewall definitions read the device name, CPU, memory, interfaces,
+uptime and current connections. On a certain match, discovery also reads
+the model and software version, and the serial when available. The built-in
+definitions use the following objects and show extra values under **Readings**:
+
+- **Check Point Gaia** (`checkpoint_gaia`): allow the Check Point product
+  ID and the firewall connection count (`fwNumConn`) in the SNMP view.
+  Look for cluster role and health, VPN state by peer, temperature, voltage
+  status and RAID states. Power, fan and temperature faults can raise alerts.
+- **SonicWall SonicOS** (`sonicwall_sonicos`): allow the SonicWall ID and
+  `sonicCurrentRAMUtil`. The IPsec count is for phase 2 associations, so
+  one policy can appear more than once. Read each hardware sensor value
+  with its unit. The cited MIBs give no pollable HA role.
+- **WatchGuard Firebox** (`watchguard_firebox`): discovery recognises the
+  Firebox X and XTM product families. Fireware reports current IPsec tunnel
+  count and age, and FireCluster roles and health scores. Memory needs both
+  `memTotalReal` and `memSysAvail`. The enterprise MIBs do not identify a
+  standalone serial number.
+
+These firewalls use the usual host availability and SLA checks. VPN and
+cluster readings have no separate SLA. Table readings show up to 200 rows;
+an absent peer is not evidence of a failed tunnel. The definitions include
+invented walks for review and have not been verified on live appliances.
+
+Four definitions cover UPSs and rack power strips of other makers than APC.
+Their power state lands where an APC UPS's does: the status card on the
+device page, the `ups_*` charts and rule metrics, and the UPS alerts (on
+battery, battery, output, overload, battery temperature). The alarms a unit
+reports itself raise one more alert, **UPS fault** (`ups_fault`), which
+names them and clears when the unit stops reporting them.
+
+- **Eaton UPS** (`eaton_ups`) and **Vertiv Liebert UPS** (`vertiv_ups`):
+  read through the standard UPS-MIB (RFC 1628). On a Liebert card, enable
+  **RFC-1628 MIB** in its SNMP settings. A depleted battery reads as low,
+  bypass as an unprotected output, and the UPS's battery-bad alarm as
+  "needs replacing". The serial number is not read.
+- **Raritan PX power strip** (`raritan_pdu`): inlet voltage, frequency and
+  power, and each outlet's power and on / off state. The strip has no load
+  percentage: the overload alert follows the inlet current's upper critical
+  threshold set on the strip.
+- **Server Technology PRO power strip** (`servertech_pdu`): input cords,
+  load (the most used cord), voltage, frequency, and each outlet's power and
+  state. The output alert fires when every input cord is off. Cord,
+  temperature sensor and fan status raise the power supply, temperature and
+  fan alerts. Strips that answer only the older Sentry3 MIB are not read.
+
+A power strip also stores `ups_input_power_w`, `ups_outlet_power_max_w`
+(both usable in alert rules) and `ups_outlet_power_w` per outlet (label
+`outlet`). None of the four reports CPU or memory. They are shown in the
+UPS category, and have been checked against invented walks, not live units.
+
+One definition covers a server's management controller, the **Supermicro
+server BMC** (`supermicro_bmc`), from the MIB Supermicro publishes for it.
+Discovery sets the type of a device that answers the BMC's firmware version
+object, and reads the product name, the serial number and the firmware
+version. The poll reads the interfaces and each power supply's state: a
+failed supply raises the power supply alert. Under **Readings** it shows
+whether the server is powered on, every sensor of the board (temperatures,
+fans, voltages) as the text the BMC gives, the state of each RAID disk and
+volume, the highest predicted failure count of the disks and the slowest
+power supply fan. The MIB gives the sensors no unit and no state, so fans
+and temperatures raise no alert of their own; it has no CPU or memory use
+and no overall health. The definition is checked against an invented walk,
+not a live server. Dell iDRAC, HPE iLO and Lenovo XClarity Controller have
+no definition yet (see the [coverage page](vendor-monitoring-coverage.md)).
+
+Three definitions cover storage systems: **TrueNAS** (`truenas`), **NetApp
+ONTAP** (`netapp_ontap`) and **QNAP NAS** (`qnap_nas`). Each reads the name
+and the interfaces. What else is read depends on what the maker publishes:
+
+- TrueNAS publishes its MIB file. The poll reads each pool's health and
+  space and each drive's temperature into the NAS state a Synology unit has,
+  shown on the device page, with the same alerts: a degraded or faulted
+  pool, a pool nearly full and a hot drive. CPU and memory come from the
+  standard objects its SNMP agent serves. The MIB has no model, serial
+  number, version, fan or power supply object.
+- NetApp keeps its MIB file behind a support sign-in. Its knowledge base
+  names the objects for the size and use of each volume and aggregate: those
+  are read into the same NAS state, and a volume nearly full raises the
+  alert. Nothing else of ONTAP is read: no model, serial number, version,
+  CPU, memory, disk or hardware state.
+- QNAP offers its MIB file only as a download from the NAS. A QNAP NAS is
+  recognised, and its CPU and memory are read where it serves the standard
+  objects; its volumes, disks and hardware state are not read yet.
+
+The definitions are checked against invented walks, not live systems. To
+close the NetApp and QNAP gaps, the maker's MIB file is needed (see the
+[coverage page](vendor-monitoring-coverage.md)).
+
 Open **Monitoring > Configure > Device definitions**. Anyone with Monitoring
 access can export a definition and expand **Used by** to see the devices
 they can access. Only administrators can test or change definitions.
@@ -1144,6 +1233,11 @@ alert without a syslog message or a trap:
 | Ubiquiti EdgeSwitch (`ubiquiti_edgeswitch`) | `ubntPsuOperStatus` (UBNT-EdgeMAX-MIB) | Not read (the slowest fan's speed is a reading) | Not read (the hottest thermometer is a reading) |
 | MikroTik RouterOS (`mikrotik_routeros`) | `mtxrHlPowerSupplyState` (MIKROTIK-MIB), one item; the backup supply's state is a reading | Not read (the two fan speeds are readings) | Not read (the two temperatures are readings) |
 | VyOS (`vyos`) | Not read (VyOS documents no object) | Not read | Not read |
+| Check Point Gaia (`checkpoint_gaia`) | `powerSupplyStatus` | `fanSpeedSensorStatus` | `tempertureSensorStatus` (CHECKPOINT-MIB spelling) |
+| SonicWall SonicOS (`sonicwall_sonicos`) | No separate state | Sensor readings where reported | Sensor readings where reported |
+| WatchGuard Firebox (`watchguard_firebox`) | FireCluster member hardware score only | No separate state | No separate state |
+| Server Technology PRO power strip (`servertech_pdu`) | `st4InputCordStatus` per input cord (Sentry4-MIB) | `st4FanSensorStatus` | `st4TempSensorStatus` |
+| Eaton UPS, Vertiv Liebert UPS, Raritan PX power strip | Not read (the unit's own alarms are the UPS fault alert) | Not read | Not read |
 | Ubiquiti EdgeRouter (`ubiquiti_edgerouter`) | `ubntPsuOperStatus` (UBNT-EdgeMAX-MIB) | Not read (the slowest fan's speed is a reading) | Not read (the hottest thermometer is a reading) |
 
 Any other platform is not asked. One alert per supply, fan or fan tray, or

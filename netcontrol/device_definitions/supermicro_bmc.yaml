@@ -1,0 +1,161 @@
+# Supermicro server management controller (BMC): what the monitoring poll
+# reads from one. Format: netcontrol/device_definitions/__init__.py. Every
+# enterprise number is from the MIB file Supermicro publishes for its BMC
+# (ATEN-IPMI-MIB, IPMI-SNMP-Agent.mib in SMT_MIB.zip); the notes list each
+# object and say what that file does not document.
+
+schema: 1
+key: supermicro_bmc
+revision: 1
+title: Supermicro server BMC
+vendor: Supermicro
+device_type: supermicro_bmc
+os: supermicro-bmc
+category: server
+
+match:
+  # The MIB file names no sysObjectID and no description text. A device
+  # that answers the BMC's own firmware version object is one. Discovery
+  # asks for it in its first request (netcontrol/routes/snmp.py
+  # SUPERMICRO_BMC_VERSION_OID), so no device gets a request more.
+  answers: ["1.3.6.1.4.1.21317.1.5.1.0"]         # bmcMajorVesion
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+    - oid: "1.3.6.1.4.1.21317.1.5.6.0"           # hostName
+  model:
+    - oid: "1.3.6.1.4.1.21317.1.16.3.3.0"        # productName
+      prefer: true
+    - oid: "1.3.6.1.4.1.21317.1.16.2.3.0"        # boardProductName
+      prefer: true
+  serial:
+    - oid: "1.3.6.1.4.1.21317.1.16.3.6.0"        # productSerialNumber
+      prefer: true
+    - oid: "1.3.6.1.4.1.21317.1.16.2.4.0"        # boardSerialNumber
+      prefer: true
+    - oid: "1.3.6.1.4.1.21317.1.6.1.0"           # serialNumber (motherboard)
+      prefer: true
+  version:
+    # Three numbers in the MIB: major, minor and build, read as 1.73.6.
+    - oid: "1.3.6.1.4.1.21317.1.5.1.0"           # bmcMajorVesion
+      join:
+        - "1.3.6.1.4.1.21317.1.5.2.0"            # bmcMinorVesion
+        - "1.3.6.1.4.1.21317.1.5.7.0"            # bmcBuildVesion
+      prefer: true
+
+# The MIB has the processors and memory modules as an inventory (name,
+# speed, size), not their use: no CPU or memory percentage is asked.
+cpu:
+  oid: ""
+memory:
+  used: ""
+  free: ""
+  total: ""
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+
+health:
+  - table: power_supplies
+    kinds: [power]
+    state_oid: "1.3.6.1.4.1.21317.1.14.2.1.2"    # psuStatus
+    states:
+      0: [fail, down]
+      1: [good, ok]
+
+readings:
+  - metric_name: bmc_power_status
+    label: Server power
+    oid: "1.3.6.1.4.1.21317.1.4.0"               # powerStatus
+    type: enum
+    enum: {0: "off", 1: "on"}
+  # Every sensor of the board (temperatures, fans, voltages) as the text
+  # the BMC gives: the MIB states no unit, format or state for it.
+  - metric_name: bmc_sensor
+    label: Sensor reading
+    oid: "1.3.6.1.4.1.21317.1.3.1.2"             # sensorReading
+    label_oid: "1.3.6.1.4.1.21317.1.3.1.13"      # sensorIDString
+    table: true
+    type: text
+  - metric_name: bmc_disk_state
+    label: Disk state (RAID controller)
+    oid: "1.3.6.1.4.1.21317.1.7.2.1.12"          # fwState
+    table: true
+    type: enum
+    enum:
+      0: unconfigured good
+      1: unconfigured bad
+      2: hot spare
+      16: configured good, data invalid
+      17: configured bad, data invalid
+      20: rebuilding
+      24: online
+      32: being copied
+      64: controlled by host
+      128: unconfigured, shielded
+      130: hot spare, shielded
+      144: configured, shielded
+  - metric_name: bmc_disk_predicted_failures
+    label: Disk predicted failure count (highest)
+    oid: "1.3.6.1.4.1.21317.1.7.2.1.14"          # predictedFailCount
+    table: true
+    type: gauge
+    aggregate: max
+  - metric_name: bmc_volume_state
+    label: RAID volume state
+    oid: "1.3.6.1.4.1.21317.1.7.3.1.11"          # state
+    label_oid: "1.3.6.1.4.1.21317.1.7.3.1.12"    # volName
+    table: true
+    type: enum
+    enum: {0: offline, 1: partially degraded, 2: degraded, 3: optimal}
+  - metric_name: bmc_psu_fan_rpm
+    label: Slowest power supply fan (RPM)
+    oid: "1.3.6.1.4.1.21317.1.14.2.1.11"         # fanRPM1
+    table: true
+    type: gauge
+    aggregate: min
+
+notes: |
+  Supermicro BMC MIB: ATEN-IPMI-MIB (IPMI-SNMP-Agent.mib) in
+  https://www.supermicro.com/products/accessories/software/SMT_MIB.zip
+  (folder SMT_X11AST2500_173_06_MIB_FILE), linked from Supermicro FAQ 26639.
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  ATEN-IPMI-MIB::sensorReading 1.3.6.1.4.1.21317.1.3.1.2
+  ATEN-IPMI-MIB::sensorIDString 1.3.6.1.4.1.21317.1.3.1.13
+  ATEN-IPMI-MIB::powerStatus 1.3.6.1.4.1.21317.1.4
+  ATEN-IPMI-MIB::bmcMajorVesion 1.3.6.1.4.1.21317.1.5.1
+  ATEN-IPMI-MIB::bmcMinorVesion 1.3.6.1.4.1.21317.1.5.2
+  ATEN-IPMI-MIB::hostName 1.3.6.1.4.1.21317.1.5.6
+  ATEN-IPMI-MIB::bmcBuildVesion 1.3.6.1.4.1.21317.1.5.7
+  ATEN-IPMI-MIB::serialNumber 1.3.6.1.4.1.21317.1.6.1
+  ATEN-IPMI-MIB::fwState 1.3.6.1.4.1.21317.1.7.2.1.12
+  ATEN-IPMI-MIB::predictedFailCount 1.3.6.1.4.1.21317.1.7.2.1.14
+  ATEN-IPMI-MIB::state 1.3.6.1.4.1.21317.1.7.3.1.11
+  ATEN-IPMI-MIB::volName 1.3.6.1.4.1.21317.1.7.3.1.12
+  ATEN-IPMI-MIB::psuStatus 1.3.6.1.4.1.21317.1.14.2.1.2
+  ATEN-IPMI-MIB::fanRPM1 1.3.6.1.4.1.21317.1.14.2.1.11
+  ATEN-IPMI-MIB::boardProductName 1.3.6.1.4.1.21317.1.16.2.3
+  ATEN-IPMI-MIB::boardSerialNumber 1.3.6.1.4.1.21317.1.16.2.4
+  ATEN-IPMI-MIB::productName 1.3.6.1.4.1.21317.1.16.3.3
+  ATEN-IPMI-MIB::productSerialNumber 1.3.6.1.4.1.21317.1.16.3.6
+
+  The names are spelled as the MIB spells them (bmcMajorVesion). psuStatus
+  is fail(0) or good(1). The firmware version is three whole numbers
+  (major, minor, build), joined with dots; the MIB does not say how the
+  BMC's own pages write them. The disk and volume state codes are not
+  ordered by severity: use the rows, not the highest code.
+  Gaps: the MIB names no sysObjectID, so discovery asks every device for
+  bmcMajorVesion in its first request. The sensor table gives each sensor a
+  name, a reading and thresholds as text, with no unit, sensor type or
+  state: fans and temperatures are readings and raise no fan or
+  temperature alert. No object gives the server's overall health. No
+  processor or memory use is in the MIB (an inventory only). The file is
+  for the X11 generation's BMC; Supermicro does not say which other boards
+  answer it. Whether the BMC answers IF-MIB is not stated either:
+  interfaces are read where it does. The MIB's objects are under the
+  enterprise number of the BMC firmware's maker (21317), not Supermicro's:
+  another maker's server whose BMC answers the same object would be taken
+  for a Supermicro one. Set its type by hand.

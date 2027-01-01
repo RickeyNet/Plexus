@@ -1,0 +1,71 @@
+# QNAP NAS (QTS, QuTS hero): what the monitoring poll reads from one.
+# Format: netcontrol/device_definitions/__init__.py. QNAP publishes its
+# MIB (NAS.mib) only as a download from the NAS itself, so that file was
+# not reviewed. The two enterprise numbers are the ones QNAP's
+# documentation gives; every other number is from a standard MIB. The
+# notes list each and say what is therefore not read.
+
+schema: 1
+key: qnap_nas
+revision: 1
+title: QNAP NAS
+vendor: QNAP
+device_type: qnap_nas
+os: qts
+category: server
+
+match:
+  # "The default OID for QNAP NAS devices is 1.3.6.1.4.1.24681.2" (QTS 5.0
+  # and 5.1 documentation), "... is 1.3.6.1.4.1.55062" (QTS 5.2): both are
+  # QNAP's registered enterprise numbers.
+  sys_object_id: ["1.3.6.1.4.1.24681", "1.3.6.1.4.1.55062"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+
+# QNAP's own CPU and memory objects are in NAS.mib (not reviewed). The
+# standard HOST-RESOURCES-MIB is asked instead; a NAS that does not serve
+# it gives no CPU or memory reading.
+cpu:
+  oid: "1.3.6.1.2.1.25.3.3.1.2"                  # hrProcessorLoad, a row per core
+  walk: true
+memory:
+  used: "1.3.6.1.2.1.25.2.3.1.6"                 # hrStorageUsed of the hrStorageRam row
+  free: ""
+  total: "1.3.6.1.2.1.25.2.3.1.5"                # hrStorageSize
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+health: []
+
+notes: |
+  QNAP documentation, "Downloading the SNMP MIB":
+  https://docs.qnap.com/operating-system/qts/5.1.x/en-us/downloading-the-snmp-mib-AAB5A006.html
+  https://docs.qnap.com/operating-system/qts/5.2.x/en-us/downloading-the-snmp-mib-AAB5A006.html
+  IANA enterprise number 24681, QNAP Systems: 1.3.6.1.4.1.24681
+  IANA enterprise number 55062, QNAP Systems: 1.3.6.1.4.1.55062
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  HOST-RESOURCES-MIB::hrStorageType 1.3.6.1.2.1.25.2.3.1.2
+  HOST-RESOURCES-MIB::hrStorageAllocationUnits 1.3.6.1.2.1.25.2.3.1.4
+  HOST-RESOURCES-MIB::hrStorageSize 1.3.6.1.2.1.25.2.3.1.5
+  HOST-RESOURCES-MIB::hrStorageUsed 1.3.6.1.2.1.25.2.3.1.6
+  HOST-RESOURCES-MIB::hrProcessorLoad 1.3.6.1.2.1.25.3.3.1.2
+
+  Gaps: QNAP's documentation says to download NAS.mib from the NAS
+  (Control Panel > Network & File Services > SNMP) and prints none of its
+  objects. Not read, because no open QNAP text gives the object: model,
+  serial number and firmware version; volumes, storage pools, disks and
+  their space, SMART state and temperatures; fans, power supplies and the
+  system temperature. A QNAP article names three volume tables
+  (1.3.6.1.4.1.24681.1.2.17, 1.3.6.1.4.1.24681.1.3.17 and
+  1.3.6.1.4.1.24681.1.4.1.1.1.2.3) without their columns: none is asked.
+  So a QNAP NAS has none of the storage checks and alerts yet. The
+  documentation calls its number "the default OID" and does not say it is
+  the sysObjectID: a NAS whose object ID is outside QNAP's two enterprise
+  numbers is not recognised. Set its type by hand. Whether the NAS serves
+  HOST-RESOURCES-MIB and IF-MIB is not stated: CPU, memory and interfaces
+  are read where it does. QES units are not covered.

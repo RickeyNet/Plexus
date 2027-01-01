@@ -1,0 +1,76 @@
+# NetApp ONTAP storage systems: what the monitoring poll reads from one.
+# Format: netcontrol/device_definitions/__init__.py. NetApp publishes its
+# custom MIB (netapp.mib) only behind a support sign-in, so that file was
+# not reviewed. Every enterprise number here is one a NetApp knowledge
+# base article names without a sign-in; the notes list each and say what
+# is therefore not read. The volumes' and aggregates' space is read by
+# netcontrol/storage_units.py into the checks and alerts a Synology NAS has.
+
+schema: 1
+key: netapp_ontap
+revision: 1
+title: NetApp ONTAP
+vendor: NetApp
+device_type: netapp_ontap
+os: ontap
+category: server
+
+match:
+  # No sysObjectID was found in what NetApp publishes openly: a number
+  # under NetApp's registered enterprise is taken for one.
+  sys_object_id: ["1.3.6.1.4.1.789"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+
+# The knowledge base names the CPU table (cDOTCpuTable) and not its
+# columns: no CPU or memory object is asked.
+cpu:
+  oid: ""
+memory:
+  used: ""
+  free: ""
+  total: ""
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+health: []
+
+notes: |
+  NetApp knowledge base, "Is it possible to get size, available capacity
+  and usage of storage object such as aggregate or FlexGroup volume via SNMP?":
+  https://kb.netapp.com/on-prem/ontap/Ontap_OS/OS-KBs/Is_it_possible_to_get_size_available_capacity_and_usage_of_storage_object_like_FlexGroup_via_SNMP
+  "What's the SNMP OID for CPU and Disk monitoring?":
+  https://kb.netapp.com/on-prem/ontap/Ontap_OS/OS-KBs/What_s_the_SNMP_OID_for_CPU_and_Disk_monitoring
+  "Where to obtain the ONTAP MIB files":
+  https://kb.netapp.com/on-prem/ontap/Ontap_OS/OS-KBs/Where_to_obtain_the_ONTAP_MIB_files
+  IANA enterprise number 789, Network Appliance Corporation: 1.3.6.1.4.1.789
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  NETAPP-MIB::dfFileSys 1.3.6.1.4.1.789.1.5.4.1.2
+  NETAPP-MIB::dfPerCentKBytesCapacity 1.3.6.1.4.1.789.1.5.4.1.6
+  NETAPP-MIB::df64TotalKBytes 1.3.6.1.4.1.789.1.5.4.1.29
+  NETAPP-MIB::df64UsedKBytes 1.3.6.1.4.1.789.1.5.4.1.30
+  NETAPP-MIB::df64AvailKBytes 1.3.6.1.4.1.789.1.5.4.1.31
+
+  The five df objects are named, with these numbers, by the first article,
+  for "each storage object such as volume or aggregate"; the module name
+  NETAPP-MIB stands for NetApp's custom MIB, whose file was not read. The
+  units are the object names' (KBytes, taken as 1024 bytes; per cent). A
+  FlexGroup volume shows as its member volumes (the article: its whole
+  cannot be read). A row whose name ends in .snapshot (a volume's Snapshot
+  reserve) is left out: Plexus's choice, the articles do not speak of it.
+  Gaps: netapp.mib is on the NetApp Support Site behind a sign-in. Not
+  read, because no open NetApp text gives the object: model, serial
+  number and ONTAP version; CPU (the second article names cDOTCpuTable,
+  1.3.6.1.4.1.789.1.2.1.14, without columns) and memory; disks and RAID
+  (raidVTable, 1.3.6.1.4.1.789.1.6.2, without columns); the overall
+  status, fans, power supplies, temperature, the NVRAM battery and
+  cluster failover. A volume or aggregate has space and no state. NetApp
+  names no sysObjectID openly: every device whose object ID is under
+  enterprise 789 is taken for ONTAP, other NetApp product lines included.
+  Set such a device's type by hand. Whether ONTAP answers IF-MIB is not
+  stated: interfaces are read where it does.

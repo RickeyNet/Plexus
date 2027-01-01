@@ -61,6 +61,7 @@ from netcontrol import (
     poll_staleness,
     poller_health,
     port_links,
+    power_units,
     qos_health,
     remote_pollers,
     rest_pollers,
@@ -68,6 +69,7 @@ from netcontrol import (
     schedule_wake,
     snmp_health,
     status_poll,
+    storage_units,
     wireless_health,
 )
 from netcontrol.client_cache import fingerprint
@@ -858,6 +860,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                             snmp_errors[-1] if snmp_errors else "the card answered none of the PowerNet-MIB objects"
                         ),
                     )
+            # A UPS or power strip of another maker (netcontrol/power_units.py):
+            # the same state, from the standard UPS-MIB or the maker's own MIB.
+            elif device_type in power_units.DEVICE_TYPES and (uptime_vals or if_oper):
+                result["ups"] = await power_units.read_status(device_type, _get, _walk_table)
             # A Cato Socket: its private MIB state (none confirmed yet, so
             # nothing is asked of it); CPU and memory come from the profile.
             elif device_type == cato_snmp.STATUS_KIND and (uptime_vals or if_oper):
@@ -873,6 +879,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                         "Synology MIB objects",
                         host.get("hostname", host["ip_address"]),
                     )
+            # A storage system of another maker (netcontrol/storage_units.py):
+            # its pools, volumes, drives and space in the same state.
+            elif device_type in storage_units.DEVICE_TYPES and (uptime_vals or if_oper):
+                result[storage_units.RESULT_KEY] = await storage_units.read_status(device_type, _get, _walk_table)
 
         except Exception as exc:
             LOGGER.warning(
@@ -1144,7 +1154,7 @@ _VENDOR_ALERTS: tuple[
     ],
     ...,
 ] = (
-    ("ups", apc_snmp.ups_alert_checks, apc_snmp.ups_cleared_alerts, apc_snmp.alert_dedup_key),
+    ("ups", power_units.alert_checks, power_units.cleared_alerts, power_units.alert_dedup_key),
     (
         "opnsense_health",
         opnsense_health.firewall_alert_checks,
@@ -1183,8 +1193,8 @@ def _metric_value_from_poll(res: dict, metric: str) -> float | None:
         return measured_values.metric_value(res, metric)
     if metric in dhcp_pools.METRICS:
         return dhcp_pools.metric_value(res, metric)
-    if metric in apc_snmp.UPS_METRICS:
-        return apc_snmp.ups_metric_value(res.get("ups"), metric)
+    if metric in power_units.UPS_METRICS:
+        return power_units.metric_value(res.get("ups"), metric)
     if metric in synology_snmp.METRICS:
         return synology_snmp.metric_value(res.get(synology_snmp.RESULT_KEY), metric)
     if metric in opnsense_health.FIREWALL_METRICS:
@@ -1214,7 +1224,7 @@ def _is_rule_metric(metric: str) -> bool:
                 qos_health.METRICS,
                 measured_values.METRICS,
                 dhcp_pools.METRICS,
-                apc_snmp.UPS_METRICS,
+                power_units.UPS_METRICS,
                 synology_snmp.METRICS,
                 opnsense_health.FIREWALL_METRICS,
             )

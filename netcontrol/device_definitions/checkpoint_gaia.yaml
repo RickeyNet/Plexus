@@ -1,0 +1,157 @@
+schema: 1
+key: checkpoint_gaia
+revision: 1
+title: Check Point Gaia Security Gateway
+vendor: Check Point
+device_type: checkpoint_gaia
+os: gaia
+category: firewall
+
+match:
+  # Require a firewall counter as well as a Check Point product ID.
+  sys_object_id: ["1.3.6.1.4.1.2620.1"]
+  answers: ["1.3.6.1.4.1.2620.1.1.25.3.0"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"
+  model:
+    - oid: "1.3.6.1.4.1.2620.1.6.16.7.0"
+      prefer: true
+  serial:
+    - oid: "1.3.6.1.4.1.2620.1.6.16.3.0"
+      prefer: true
+  version:
+    - oid: "1.3.6.1.4.1.2620.1.6.4.1.0"
+      prefer: true
+
+cpu:
+  oid: "1.3.6.1.4.1.2620.1.6.7.2.4.0"
+memory:
+  used: "1.3.6.1.4.1.2620.1.6.7.4.4.0"
+  total: "1.3.6.1.4.1.2620.1.6.7.4.3.0"
+uptime:
+  oid: "1.3.6.1.2.1.1.3"
+
+health:
+  - use: checkpoint_power
+  - table: fans
+    kinds: [fan]
+    name_oid: "1.3.6.1.4.1.2620.1.6.7.8.2.1.2"
+    state_oid: "1.3.6.1.4.1.2620.1.6.7.8.2.1.6"
+    states:
+      0: [normal, ok]
+      1: [out of range, down]
+      2: [reading error, transitional]
+  - table: temperature
+    kinds: [temperature]
+    name_oid: "1.3.6.1.4.1.2620.1.6.7.8.1.1.2"
+    state_oid: "1.3.6.1.4.1.2620.1.6.7.8.1.1.6"
+    states:
+      0: [normal, ok]
+      1: [out of range, down]
+      2: [reading error, transitional]
+  - use: standard
+
+readings:
+  - metric_name: gaia_connections
+    label: Concurrent firewall connections
+    oid: "1.3.6.1.4.1.2620.1.1.25.3.0"
+    type: gauge
+  - metric_name: gaia_ha_state
+    label: Cluster member state
+    oid: "1.3.6.1.4.1.2620.1.5.6.0"
+    type: text
+  - metric_name: gaia_ha_status
+    label: Cluster member health
+    oid: "1.3.6.1.4.1.2620.1.5.101.0"
+    type: enum
+    enum: {0: working, 1: attention, 2: down}
+  - metric_name: gaia_tunnel_state
+    label: VPN tunnel state by peer
+    oid: "1.3.6.1.4.1.2620.500.9002.1.3"
+    table: true
+    type: enum
+    enum: {3: active, 4: destroy, 129: idle, 130: phase1, 131: down, 132: init}
+  - metric_name: gaia_temperature
+    label: Temperature (degrees C)
+    oid: "1.3.6.1.4.1.2620.1.6.7.8.1.1.3"
+    label_oid: "1.3.6.1.4.1.2620.1.6.7.8.1.1.2"
+    type: gauge
+    table: true
+  - metric_name: gaia_voltage_status
+    label: Voltage sensor status
+    oid: "1.3.6.1.4.1.2620.1.6.7.8.3.1.6"
+    label_oid: "1.3.6.1.4.1.2620.1.6.7.8.3.1.2"
+    table: true
+    type: enum
+    enum: {0: normal, 1: out of range, 2: reading error}
+  - metric_name: gaia_raid_volume
+    label: RAID volume state
+    oid: "1.3.6.1.4.1.2620.1.6.7.7.1.1.6"
+    table: true
+    type: enum
+    enum: {0: optimal, 1: degraded, 2: failed}
+  - metric_name: gaia_raid_disk
+    label: RAID disk state
+    oid: "1.3.6.1.4.1.2620.1.6.7.7.2.1.9"
+    table: true
+    type: enum
+    enum:
+      0: online
+      1: missing
+      2: incompatible
+      3: discovery failed
+      4: initializing
+      5: offline requested
+      6: failed requested
+      7: unconfigured good spun up
+      8: unconfigured good spun down
+      9: unconfigured bad
+      10: hot spare
+      11: offline
+      12: rebuild
+      13: failed
+      15: copyback
+      255: other offline
+
+notes: |
+  Check Point CHECKPOINT-MIB (chkpnt.mib, sk90470), Gaia SNMP (sk90860)
+  and SNMP Best Practices (sk98552), Using Common Counters:
+  https://sc1.checkpoint.com/documents/PDF/CP_SNMP_BestPracticesGuide.pdf
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  CHECKPOINT-MIB::products 1.3.6.1.4.1.2620.1
+  CHECKPOINT-MIB::fw 1.3.6.1.4.1.2620.1.1
+  CHECKPOINT-MIB::fwNumConn 1.3.6.1.4.1.2620.1.1.25.3
+  CHECKPOINT-MIB::haState 1.3.6.1.4.1.2620.1.5.6
+  CHECKPOINT-MIB::haStatCode 1.3.6.1.4.1.2620.1.5.101
+  CHECKPOINT-MIB::svnVersion 1.3.6.1.4.1.2620.1.6.4.1
+  CHECKPOINT-MIB::procUsage 1.3.6.1.4.1.2620.1.6.7.2.4
+  CHECKPOINT-MIB::memTotalReal64 1.3.6.1.4.1.2620.1.6.7.4.3
+  CHECKPOINT-MIB::memActiveReal64 1.3.6.1.4.1.2620.1.6.7.4.4
+  CHECKPOINT-MIB::raidVolumeState 1.3.6.1.4.1.2620.1.6.7.7.1.1.6
+  CHECKPOINT-MIB::raidDiskState 1.3.6.1.4.1.2620.1.6.7.7.2.1.9
+  CHECKPOINT-MIB::tempertureSensorName 1.3.6.1.4.1.2620.1.6.7.8.1.1.2
+  CHECKPOINT-MIB::tempertureSensorValue 1.3.6.1.4.1.2620.1.6.7.8.1.1.3
+  CHECKPOINT-MIB::tempertureSensorStatus 1.3.6.1.4.1.2620.1.6.7.8.1.1.6
+  CHECKPOINT-MIB::fanSpeedSensorName 1.3.6.1.4.1.2620.1.6.7.8.2.1.2
+  CHECKPOINT-MIB::fanSpeedSensorStatus 1.3.6.1.4.1.2620.1.6.7.8.2.1.6
+  CHECKPOINT-MIB::voltageSensorName 1.3.6.1.4.1.2620.1.6.7.8.3.1.2
+  CHECKPOINT-MIB::voltageSensorStatus 1.3.6.1.4.1.2620.1.6.7.8.3.1.6
+  CHECKPOINT-MIB::powerSupplyStatus 1.3.6.1.4.1.2620.1.6.7.9.1.1.2
+  CHECKPOINT-MIB::svnApplianceSerialNumber 1.3.6.1.4.1.2620.1.6.16.3
+  CHECKPOINT-MIB::svnApplianceProductName 1.3.6.1.4.1.2620.1.6.16.7
+  CHECKPOINT-MIB::tunnelState 1.3.6.1.4.1.2620.500.9002.1.3
+
+  Memory is active / total real RAM, both byte counts in DisplayStrings.
+  Power is Up or Down text. Sensor state 2 is a read error and neither
+  raises nor clears an alarm. Tunnel rows use the peer IPv4 address, with
+  a trailing .0 in Check Point sk185047 and sk130633. State codes are not
+  ordered by severity. Missing rows do not mean a tunnel is down.
+  Gaps: a generic Linux sysObjectID or a view hiding fwNumConn prevents
+  recognition. Appliance identity, RAID and sensors depend on hardware.
+  The software release does not establish which hotfixes are installed.

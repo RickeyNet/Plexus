@@ -476,7 +476,9 @@ async def collect_software_entries() -> list[dict[str, Any]]:
     for row in await db.list_host_vendor_status(UPS_STATUS_KIND):
         status = row.get("status") or {}
         version = str(status.get("firmware_version") or "")
-        if row["host_id"] in claimed_hosts or not version:
+        # ``reader``: another maker's unit kept under the same kind
+        # (netcontrol/power_units.py); its host's own version is its entry.
+        if row["host_id"] in claimed_hosts or not version or status.get("reader"):
             continue
         entries.append(
             {

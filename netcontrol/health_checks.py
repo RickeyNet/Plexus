@@ -259,6 +259,7 @@ REMOTE_PLAN_KEY = "remote_health_plan"
 # the plans above under its ``key``, and under a name of their own the ones
 # that share a key (the spanning tree readers, the ENTITY-STATE tables).
 _NAMED_SOURCES: dict[str, sh.Source] = {
+    "checkpoint_power": env.CHECKPOINT_POWER,
     "bridge_mib_stp": l2.STP,
     "bridge_mib_stp_pvst": l2.STP_PVST,
     "bridge_mib_stp_per_vlan": l2.STP_PER_VLAN,

@@ -1,0 +1,81 @@
+# Raritan PX power strip (PDU2-MIB): what the monitoring poll reads from
+# one. Format: netcontrol/device_definitions/__init__.py. Every number is
+# from the PDU2-MIB file its maker publishes. The power state (inlet
+# voltage, frequency, power, overload, power per outlet) is read by
+# netcontrol/power_units.py into the checks and alerts an APC UPS has.
+
+schema: 1
+key: raritan_pdu
+revision: 1
+title: Raritan PX power strip
+vendor: Raritan
+device_type: raritan_pdu
+os: raritan-px
+category: ups
+
+match:
+  # The MIB names no sysObjectID: a number under Raritan's enterprise
+  # that answers the model of PDU 1 is one.
+  sys_object_id: ["1.3.6.1.4.1.13742"]
+  answers: ["1.3.6.1.4.1.13742.6.3.2.1.1.3.1"]   # pduModel, PDU 1
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+  model:
+    - oid: "1.3.6.1.4.1.13742.6.3.2.1.1.3.1"     # pduModel, PDU 1
+      prefer: true
+  serial:
+    - oid: "1.3.6.1.4.1.13742.6.3.2.1.1.4.1"     # pduSerialNumber, PDU 1
+      prefer: true
+  version:
+    # boardFirmwareVersion of PDU 1, mainController(1), board 1.
+    - oid: "1.3.6.1.4.1.13742.6.3.2.3.1.6.1.1.1"
+      prefer: true
+
+# The MIB has no processor or memory object: none is asked.
+cpu:
+  oid: ""
+memory:
+  used: ""
+  free: ""
+  total: ""
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+health: []
+
+notes: |
+  PDU2-MIB (Raritan, last updated 29 November 2019), published with the
+  PRO3X downloads: https://www.servertech.com/support/sentry-mib-oid-tree-downloads
+  Raritan MIB usage guide: https://cdn1.raritan.com/download/pdu-g4/4.4.0/MIB_Usage_4.4.0_52884.pdf
+  SNMPv2-MIB::sysDescr 1.3.6.1.2.1.1.1
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  PDU2-MIB::raritan 1.3.6.1.4.1.13742
+  PDU2-MIB::pduModel 1.3.6.1.4.1.13742.6.3.2.1.1.3
+  PDU2-MIB::pduSerialNumber 1.3.6.1.4.1.13742.6.3.2.1.1.4
+  PDU2-MIB::boardFirmwareVersion 1.3.6.1.4.1.13742.6.3.2.3.1.6
+  PDU2-MIB::inletSensorDecimalDigits 1.3.6.1.4.1.13742.6.3.3.4.1.7
+  PDU2-MIB::outletName 1.3.6.1.4.1.13742.6.3.5.3.1.3
+  PDU2-MIB::outletSensorDecimalDigits 1.3.6.1.4.1.13742.6.3.5.4.1.7
+  PDU2-MIB::measurementsInletSensorState 1.3.6.1.4.1.13742.6.5.2.3.1.3
+  PDU2-MIB::measurementsInletSensorValue 1.3.6.1.4.1.13742.6.5.2.3.1.4
+  PDU2-MIB::measurementsOutletSensorState 1.3.6.1.4.1.13742.6.5.4.3.1.3
+  PDU2-MIB::measurementsOutletSensorValue 1.3.6.1.4.1.13742.6.5.4.3.1.4
+
+  Indexes: pduId (1 when PDUs are not linked); pduId, boardType and
+  boardIndex; pduId and outletId; pduId, inletId or outletId and
+  sensorType. Sensor types read: rmsCurrent(1), rmsVoltage(4),
+  activePower(5), onOff(14), frequency(23). A value is divided by ten to
+  the power of the sensor's decimal digits; a sensor whose digits did not
+  answer gives no reading. Sensor states read: belowLowerCritical(2) and
+  aboveUpperCritical(6) (the inlet current's is the overload; voltage,
+  power and frequency are the fault alert), on(7), off(8).
+  Gaps: no load percentage (the ratings are free text) and no input on or
+  off state, so only the inlet thresholds set on the strip raise the
+  overload. External sensors, over-current protectors and residual current
+  are not read. No battery, processor or memory object. A linked chain's
+  first PDU only.

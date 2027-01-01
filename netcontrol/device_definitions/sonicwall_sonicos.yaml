@@ -1,0 +1,95 @@
+schema: 1
+key: sonicwall_sonicos
+revision: 1
+title: SonicWall SonicOS firewall
+vendor: SonicWall
+device_type: sonicwall_sonicos
+os: sonicos
+category: firewall
+
+match:
+  # The common inventory objects alone also match non-firewall products.
+  sys_object_id: ["1.3.6.1.4.1.8741"]
+  answers: ["1.3.6.1.4.1.8741.1.3.1.4.0"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"
+  model:
+    - oid: "1.3.6.1.4.1.8741.2.1.1.1.0"
+      prefer: true
+  serial:
+    - oid: "1.3.6.1.4.1.8741.2.1.1.2.0"
+      prefer: true
+  version:
+    - oid: "1.3.6.1.4.1.8741.2.1.1.3.0"
+      prefer: true
+
+cpu:
+  oid: "1.3.6.1.4.1.8741.1.3.1.3.0"
+memory:
+  used: "1.3.6.1.4.1.8741.1.3.1.4.0"
+uptime:
+  oid: "1.3.6.1.2.1.1.3"
+health:
+  - use: standard
+
+readings:
+  - metric_name: sonicos_connections
+    label: Active connection cache entries
+    oid: "1.3.6.1.4.1.8741.1.3.1.2.0"
+    type: gauge
+  - metric_name: sonicos_ipsec_sas
+    label: IPsec phase 2 associations by policy
+    oid: "1.3.6.1.4.1.8741.1.3.2.1.1.1.1"
+    label_oid: "1.3.6.1.4.1.8741.1.3.2.1.1.1.14"
+    table: true
+    type: gauge
+    transform: "1"
+    aggregate: sum
+  # A column can mix units. Keep each value and unit under the same
+  # sensor name without computing a maximum across unrelated quantities.
+  - metric_name: sonicos_sensor_value
+    label: Hardware sensor value
+    oid: "1.3.6.1.4.1.8741.1.3.3.3.1.1.4"
+    label_oid: "1.3.6.1.4.1.8741.1.3.3.3.1.1.3"
+    table: true
+    type: text
+  - metric_name: sonicos_sensor_unit
+    label: Hardware sensor unit
+    oid: "1.3.6.1.4.1.8741.1.3.3.3.1.1.5"
+    label_oid: "1.3.6.1.4.1.8741.1.3.3.3.1.1.3"
+    table: true
+    type: text
+
+notes: |
+  SonicWall SONICWALL-SMI, SONICWALL-COMMON-MIB (2018-04-09, also
+  SNWL-COMMON-MIB) and SONICWALL-FIREWALL-IP-STATISTICS-MIB (2019-03-01).
+  https://www.sonicwall.com/support/knowledge-base/where-can-i-download-the-snmp-mib-files/kA1VN0000000GTN0A2
+  https://www.sonicwall.com/support/knowledge-base/sonicwall-oid-values-from-the-mib-files/kA1VN0000000HVZ0A2
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  SONICWALL-SMI::sonicwall 1.3.6.1.4.1.8741
+  SONICWALL-SMI::sonicwallFw 1.3.6.1.4.1.8741.1
+  SONICWALL-COMMON-MIB::snwlSysModel 1.3.6.1.4.1.8741.2.1.1.1
+  SONICWALL-COMMON-MIB::snwlSysSerialNumber 1.3.6.1.4.1.8741.2.1.1.2
+  SONICWALL-COMMON-MIB::snwlSysFirmwareVersion 1.3.6.1.4.1.8741.2.1.1.3
+  SONICWALL-FIREWALL-IP-STATISTICS-MIB::sonicCurrentConnCacheEntries 1.3.6.1.4.1.8741.1.3.1.2
+  SONICWALL-FIREWALL-IP-STATISTICS-MIB::sonicCurrentCPUUtil 1.3.6.1.4.1.8741.1.3.1.3
+  SONICWALL-FIREWALL-IP-STATISTICS-MIB::sonicCurrentRAMUtil 1.3.6.1.4.1.8741.1.3.1.4
+  SONICWALL-FIREWALL-IP-STATISTICS-MIB::sonicIpsecSaIndex 1.3.6.1.4.1.8741.1.3.2.1.1.1.1
+  SONICWALL-FIREWALL-IP-STATISTICS-MIB::sonicSAStatUserName 1.3.6.1.4.1.8741.1.3.2.1.1.1.14
+  SONICWALL-FIREWALL-IP-STATISTICS-MIB::sonicwallSensorsDevice 1.3.6.1.4.1.8741.1.3.3.3.1.1.3
+  SONICWALL-FIREWALL-IP-STATISTICS-MIB::sonicwallSensorsValue 1.3.6.1.4.1.8741.1.3.3.3.1.1.4
+  SONICWALL-FIREWALL-IP-STATISTICS-MIB::sonicwallSensorsUnit 1.3.6.1.4.1.8741.1.3.3.3.1.1.5
+
+  CPU and RAM are instantaneous percentages. Count each reported phase 2
+  SA once, not the value of its index. The MIB describes sonicSAStatUserName
+  as the policy name. A policy can have several SAs. Table readings are
+  limited to 200 rows and an empty table gives no reading.
+  Gaps: no configured tunnel state, HA role, RAM capacity or sensor alarm
+  thresholds in these pollable objects. Trap fields are not poll targets.
+  A restricted view hiding sonicCurrentRAMUtil prevents recognition.
