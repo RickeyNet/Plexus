@@ -20,6 +20,8 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from netcontrol.integrations.bigip.collector import READS, self_device, statistics_tree
+
 BIGIP_URL = "https://bigip-a.example.com"
 SAMPLE_USERNAME = "plexus-audit"
 SAMPLE_PASSWORD = "invented-sample-password"
@@ -430,3 +432,17 @@ def statistics() -> dict[str, dict[str, Any]]:
             },
         }
     )
+
+
+def build_sample_raw() -> dict[str, Any]:
+    """Use the same field allow-lists as a live read, without any connection."""
+    config, status = collections(), statistics()
+    raw: dict[str, Any] = {"address": BIGIP_URL, "complete": True}
+    for read in READS:
+        path = read.paths[0]
+        if read.shape:
+            raw[read.key] = [read.shape(item) for item in config[path]]
+        else:
+            raw[read.key] = statistics_tree(status[path]["entries"])
+    raw["source"] = self_device(raw["devices"])
+    return raw

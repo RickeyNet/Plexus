@@ -116,6 +116,7 @@ PAGES: list[tuple[str, list[tuple[str, str]]]] = [
             ("Panorama-Topology", "docs/panorama-topology.md"),
             ("Appgate-SDP-Topology", "docs/appgate-topology.md"),
             ("OPNsense-Topology", "docs/opnsense-topology.md"),
+            ("F5-BIG-IP", "docs/f5-big-ip.md"),
             ("Cloud-Visibility", "docs/cloud-visibility.md"),
         ],
     ),

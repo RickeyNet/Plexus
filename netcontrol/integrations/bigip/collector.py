@@ -30,7 +30,7 @@ depends on them; :func:`statistics_tree` only unwraps the documented
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -364,8 +364,16 @@ def version_tuple(version: str) -> tuple[int, int] | None:
     return (int(found.group(1)), int(found.group(2))) if found else None
 
 
-def _active_volume(volumes: list[dict[str, Any]] | None) -> dict[str, Any]:
-    return next((volume for volume in volumes or [] if is_true(volume.get("active"))), {})
+async def reporting_device(read: Callable[[Read], Awaitable[list[dict[str, Any]] | None]]) -> dict[str, Any]:
+    """Resolve the local version the same way during Test Login and collection."""
+    source = dict(self_device(await read(DEVICES_READ)))
+    if not source.get("version"):
+        volumes = await read(VOLUMES_READ)
+        volume = next((item for item in volumes or [] if is_true(item.get("active"))), {})
+        for name in ("version", "build", "product"):
+            if volume.get(name) and not source.get(name):
+                source[name] = volume[name]
+    return source
 
 
 async def collect_bigip(
@@ -392,7 +400,7 @@ async def collect_bigip(
     attempted: dict[str, str] = {}
     stopped = ""
 
-    async def attempt(read: Read) -> None:
+    async def attempt(read: Read) -> Any:
         nonlocal stopped
         part = _new_part()
         parts[read.key] = part
@@ -413,27 +421,19 @@ async def collect_bigip(
             return
         data[read.key] = found
         part.update(complete=True, items=count, pages=pages)
+        return found
 
-    source: dict[str, Any] = {}
+    source = await reporting_device(attempt)
+    found_version = version_tuple(str(source.get("version") or ""))
+    if found_version is not None and found_version < MIN_VERSION and not stopped:
+        stopped = (
+            f"BIG-IP {source['version']} is older than "
+            f"{MIN_VERSION[0]}.{MIN_VERSION[1]}, the oldest release Plexus reads"
+        )
+        errors.append(stopped)
     for read in READS:
-        await attempt(read)
         if read is not DEVICES_READ:
-            continue
-        # The version is known before any other collection is read.
-        source = dict(self_device(data["devices"]))
-        if not source.get("version"):
-            await attempt(VOLUMES_READ)
-            volume = _active_volume(data.get(VOLUMES_READ.key))
-            for name in ("version", "build", "product"):
-                if volume.get(name) and not source.get(name):
-                    source[name] = volume[name]
-        found_version = version_tuple(str(source.get("version") or ""))
-        if found_version is not None and found_version < MIN_VERSION and not stopped:
-            stopped = (
-                f"BIG-IP {source['version']} is older than "
-                f"{MIN_VERSION[0]}.{MIN_VERSION[1]}, the oldest release Plexus reads"
-            )
-            errors.append(stopped)
+            await attempt(read)
 
     by_section: dict[str, list[Read]] = {name: [] for name in SECTIONS}
     for read in (*READS, VOLUMES_READ):

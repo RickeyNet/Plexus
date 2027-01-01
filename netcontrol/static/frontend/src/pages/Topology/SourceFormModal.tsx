@@ -11,7 +11,7 @@ import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
 
 import { SourceSetupModal } from './SourceSetupModal';
-import { fillEmptyNumbers, isSourceFormReady, numberFieldValue, type SourceFormValues } from './sourceForm';
+import { fillEmptyNumbers, isSourceFormReady, numberFieldValue, sourceUpdatePayload, type SourceFormValues } from './sourceForm';
 import { SOURCE_FORM_CONFIGS, sourceFormFields, type SourceField } from './sourceFormConfigs';
 
 export interface SourceFormModalProps {
@@ -62,15 +62,18 @@ export function SourceFormModal({ provider, existing, defaultOptions, onClose }:
     setErrMsg(null);
     const body = config.toPayload(fillEmptyNumbers(sourceFormFields(config), values));
     try {
+      const result = saved
+        ? await update.mutateAsync({ id: saved.id, body: sourceUpdatePayload(saved, body) })
+        : await create.mutateAsync(body);
       if (existing) {
-        await update.mutateAsync({ id: existing.id, body });
         onClose();
         return;
       }
-      const result = created
-        ? await update.mutateAsync({ id: created.id, body })
-        : await create.mutateAsync(body);
       setCreated(result.org);
+      if (provider === 'bigip') {
+        setValues(config.fromRecord(result.org, defaultOptions));
+        setRevealed(new Set());
+      }
       setSetupRun((run) => run + 1);
       setInSetup(true);
     } catch (err) {

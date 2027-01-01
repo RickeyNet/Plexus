@@ -47,6 +47,7 @@ DEVICE_NODE_PREFIXES: dict[str, tuple[str, ...]] = {
     "panorama": ("d:",),
     "appgate": ("a:",),
     "opnsense": ("d:",),
+    "bigip": ("d:",),
 }
 
 # What a provider's own devices are, and why Plexus can only ping them:
@@ -69,6 +70,10 @@ PROVIDER_NOTES: dict[str, str] = {
         "lives in Panorama, so Config Backups does not read it from the device."
     ),
     "appgate": ("Appgate appliances are pinged; their status and version come from the Appgate collection."),
+    "bigip": (
+        "Plexus adds BIG-IP appliances by management address. New hosts get their status "
+        "from the BIG-IP collection. Existing hosts keep their monitoring settings."
+    ),
     "opnsense": (
         "OPNsense firewalls are polled over SNMP through the generic path once an SNMP profile is assigned. "
         "Their configuration backup comes from the OPNsense collection (config.xml over the API), not from "

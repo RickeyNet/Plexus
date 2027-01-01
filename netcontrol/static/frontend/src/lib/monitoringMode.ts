@@ -68,6 +68,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   appgate: 'Appgate',
   opnsense: 'OPNsense',
   vsphere: 'VMware vSphere',
+  bigip: 'F5 BIG-IP',
   hyperv: 'Microsoft Hyper-V',
   aws: 'AWS',
   azure: 'Azure',

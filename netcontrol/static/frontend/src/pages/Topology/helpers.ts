@@ -247,6 +247,7 @@ export function providerLabel(provider?: string | null): string {
   if (provider === 'appgate') return 'Appgate SDP';
   if (provider === 'opnsense') return 'OPNsense';
   if (provider === 'vsphere') return 'VMware vSphere';
+  if (provider === 'bigip') return 'F5 BIG-IP';
   return provider === 'cato' ? 'Cato' : 'Meraki';
 }
 
@@ -329,6 +330,7 @@ export function providerSourceName(provider?: string | null): string {
   if (provider === 'appgate') return 'Appgate SDP API';
   if (provider === 'opnsense') return 'OPNsense API';
   if (provider === 'vsphere') return 'VMware vSphere API';
+  if (provider === 'bigip') return 'F5 BIG-IP API';
   return provider === 'cato' ? 'Cato API' : 'Meraki Dashboard';
 }
 
@@ -359,6 +361,7 @@ export function providerScopeName(provider?: string | null): string {
   if (provider === 'appgate') return 'Appgate collective';
   if (provider === 'opnsense') return 'OPNsense firewall';
   if (provider === 'vsphere') return 'vCenter or ESXi host';
+  if (provider === 'bigip') return 'F5 BIG-IP appliance';
   return provider === 'cato' ? 'Cato account' : 'Meraki organization';
 }
 

@@ -1,0 +1,259 @@
+// @vitest-environment jsdom
+/** Exercise the BIG-IP source dialogs with real API hooks and local responses. */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { DialogContext } from '@/components/DialogProvider-context';
+
+import { SourcesModal } from './SourcesModal';
+
+vi.mock('./MerakiAlertsSettings', () => ({ MerakiAlertsSettings: () => null }));
+vi.mock('./CatoAlertsSettings', () => ({ CatoAlertsSettings: () => null }));
+vi.mock('@/components/Modal', () => ({
+  Modal: ({ children, footer }: { children: ReactNode; footer: ReactNode }) => <div>{children}{footer}</div>,
+}));
+
+const org = {
+  id: 7, name: 'East pair', provider: 'bigip', base_url: 'https://bigip-a.example.com',
+  options: { username: 'reader', login_provider: 'tmos', ca_pem: '' },
+  org_id: '', has_api_key: true, auto_collect: true, collect_interval_seconds: 900,
+};
+const row = {
+  id: 7, key: 'org:7', name: org.name, type: 'bigip', can_collect: true, enabled: true,
+  collecting: false, status: 'success', snapshot_id: 42, warning_count: 0,
+};
+const device = {
+  key: 'd:east', name: 'bigip-a.example.com', ip: '192.0.2.11', device_type: 'icmp_only',
+  capabilities: { config_backup: false, snmp_polling: false },
+};
+const confirm = vi.fn(async () => true);
+const alert = vi.fn(async () => {});
+let host: HTMLElement;
+let root: Root;
+let client: QueryClient;
+let requests: { route: string; body: unknown }[];
+let failure: { reason: string; message: string } | null;
+let saved: boolean;
+let demo: boolean;
+let chassisId: string;
+
+function reply(route: string) {
+  switch (route) {
+    case 'GET /api/auth/status': return { role: 'admin', authenticated: true };
+    case 'GET /api/topology/sources': return { sources: saved ? [{ ...row, demo, can_collect: !demo }] : [] };
+    case 'GET /api/sources': return { orgs: saved ? [{ ...org, org_id: chassisId, has_api_key: !demo }] : [] };
+    case 'GET /api/sources/schedule': return { config: { enabled: true, interval_seconds: 3600 } };
+    case 'GET /api/sources/snapshots': return { snapshots: [] };
+    case 'POST /api/sources':
+    case 'PUT /api/sources/7':
+      saved = true;
+      return { org: { ...org, org_id: chassisId } };
+    case 'DELETE /api/sources/7':
+      saved = false;
+      return { ok: true };
+    case 'POST /api/sources/7/validate':
+      return { ok: !failure, organizations: [], message: 'Read access confirmed', ...failure };
+    case 'POST /api/sources/7/build': return { job_id: 'first' };
+    case 'GET /api/sources/builds/first':
+      return { status: 'completed', result: { summary: { devices: 2 }, warning_count: 0, snapshot_id: 42 } };
+    case 'GET /api/sources/7/importable-devices':
+      return {
+        devices: [device, { ...device, key: 'd:west', name: 'bigip-b.example.com', ip: '192.0.2.12', existing: { host_id: 8 } }],
+        provider: 'bigip', suggested_group_name: 'East pair', max_devices: 500,
+      };
+    case 'POST /api/sources/7/import-devices':
+      return {
+        counts: { added: 1, skipped: 0, errors: 0 }, errors: [], group: { name: 'East pair', created: true },
+        snmp_profile: { status: 'none' }, backup_policy: { status: 'none' }, monitoring_enabled: true,
+      };
+    case 'POST /api/sources/sample?provider=bigip':
+      saved = true;
+      demo = true;
+      return { ok: true, org_ref: 7 };
+    default: return [];
+  }
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  saved = false;
+  demo = false;
+  chassisId = '';
+  failure = null;
+  requests = [];
+  confirm.mockClear();
+  alert.mockClear();
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const route = `${init.method} ${url}`;
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    requests.push({ route, body });
+    if (route === 'PUT /api/sources/7' && typeof body.org_id === 'string') chassisId = body.org_id;
+    return new Response(JSON.stringify(reply(route)), { headers: { 'content-type': 'application/json' } });
+  });
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  client.clear();
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+async function until(ready: () => boolean) {
+  await vi.waitFor(async () => {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 1)); });
+    expect(ready()).toBe(true);
+  });
+}
+
+async function open() {
+  await act(async () => root.render(
+    <QueryClientProvider client={client}>
+      <DialogContext.Provider value={{ confirm, alert }}>
+        <MemoryRouter>
+          <SourcesModal isOpen onClose={() => {}} onDiscoverNeighbors={() => {}} />
+        </MemoryRouter>
+      </DialogContext.Provider>
+    </QueryClientProvider>,
+  ));
+}
+
+function button(text: string) {
+  return [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === text);
+}
+
+async function click(text: string) {
+  await until(() => button(text)?.disabled === false);
+  await act(async () => button(text)!.click());
+}
+
+function field(key: string) {
+  return host.querySelector<HTMLInputElement>(`#bigip-${key}`)!;
+}
+
+async function enter(key: string, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(key), value);
+    field(key).dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+const sent = (route: string) => requests.find((r) => r.route === route);
+
+async function add() {
+  await open();
+  await click('Add Source');
+  await click('F5 BIG-IP');
+  expect(button('Add F5 BIG-IP')?.disabled).toBe(true);
+  await enter('name', org.name);
+  await enter('base-url', org.base_url);
+  await enter('username', 'reader');
+  expect(field('secret').type).toBe('password');
+  await enter('secret', 'sample password');
+  await enter('collect-interval-minutes', '15');
+  await click('Add F5 BIG-IP');
+}
+
+describe('BIG-IP in Map Sources', () => {
+  it('adds, checks, schedules and collects, then imports only the selected new appliance on request', async () => {
+    await add();
+    await until(() => !!button('Import 1 device'));
+    expect(sent('POST /api/sources')?.body).toMatchObject({
+      provider: 'bigip', name: org.name, base_url: org.base_url, options: org.options,
+      api_key: 'sample password', auto_collect: true, collect_interval_seconds: 900,
+    });
+    expect(sent('POST /api/sources/7/validate')).toBeDefined();
+    expect(sent('POST /api/sources/7/build')).toBeDefined();
+    expect(host.textContent).toContain('2 BIG-IP devices');
+    expect(host.textContent).toContain('Scheduled collection is on');
+    expect(host.textContent).toContain('Use source status');
+    expect(host.textContent).not.toContain('Plexus pings them');
+    expect(sent('POST /api/sources/7/import-devices')).toBeUndefined();
+    await click('Import 1 device');
+    await until(() => !!host.textContent?.includes('Import finished'));
+    expect(sent('POST /api/sources/7/import-devices')?.body).toEqual({
+      device_keys: ['d:east'], new_group_name: org.name,
+    });
+  });
+
+  it.each([
+    ['password', 'The user name or password was refused', 'Check the BIG-IP login provider.'],
+    ['certificate', 'The server certificate is not trusted', 'Supply the issuing CA certificate.'],
+    ['permission', 'The account cannot read the inventory', 'Check the BIG-IP partition access.'],
+  ])('shows the %s fix and lets the user correct the saved source', async (reason, title, message) => {
+    failure = { reason, message };
+    await add();
+    await until(() => !!host.textContent?.includes(title));
+    expect(host.textContent).toContain(message);
+    await click('Edit source');
+    expect(field('secret').value).toBe('');
+    expect(field('username').value).toBe('reader');
+    await click('Save and check again');
+    await until(() => !!host.textContent?.includes(title));
+    expect(host.textContent).toContain(message);
+    expect(sent('PUT /api/sources/7')?.body).not.toHaveProperty('api_key');
+    expect(sent('POST /api/sources/7/build')).toBeUndefined();
+  });
+
+  it('keeps a chassis ID recorded while Edit was open, but sends an intentional clear', async () => {
+    saved = true;
+    await open();
+    await click('Edit');
+    expect(field('org-id').value).toBe('');
+    // The first scheduled collection finishes while the interval form is open.
+    chassisId = 'invented-chassis-a';
+    await act(async () => { await client.invalidateQueries({ queryKey: ['meraki', 'orgs'] }); });
+    await enter('collect-interval-minutes', '30');
+    await click('Save');
+    await until(() => !button('Save'));
+    expect(sent('PUT /api/sources/7')?.body).not.toHaveProperty('org_id');
+    await click('Edit');
+    expect(field('org-id').value).toBe('invented-chassis-a');
+    await enter('org-id', '');
+    await click('Save');
+    await until(() => !button('Save'));
+    expect(requests.filter((r) => r.route === 'PUT /api/sources/7').at(-1)?.body).toHaveProperty('org_id', '');
+    expect(chassisId).toBe('');
+  });
+
+  it('tests a saved login, edits the interval, and removes the source only after confirmation', async () => {
+    saved = true;
+    await open();
+    await click('Test Login');
+    await until(() => alert.mock.calls.length === 1);
+    expect(alert).toHaveBeenCalledWith(expect.objectContaining({ message: 'Read access confirmed' }));
+    await click('Edit');
+    expect(field('secret').value).toBe('');
+    expect(field('collect-interval-minutes').value).toBe('15');
+    await enter('collect-interval-minutes', '30');
+    await click('Save');
+    await until(() => !button('Save'));
+    expect(sent('PUT /api/sources/7')?.body).toMatchObject({ collect_interval_seconds: 1800, options: org.options });
+    expect(sent('PUT /api/sources/7')?.body).not.toHaveProperty('api_key');
+    confirm.mockResolvedValueOnce(false);
+    await click('Delete');
+    expect(sent('DELETE /api/sources/7')).toBeUndefined();
+    await click('Delete');
+    await until(() => !button('Test Login'));
+    expect(sent('DELETE /api/sources/7')).toBeDefined();
+  });
+
+  it('loads and reloads a sample without credentials and can import its devices', async () => {
+    await open();
+    await click('Load Sample');
+    await click('F5 BIG-IP');
+    await click('Reload Sample');
+    expect(requests.filter((r) => r.route === 'POST /api/sources/sample?provider=bigip')).toHaveLength(2);
+    expect(button('Test Login')?.disabled).toBe(true);
+    expect(sent('POST /api/sources/7/validate')).toBeUndefined();
+    await click('Import Devices');
+    await until(() => !!button('Import 1 device'));
+  });
+});

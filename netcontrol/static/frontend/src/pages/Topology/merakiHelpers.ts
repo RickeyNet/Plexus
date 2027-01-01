@@ -502,6 +502,8 @@ export function describeNextCollection(
  * has nothing on the map, and deleting it changes nothing on the server.
  */
 export function deleteSourceMessage(source: { name: string; type: string }): string {
+  if (source.type === "bigip")
+    return `Delete "${source.name}"?\n\nIts stored password and collection history are deleted. Devices already imported into inventory stay there.`;
   if (source.type === "vsphere")
     return `Delete "${source.name}"?\n\nIts stored password and collection history are deleted. Nothing changes on the vCenter or ESXi host.`;
   return `Delete "${source.name}"?\n\nIts devices leave the topology map, and its stored API key and collection history are deleted.`;
@@ -519,6 +521,7 @@ export function sourceTypeLabel(type: string): string {
   if (type === "appgate") return "Appgate";
   if (type === "opnsense") return "OPNsense";
   if (type === "vsphere") return "VMware vSphere";
+  if (type === "bigip") return "F5 BIG-IP";
   return type === "cato" ? "Cato" : "Meraki";
 }
 
@@ -653,7 +656,7 @@ export function describeProgress(
       percent: percentOf(progress.hosts_done, progress.hosts_total),
     };
   }
-  const label = PHASE_LABELS[phase] ?? phase;
+  const label = phase.startsWith("big-ip ") ? `Reading BIG-IP ${phase.slice(7)}` : PHASE_LABELS[phase] ?? phase;
   if (progress.calls_total) {
     const done = progress.calls_done ?? 0;
     return {

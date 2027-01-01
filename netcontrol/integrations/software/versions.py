@@ -58,6 +58,7 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "panorama": {"label": "Palo Alto Panorama", "psirt": None},
     "appgate": {"label": "Appgate SDP appliance", "psirt": None},
     "opnsense": {"label": "OPNsense", "psirt": None},
+    "bigip": {"label": "F5 BIG-IP", "psirt": None},
     "aos-cx": {"label": "Aruba AOS-CX", "psirt": None},
     "aos-switch": {"label": "Aruba AOS-Switch / HP ProCurve", "psirt": None},
     "instant-on": {"label": "Aruba Instant On", "psirt": None},
@@ -478,7 +479,7 @@ def _version_row(node: dict, keys: tuple[str, ...] = VERSION_ROW_KEYS) -> str:
 
 
 # Providers whose snapshot devices report a software version.
-_VERSIONED_PROVIDERS = ("meraki", "cato", "fmc", "panorama", "appgate", "opnsense")
+_VERSIONED_PROVIDERS = ("meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "bigip")
 # Management servers whose own node (kind "cloud") reports a version.
 _MANAGER_PLATFORMS = ("fmc", "panorama")
 
@@ -589,6 +590,8 @@ def snapshot_platform(provider: str, node: dict) -> str:
     if provider == "appgate":
         # Every appliance (Controller, Gateway, Portal...) runs the same image.
         return "appgate" if kind == "appliance" else ""
+    if provider == "bigip":
+        return "bigip" if kind == "appliance" else ""
     if provider == "opnsense":
         # The firewall itself; its OpenVPN servers and gateways carry no version.
         return "opnsense" if kind == "appliance" else ""

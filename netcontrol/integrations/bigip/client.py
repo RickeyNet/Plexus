@@ -457,6 +457,8 @@ class BigIpClient:
                 detail=detail,
                 stop=True,
             )
+        if status == 403:
+            raise BigIpApiError("BIG-IP refused API access", kind=KIND_FORBIDDEN, status_code=status, stop=True)
         if status >= 400:
             raise BigIpApiError(
                 f"BIG-IP sign-in -> HTTP {status}", kind=KIND_REQUEST, status_code=status, detail=detail, stop=True
@@ -600,6 +602,11 @@ class BigIpClient:
         if total is not None and len(items) != total:
             raise _CountChanged
         return items, pages
+
+    async def check_read(self, path: str) -> None:
+        """Check a permission without paging through the entire collection."""
+        async with self._lock:
+            await self._get(path, [("$top", "1")])
 
     async def get_collection(
         self, path: str, *, params: dict[str, str] | None = None, page_size: int = DEFAULT_PAGE_SIZE

@@ -25,6 +25,7 @@ __all__ = [
     "get_meraki_org",
     "get_meraki_org_by_name",
     "list_meraki_orgs",
+    "MerakiOrgChanged",
     "update_meraki_org",
     "delete_meraki_org",
     "get_meraki_org_api_key",
@@ -189,13 +190,18 @@ async def list_meraki_orgs() -> list[dict]:
         await db.close()
 
 
-async def update_meraki_org(org_ref: int, **kwargs) -> dict | None:
+class MerakiOrgChanged(Exception):
+    """The source no longer matches the settings checked before an edit."""
+
+
+async def update_meraki_org(org_ref: int, *, expected: dict | None = None, **kwargs) -> dict | None:
     """Update the given fields. ``api_key`` is encrypted; ``options`` is
     JSON-encoded. A ``None`` value means "leave unchanged"; a negative
     ``status_interval_seconds`` stores NULL (the global interval). A changed
-    ``base_url`` has not been read yet (``address_unread``)."""
+    ``base_url`` has not been read yet (``address_unread``). With ``expected``,
+    only write if the checked source still matches under the row lock."""
     if kwargs.get("base_url") is not None:
-        before = await get_meraki_org(org_ref)
+        before = expected if expected is not None else await get_meraki_org(org_ref)
         if before and before.get("base_url") != kwargs["base_url"]:
             kwargs.update(address_unread=True, unreachable_since="")
     column_for = {
@@ -240,7 +246,14 @@ async def update_meraki_org(org_ref: int, **kwargs) -> dict | None:
     try:
         sql, params = _safe_dynamic_update("meraki_orgs", sets, vals, "id = ?", org_ref)
         try:
-            await db.execute(sql, params)
+            async with db.atomic():
+                if expected is not None:
+                    cursor = await db.execute(
+                        f"SELECT {_ORG_COLUMNS} FROM meraki_orgs WHERE id = ? FOR UPDATE", (org_ref,)
+                    )
+                    if _org_row(await cursor.fetchone()) != expected:
+                        raise MerakiOrgChanged
+                await db.execute(sql, params)
         except Exception as exc:
             if _is_unique_violation(exc):
                 return None

@@ -30,7 +30,9 @@ function progressNote(type: TopologySourceType): string {
                 ? "An OPNsense firewall takes a few requests per kind of data; it usually finishes in seconds."
                 : type === "vsphere"
                   ? "A vCenter is read a hundred objects at a time, a few requests a second, so a large inventory takes a few minutes."
-                  : "Large organizations take several minutes: Meraki limits the API to 10 requests per second.";
+                  : type === "bigip"
+                    ? "BIG-IP reads devices, failover information, virtual servers and pools a page at a time."
+                    : "Large organizations take several minutes: Meraki limits the API to 10 requests per second.";
   return `${cost} You can close this dialog; the map updates when collection finishes.`;
 }
 

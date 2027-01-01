@@ -62,6 +62,7 @@ import {
   describeNextCollection,
   sourceTypeLabel,
 } from "./merakiHelpers";
+import { ImportDevicesStep } from "./ImportDevicesStep";
 import { SourceFormModal } from "./SourceFormModal";
 import { SourceScheduleBar } from "./SourceScheduleBar";
 import { defaultOptionsFor } from "./sourceForm";
@@ -70,7 +71,7 @@ import { defaultOptionsFor } from "./sourceForm";
 const ORG_SOURCE_TYPES = new Set<string>(ORG_PROVIDERS);
 
 /** Organization sources that sign in with a user and password rather than an API key. */
-const LOGIN_SOURCE_TYPES = new Set<string>(["fmc", "panorama", "appgate", "vsphere"]);
+const LOGIN_SOURCE_TYPES = new Set<string>(["fmc", "panorama", "appgate", "vsphere", "bigip"]);
 
 function isOrgSource(source: TopologySource): boolean {
   return ORG_SOURCE_TYPES.has(source.type);
@@ -391,7 +392,7 @@ export function SourcesModal({
       <p className="text-muted" style={{ marginTop: 0, fontSize: "0.9rem" }}>
         Everything on the map comes from one of these sources. Meraki
         organizations, Cato accounts, Cisco FMCs, Palo Alto Panoramas, Appgate
-        SDP collectives, OPNsense firewalls, AWS accounts, Azure subscriptions and GCP projects are
+        SDP collectives, OPNsense firewalls, F5 BIG-IP appliances, AWS accounts, Azure subscriptions and GCP projects are
         read from their APIs. A VMware vCenter or ESXi host is read and listed
         here too; its hosts and virtual machines are not drawn on the map yet. All other devices, the ones in the inventory, are
         scanned over SNMP for their CDP and LLDP neighbors, and read over SSH
@@ -616,7 +617,7 @@ export function SourcesModal({
 
       <h4 style={{ margin: "1.25rem 0 0.5rem" }}>
         Collection history (Meraki, Cato, Cisco FMC, Palo Alto Panorama,
-        Appgate SDP, OPNsense and VMware vSphere)
+        Appgate SDP, OPNsense, VMware vSphere and F5 BIG-IP)
       </h4>
       {snapshots.error && !snapshots.data ? (
         <QueryError what="collection history" query={snapshots} />
@@ -705,7 +706,7 @@ function collectTitle(source: TopologySource, isAdmin: boolean): string {
     return source.type === "vsphere"
       ? "Read the inventory of this vCenter or ESXi host"
       : `Collect from ${providerLabel(source.type)} and update the map`;
-  if (source.type === "fmc" || source.type === "appgate" || source.type === "vsphere")
+  if (source.type === "fmc" || source.type === "appgate" || source.type === "vsphere" || source.type === "bigip")
     return "No password stored";
   if (source.type === "opnsense") return "No API key and secret stored";
   return source.type === "panorama"
@@ -730,6 +731,7 @@ function SourceRow({
   const { confirm, alert } = useDialogs();
   const validate = useValidateMerakiOrg();
   const remove = useDeleteMerakiOrg();
+  const [importing, setImporting] = useState(false);
   const isOrg = isOrgSource(source);
 
   const handleValidate = async () => {
@@ -890,11 +892,23 @@ function SourceRow({
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"
-                disabled={!org}
+                disabled={!org || (source.type === "bigip" && source.collecting)}
                 onClick={() => org && onEdit(org)}
               >
                 Edit
               </button>
+              {source.type === "bigip" && source.id != null && source.snapshot_id != null && (
+                <>
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => setImporting(true)}>
+                    Import Devices
+                  </button>
+                  {importing && (
+                    <Modal isOpen title={`Import from ${source.name}`} size="large" onClose={() => setImporting(false)}>
+                      <ImportDevicesStep orgRef={source.id} onNavigate={onNavigate} />
+                    </Modal>
+                  )}
+                </>
+              )}
               <DeleteButton
                 disabled={remove.isPending || source.collecting}
                 onClick={handleDelete}
