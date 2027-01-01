@@ -1,4 +1,4 @@
-"""Collect Manager inventory, site buckets, TLOCs and directed BFD sessions."""
+"""Collect Manager inventory, site buckets, TLOCs, directed BFD sessions and path quality."""
 
 from __future__ import annotations
 
@@ -8,26 +8,33 @@ from functools import partial
 from ipaddress import IPv4Address
 from typing import Any
 
+from netcontrol.integrations import link_metrics
+
 from .client import BUCKETS, READS, CiscoSdwanApiError, CiscoSdwanClient
-from .normalize import manager_ids, observations
+from .normalize import ADMIN_FIELDS, manager_ids, observations
 
 _INVENTORY = ("controllers", "edges", "devices")
 _DEVICE = ("uuid", "host-name", "system-ip", "site-id", "version", "lastupdated", "reachability")
 _DETAIL = (*_DEVICE, "deviceType", "deviceModel", "platformFamily")
+_PAGED = {"tunnels": ("moreEntries", "endId"), "quality": ("hasMoreData", "scrollId")}
+_MEASUREMENTS = ("latency", "jitter", "loss_percentage")
 _FIELDS = {
     "controllers": _DETAIL,
     "edges": _DETAIL,
     "devices": (*_DEVICE, "device-type", "personality", "device-model", "status"),
     **dict.fromkeys(BUCKETS, ("site-id", "uuid", "system-ip", "lastupdated")),
     "transports": ("system-ip", "color", "bfdSessionsUp", "bfdSessionsDown",
-                   "controlConnectionsUp", "controlConnectionsDown"),
+                   "controlConnectionsUp", "controlConnectionsDown", "lastupdated"),
     "tunnels": ("vdevice-dataKey", "vdevice-name", "system-ip", "local-color", "color", "proto", "state", "lastupdated"),
+    "quality": ("id", "entry_time", "local_system_ip", "remote_system_ip", "local_color", "remote_color",
+                "proto", "app_probe_class", *_MEASUREMENTS),
 }
 _KEYS = {
     **dict.fromkeys(_INVENTORY, ("uuid",)),
     **dict.fromkeys(BUCKETS, ("site-id", "uuid")),
     "transports": ("system-ip", "color"),
     "tunnels": ("vdevice-dataKey",),
+    "quality": ("id",),
 }
 MAX_PAGES = 100
 
@@ -40,14 +47,14 @@ def _rows(name: str, body: Any) -> list:
             if "system-ip" not in body:
                 raise CiscoSdwanApiError("Missing transport identity")
             return [body]
-        if name != "tunnels" and "pageInfo" in body:
+        if name not in _PAGED and "pageInfo" in body:
             page = body["pageInfo"]
             if not isinstance(page, dict) or page.get("moreEntries") or page.get("hasMoreData"):
                 raise CiscoSdwanApiError("Unexpected continuation on a single response")
             if "count" in page and isinstance(body.get("data"), list) and page["count"] != len(body["data"]):
                 raise CiscoSdwanApiError("Inconsistent Manager row count")
         body = body.get("data")
-    elif name in BUCKETS or name == "tunnels":
+    elif name in BUCKETS or name in _PAGED:
         raise CiscoSdwanApiError("Missing Manager data envelope")
     if not isinstance(body, list):
         raise CiscoSdwanApiError("Missing Manager row list")
@@ -57,13 +64,20 @@ def _rows(name: str, body: Any) -> list:
 def _project(name: str, item: Any) -> dict:
     if not isinstance(item, dict) or "error" in item:
         raise CiscoSdwanApiError("Invalid Manager row")
-    row = {key: item[key] for key in _FIELDS[name] if key in item}
+    fields = _FIELDS[name] if name == "quality" else (*_FIELDS[name], *ADMIN_FIELDS)
+    row = {key: item[key] for key in fields if key in item}
     for key, value in row.items():
         if value is None:
             continue
+        if key in _MEASUREMENTS:
+            # Bad telemetry is a missing value, not a failed window.
+            row[key] = link_metrics.number(str(value) if type(value) is int else value)
+            continue
+        if key in ADMIN_FIELDS and type(value) is bool:
+            continue
         if type(value) not in (int, str) or len(str(value)) > 1024:
             raise CiscoSdwanApiError("Invalid Manager field")
-        if key == "site-id":
+        if key in ("site-id", "id", "app_probe_class"):
             row[key] = str(value)
     for key in _KEYS[name]:
         if not isinstance(row.get(key), str) or not row[key].strip():
@@ -72,7 +86,8 @@ def _project(name: str, item: Any) -> dict:
         not isinstance(row.get(k), str) or not row[k].strip() for k in ("local-color", "color", "proto")
     ):
         raise CiscoSdwanApiError("Missing BFD path identity")
-    for key in ("system-ip", "vdevice-name"):
+    addresses = ("local_system_ip", "remote_system_ip") if name == "quality" else ("system-ip", "vdevice-name")
+    for key in addresses:
         if key == "vdevice-name" and name != "tunnels":
             continue
         if name in _INVENTORY and not row.get(key):
@@ -99,6 +114,7 @@ async def _read(client: CiscoSdwanClient, name: str, size: int, probe: bool) -> 
     seen: dict[tuple, dict] = {}
     cursor = ""
     cursors: set[str] = set()
+    total = None
     for number in range(1, MAX_PAGES + 1):
         body = await client.page(name, count=size, cursor=cursor)
         rows = _rows(name, body)
@@ -108,25 +124,33 @@ async def _read(client: CiscoSdwanClient, name: str, size: int, probe: bool) -> 
             key = tuple(row[k] for k in _KEYS[name])
             if seen.setdefault(key, row) != row:
                 raise CiscoSdwanApiError("Conflicting rows for one Manager identity")
-        if name != "tunnels":
+        if name not in _PAGED:
             return list(seen.values()), number, False
+        more_key, cursor_key = _PAGED[name]
         info = body.get("pageInfo")
-        if not isinstance(info, dict) or type(info.get("moreEntries")) is not bool:
-            raise CiscoSdwanApiError("Missing BFD completion flag")
+        if not isinstance(info, dict) or type(info.get(more_key)) is not bool:
+            raise CiscoSdwanApiError("Missing Manager completion flag")
         if "count" in info and (type(info["count"]) is not int or info["count"] != len(rows)):
-            raise CiscoSdwanApiError("Inconsistent BFD page count")
-        if len(rows) > size or (number > 1 or info["moreEntries"]) and len(seen) == before:
-            raise CiscoSdwanApiError("Invalid or non-advancing BFD page")
-        if not info["moreEntries"]:
+            raise CiscoSdwanApiError("Inconsistent Manager page count")
+        if name == "quality" and "totalCount" in info:
+            if type(info["totalCount"]) is not int or total is not None and info["totalCount"] != total:
+                raise CiscoSdwanApiError("Inconsistent Manager total")
+            total = info["totalCount"]
+        if len(rows) > size or (number > 1 or info[more_key]) and len(seen) == before:
+            raise CiscoSdwanApiError("Invalid or non-advancing Manager page")
+        if not info[more_key]:
+            if total is not None and total != len(seen):
+                raise CiscoSdwanApiError("Incomplete Manager statistics")
             return list(seen.values()), number, False
-        next_id = info.get("endId")
+        next_id = info.get(cursor_key)
         if not isinstance(next_id, str) or not next_id.strip() or len(next_id) > 8192 or next_id in cursors:
-            raise CiscoSdwanApiError("Missing or repeated BFD cursor")
+            raise CiscoSdwanApiError("Missing or repeated Manager cursor")
         cursor = next_id
         if probe:
             return list(seen.values()), number, True
-        cursors.add(cursor)
-    raise CiscoSdwanApiError("BFD page limit reached", "limit")
+        if name == "tunnels":  # Scroll IDs may repeat while the rows advance.
+            cursors.add(cursor)
+    raise CiscoSdwanApiError("Manager page limit reached", "limit")
 
 
 async def _collect(

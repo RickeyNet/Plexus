@@ -49,6 +49,16 @@ def sample_data() -> dict:
             {"vdevice-dataKey": "path-B", "vdevice-name": "192.0.2.5", "system-ip": "192.0.2.4",
              "local-color": "biz-internet", "color": "mpls", "proto": "ipsec", "state": "down", "lastupdated": stamp},
         ],
+        "quality": [
+            {"id": "sample-a", "entry_time": stamp - 300_000, "app_probe_class": "default",
+             "local_system_ip": "192.0.2.4", "remote_system_ip": "192.0.2.5",
+             "local_color": "mpls", "remote_color": "biz-internet", "proto": "ipsec",
+             "latency": 24.5, "jitter": 2.5, "loss_percentage": 0},
+            {"id": "sample-b", "entry_time": stamp - 300_000, "app_probe_class": "default",
+             "local_system_ip": "192.0.2.5", "remote_system_ip": "192.0.2.4",
+             "local_color": "biz-internet", "remote_color": "mpls", "proto": "ipsec",
+             "latency": 53, "jitter": 8, "loss_percentage": 6.5},
+        ],
     }
 
 

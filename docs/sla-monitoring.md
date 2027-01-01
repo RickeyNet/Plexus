@@ -188,6 +188,9 @@ pass, with the same metrics and the same met / warn / breach rule:
     way; jitter and loss are the worse of Cato's upstream and downstream
     values. An IPsec site's tunnel gets them only if Cato reports an RTT
     for it (not known; its traffic is stored either way);
+  - **[Cisco Catalyst SD-WAN tunnels](cisco-sdwan.md#availability-and-sla)**:
+    latency, jitter and packet loss for each direction, from the last hour
+    of application-aware routing statistics;
   - **Meraki AutoVPN tunnels**: loss, latency and jitter, one sample per
     tunnel and 20-minute window of `appliance/vpn/stats` (the worst of its
     uplink pairs), read the same way.
@@ -206,7 +209,7 @@ pass, with the same metrics and the same met / warn / breach rule:
 
 Each collection stores one raw sample per item that reported a value
 (`topology_entity_metrics`, kept for `retention_days`; for a Meraki uplink
-or AutoVPN tunnel, a Cato link, an AWS VPN or Direct Connect connection or
+or AutoVPN tunnel, a Cisco Catalyst SD-WAN tunnel, a Cato link, an AWS VPN or Direct Connect connection or
 an Azure gateway connection or circuit one per bucket of the vendor's
 history, at the bucket's end time, each bucket once) and adds it to that
 item's row of the day (`topology_entity_metric_daily`: count, sum, sum of

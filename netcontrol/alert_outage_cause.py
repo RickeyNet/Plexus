@@ -64,6 +64,10 @@ def _reader(provider: str) -> Reader | None:
         from netcontrol.integrations.cato.wan_facts import read_sites_wan_facts as read_cato
 
         return read_cato
+    if provider == "cisco_sdwan":
+        from netcontrol.integrations.cisco_sdwan.wan_facts import read_sites_wan_facts as read_sdwan
+
+        return read_sdwan
     if provider == "opnsense":
         from netcontrol.integrations.opnsense.wan_facts import read_sites_wan_facts as read_opnsense
 

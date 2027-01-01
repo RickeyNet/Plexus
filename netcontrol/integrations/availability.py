@@ -635,6 +635,9 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
         if kind == "cloud" and provider not in CLOUD_PROVIDERS:
             continue
         raw = _text(node.get("status")).lower()
+        node_meta = {k: node[k] for k in ("kind", "ip", "serial") if _text(node.get(k))} | traffic_meta(node)
+        if provider == "cisco_sdwan" and "sdwan_quality" in node:
+            node_meta["sdwan_quality"] = node["sdwan_quality"]
         add(
             EntityState(
                 provider=provider,
@@ -647,7 +650,7 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
                 site=site_name(_text(node.get("site"))),
                 model=_text(node.get("model")),
                 host_id=_host_id(node),
-                meta={k: node[k] for k in ("kind", "ip", "serial") if _text(node.get(k))} | traffic_meta(node),
+                meta=node_meta,
                 metrics=entity_metrics(node),
                 # A node's bucketed vendor history (an AWS Direct Connect
                 # connection's traffic).
@@ -692,6 +695,8 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
         entity_id = edge_entity_id(provider, edge)
         device = b if entity_type == "uplink" else (a if a.get("kind") not in ("wan", "vpn_peer") else b)
         meta = {"kind": _text(edge.get("kind")), "a": a_id, "b": b_id, **traffic_meta(edge)}
+        if provider == "cisco_sdwan":
+            meta.update({k: edge[k] for k in ("sdwan_quality", "sdwan_failures") if k in edge})
         if _edge_detail(edge):
             meta["detail"] = _edge_detail(edge)
         add(

@@ -18,6 +18,7 @@ _PERMISSIONS = {
     **dict.fromkeys(BUCKETS, "RBAC VPN read for site connectivity"),
     "transports": "Device Monitoring read for transports",
     "tunnels": "Device Monitoring read for BFD sessions",
+    "quality": "Device Monitoring read for application-aware routing statistics",
 }
 _MESSAGES = {
     "login": ("password", "Manager rejected the user name or password. Check the local account and password."),

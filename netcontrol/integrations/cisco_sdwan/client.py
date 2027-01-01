@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 import re
@@ -32,6 +33,7 @@ LOGOUT = "/logout"
 SERVER = "/dataservice/client/server"
 SITES = "/dataservice/device/bfd/sites/detail"
 BFD = "/dataservice/data/device/state/BFDSessions"
+QUALITY = "/dataservice/statistics/approute/page"
 BUCKETS = ("siteup", "sitepartial", "sitedown")
 READS = {
     "controllers": "/dataservice/system/device/controllers",
@@ -40,6 +42,7 @@ READS = {
     **dict.fromkeys(BUCKETS, SITES),
     "transports": "/dataservice/device/tloc",
     "tunnels": BFD,
+    "quality": QUALITY,
 }
 DATASET_SECONDS = 240
 MAX_BYTES = 16 * 1024 * 1024
@@ -201,6 +204,7 @@ class CiscoSdwanClient:
 
     async def _request(self, path: str, params: dict[str, str] | None = None) -> httpx.Response:
         session_change = path in (LOGIN, LOGOUT)
+        scroll = path == QUALITY and params and "scrollId" in params
         for attempt in range(1, 4):
             if (wait := self._paused_until - time.monotonic()) > 0:
                 if wait >= DATASET_SECONDS:
@@ -224,6 +228,9 @@ class CiscoSdwanClient:
             except httpx.HTTPError as exc:
                 if certificate_refusal(exc):
                     raise CiscoSdwanApiError("Manager certificate verification failed", "certificate", stop=True) from None
+                if scroll:
+                    # A scroll can advance even if its response never arrives.
+                    raise CiscoSdwanApiError("Manager scroll interrupted", "scroll") from None
                 if session_change or attempt == 3 or not isinstance(exc, httpx.TransportError):
                     raise CiscoSdwanApiError("Manager request failed", "connection") from None
             else:
@@ -243,6 +250,8 @@ class CiscoSdwanClient:
                     raise CiscoSdwanApiError("Manager session refused or expired", "expired", stop=True)
                 if status == 200:
                     return response
+                if scroll and status in (500, 503):
+                    raise CiscoSdwanApiError("Manager scroll interrupted", "scroll")
                 if status not in (500, 503) or attempt == 3 or session_change:
                     raise CiscoSdwanApiError(f"Manager returned HTTP {status}", "http")
             self.stats["retries"] += 1
@@ -310,9 +319,10 @@ class CiscoSdwanClient:
                 try:
                     return await read()
                 except CiscoSdwanApiError as exc:
-                    if exc.kind != "expired" or self.stats["logins"] != 1:
+                    if exc.kind == "expired" and self.stats["logins"] == 1:
+                        await self._renew()
+                    elif exc.kind != "scroll":
                         raise
-                await self._renew()
                 return await read()
         except TimeoutError:
             if self._paused_until > time.monotonic():
@@ -325,10 +335,13 @@ class CiscoSdwanClient:
         params: dict[str, str] = {}
         if name in BUCKETS:
             params["state"] = name
-        elif name == "tunnels":
+        elif name in ("tunnels", "quality"):
             if not 1 <= count <= 10_000:
-                raise ValueError("BFD count must be between 1 and 10000")
+                raise ValueError("Page count must be between 1 and 10000")
             params["count"] = str(count)
             if cursor:
-                params["startId"] = cursor
+                params["scrollId" if name == "quality" else "startId"] = cursor
+            elif name == "quality":
+                rule = {"field": "entry_time", "type": "date", "operator": "last_n_hours", "value": ["1"]}
+                params["query"] = json.dumps({"query": {"condition": "AND", "rules": [rule]}})
         return _json(await self._request(READS[name], params))

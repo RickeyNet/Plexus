@@ -2087,6 +2087,9 @@ async def _virtualization_source_deleted() -> None:
 async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: float) -> dict:
     duration = round(time.monotonic() - started, 1)
     if _provider_of(org) == PROVIDER_SDWAN:
+        from netcontrol.routes.topology_availability import check_sdwan_quality
+
+        snapshot = await check_sdwan_quality(org["id"], snapshot)
         snapshot["collection"]["access_revision"] = org["options"].get("_access_revision", 0)
     # What each port connects to is remembered on its own, not in the snapshot.
     links = snapshot.pop("port_links", None)
@@ -2299,6 +2302,15 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
     except CiscoSdwanApiError as exc:
         _, error = sdwan_source.failure(exc)
         LOGGER.warning("cisco_sdwan: build failed for source %s: %s", org_ref, exc.kind)
+        if exc.kind not in ("busy", "changed"):
+            # Stop counting uptime (or downtime) until Manager can be read.
+            # No clean types: keep history, open alerts and the last good
+            # snapshot. An access probe never enters this collection path.
+            try:
+                if await db.get_meraki_org(org_ref) == org:
+                    await db.apply_topology_entity_states(PROVIDER_SDWAN, org_ref, [])
+            except Exception as failure:
+                LOGGER.warning("cisco_sdwan: could not mark source %s unknown: %s", org_ref, type(failure).__name__)
     except BigIpApiError as exc:
         _, error = bigip_source.failure(exc.kind)
         LOGGER.warning("bigip: build failed for source %s: %s", org_ref, exc.kind)

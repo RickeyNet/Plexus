@@ -9,7 +9,9 @@ from urllib.parse import parse_qs
 
 import httpx
 import pytest
+from netcontrol.integrations.availability import extract_entity_states
 from netcontrol.integrations.cisco_sdwan import client as api, collector
+from netcontrol.integrations.cisco_sdwan.normalize import build_snapshot, transport_state
 from netcontrol.integrations.cisco_sdwan.sample import MANAGER_URL, sample_data
 from netcontrol.routes import net_guard
 
@@ -62,11 +64,19 @@ class Manager:
                         "/dataservice/device": "devices",
                         "/dataservice/device/tloc": "transports",
                         "/dataservice/data/device/state/BFDSessions": "tunnels",
+                        "/dataservice/statistics/approute/page": "quality",
                     }[path]
                 if name != "token":
                     assert request.headers["x-xsrf-token"] == f"xsrf-{self.logins}"
                 if name == "tunnels":
                     self.starts.append(query.get("startId"))
+                if name == "quality":
+                    if "scrollId" in query:
+                        assert query == {"count": query["count"], "scrollId": CURSOR}
+                    else:
+                        assert json.loads(query["query"])["query"]["rules"] == [
+                            {"field": "entry_time", "type": "date", "operator": "last_n_hours", "value": ["1"]}
+                        ]
         self.calls.append(name)
         if self.overrides.get(name):
             answer = self.overrides[name].pop(0)
@@ -80,6 +90,14 @@ class Manager:
             return httpx.Response(200, text=f"xsrf-{self.logins}")
         if name == "logout":
             return httpx.Response(200)
+        if name == "quality":
+            size = int(query["count"])
+            start = size if "scrollId" in query else 0
+            rows = self.data[name][start:start + size]
+            return httpx.Response(200, json={
+                "data": rows, "pageInfo": {"hasMoreData": start + size < len(self.data[name]), "scrollId": CURSOR,
+                                           "count": len(rows), "totalCount": len(self.data[name])},
+            })
         if name == "tunnels":
             size = int(query["count"])
             assert query.get("startId") in (None, CURSOR)
@@ -149,15 +167,17 @@ async def test_read_only_pass_uses_verified_tls_and_opaque_pages(manager, monkey
     result = await collector.collect_cisco_sdwan(manager.client(), page_size=1)
     assert result["complete"] and result["inventory_complete"]
     assert manager.calls == ["login", "token", "server", "controllers", "edges", "devices", "siteup",
-                             "sitepartial", "sitedown", "transports", "tunnels", "tunnels", "logout"]
+                             "sitepartial", "sitedown", "transports", "tunnels", "tunnels", "quality", "quality", "logout"]
     assert manager.starts == [None, CURSOR]
     assert result["parts"]["tunnels"]["pages"] == 2
+    assert result["parts"]["quality"]["pages"] == 2
     observed = result["observations"]
     assert observed["sites"] == {"20": "up", "30": "degraded"}
     assert [r["state"] for r in observed["transports"]] == ["up", "down"]
     assert [(r["local"], r["peer"], r["state"]) for r in observed["tunnels"]] == [
         ("unit-4", "unit-5", "up"), ("unit-5", "unit-4", "down"),
     ]
+    assert [r["metric_samples"][0]["loss_pct"] for r in observed["tunnels"]] == [0, 6.5]
     assert {d["platform"] for d in observed["devices"].values()} == {
         "sdwan-manager", "sdwan-controller", "sdwan-validator", "ios-xe", "sdwan-vedge",
     }
@@ -319,6 +339,114 @@ async def test_failed_later_page_discards_prefix_and_next_run_starts_clean(manag
     assert not result["complete"] and result["inventory_complete"]
     fresh = await collector.collect_cisco_sdwan(manager.client(), page_size=1)
     assert fresh["complete"] and manager.starts == [None, CURSOR, None, CURSOR]
+
+
+async def test_quality_scroll_restarts_or_discards_the_whole_window(manager):
+    manager.overrides["quality"] = [None, httpx.ReadTimeout("interrupted")]
+    result = await collector.collect_cisco_sdwan(manager.client(), page_size=1)
+    assert manager.calls.count("quality") == 4 and len(result["quality"]) == 2
+    manager.overrides["quality"] = [None, httpx.Response(403)]
+    result = await collector.collect_cisco_sdwan(manager.client(), page_size=1)
+    assert result["quality"] is None and not result["complete"]
+    paths = [e for e in extract_entity_states("cisco_sdwan", 1, build_snapshot(result)) if e.entity_type == "tunnel"]
+    assert {e.state for e in paths} == {"up", "down"} and not any(e.metric_samples for e in paths)
+
+
+async def test_quality_requires_exact_direction_class_and_unambiguous_time(manager):
+    first, second = manager.data["quality"]
+    first.update(latency=-1, jitter="NaN", loss_percentage=0)
+    manager.data["quality"] += [
+        {**first, "id": "other-color", "remote_color": "mpls"},
+        {**first, "id": "other-proto", "proto": "gre"},
+        {**first, "id": "old", "entry_time": 0},
+        {**first, "id": "invalid", "entry_time": first["entry_time"] - 300_000, "loss_percentage": 101},
+        {**second, "id": "collision", "latency": 999},
+    ]
+    result = await collector.collect_cisco_sdwan(manager.client())
+    forward, reverse = result["observations"]["tunnels"]
+    (sample,) = forward["metric_samples"]
+    assert sample["loss_pct"] == 0 and sample["latency_ms"] is sample["jitter_ms"] is None
+    assert not reverse["metric_samples"]
+    manager.data["quality"].append({**first, "id": "another", "app_probe_class": "voice"})
+    result = await collector.collect_cisco_sdwan(manager.client())
+    assert not any(t.get("metric_samples") for t in result["observations"]["tunnels"])
+
+
+@pytest.mark.parametrize(("reach", "health", "expected"), [
+    ("reachable", "normal", "up"), ("reachable", "warning", "degraded"), ("reachable", "error", "degraded"),
+    ("unreachable", "normal", "down"), ("auth-failed", "normal", "unknown"), ("reachable", "new", "unknown"),
+])
+async def test_controller_and_edge_availability(manager, reach, health, expected):
+    for detail in manager.data["controllers"]["data"] + manager.data["edges"]:
+        detail["reachability"] = reach
+    for live in manager.data["devices"]["data"]:
+        live.update(reachability=reach, status=health)
+    result = await collector.collect_cisco_sdwan(manager.client())
+    states = extract_entity_states("cisco_sdwan", 1, build_snapshot(result))
+    assert {e.entity_id for e in states if e.entity_type == "device" and e.state == expected} == {
+        f"d:unit-{i}" for i in range(1, 6)
+    }
+
+
+async def test_site_and_transport_states_and_stale_tunnel(manager):
+    manager.data["sitedown"]["data"] = manager.data["siteup"]["data"]
+    manager.data["siteup"]["data"] = []
+    manager.data["transports"][0]["bfdSessionsDown"] = 1
+    manager.data["transports"][1]["lastupdated"] = 0
+    manager.data["tunnels"][1]["lastupdated"] = 0
+    result = await collector.collect_cisco_sdwan(manager.client())
+    states = extract_entity_states("cisco_sdwan", 1, build_snapshot(result))
+    assert {e.entity_id: e.state for e in states if e.entity_type == "site"} == {
+        "10": "unknown", "20": "down", "30": "degraded",
+    }
+    assert {e.state for e in states if e.entity_type == "uplink"} == {"degraded", "unknown"}
+    assert {e.state for e in states if e.entity_type == "tunnel"} == {"up", "unknown"}
+
+
+async def test_planned_shutdown_is_not_an_outage(manager):
+    manager.data["controllers"]["data"][0].update(reachability="unreachable", enabled=False)
+    manager.data["devices"]["data"][0]["reachability"] = "unreachable"
+    manager.data["transports"][1]["admin-state"] = "down"
+    manager.data["tunnels"][1]["adminState"] = "disabled"
+    result = await collector.collect_cisco_sdwan(manager.client())
+    states = extract_entity_states("cisco_sdwan", 1, build_snapshot(result))
+    assert not any(e.state == "down" or e.metric_samples for e in states)
+    assert next(e.state for e in states if e.entity_id == "d:unit-1") == "unknown"
+    assert next(e.state for e in states if e.entity_type == "uplink" and e.model == "biz-internet") == "unknown"
+    assert all(e.state == "unknown" for e in states if e.entity_type == "tunnel")
+
+
+@pytest.mark.parametrize("difference", [{"proto": "gre"}, {"color": "public-internet"}])
+async def test_session_shutdown_spares_only_the_exact_reverse(manager, difference):
+    local, peer = manager.data["tunnels"]
+    local["shutdown"] = True
+    # The peer reports first. An unrelated failure shares the peer's transport.
+    manager.data["tunnels"] = [peer, {**peer, "vdevice-dataKey": "other", **difference}, local]
+    manager.data["transports"][1]["bfdSessionsDown"] = 2
+    observed = (await collector.collect_cisco_sdwan(manager.client()))["observations"]
+    assert [t["state"] for t in observed["tunnels"]] == ["unknown", "down", "unknown"]
+    assert observed["transports"][1]["state"] == "down"
+
+
+@pytest.mark.parametrize(("bfd", "controls", "expected"), [
+    ((0, 0), (2, 0), "unknown"),  # The stopped session has dropped out of the totals.
+    ((1, 0), (2, 0), "unknown"),  # It could still be counted as up.
+    ((0, 1), (2, 0), "unknown"),
+    ((1, 1), (2, 0), "unknown"),  # The failed session may be unrelated.
+    ((2, 1), (2, 0), "unknown"),  # A working session does not prove recovery.
+    ((2, 1), (0, 1), "degraded"),  # Even without detail, at least one path works.
+    ((0, 2), (2, 0), "down"),     # Only one failure can be explained.
+    ((1, 2), (2, 0), "degraded"),
+    ((0, 1), (0, 1), "down"),
+    ((0, 1), (1, 1), "degraded"),
+    ((0, 1), (1, None), "unknown"),
+    ((0, None), (0, 1), "down"),  # A bad BFD count cannot hide a control failure.
+    ((0, 2), (0, None), "down"),
+])
+def test_independent_transport_evidence_with_one_stopped_path(bfd, controls, expected):
+    row = {"bfdSessionsUp": bfd[0], "bfdSessionsDown": bfd[1],
+           "controlConnectionsUp": controls[0], "controlConnectionsDown": controls[1]}
+    assert transport_state(row, stopped_sessions=1)[0] == expected
 
 
 @pytest.mark.parametrize("info", [{}, {"moreEntries": True}, {"moreEntries": "false"},

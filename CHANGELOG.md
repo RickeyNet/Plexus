@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: [Cisco Catalyst SD-WAN](docs/cisco-sdwan.md#availability-and-sla) now keeps tunnel loss, latency and jitter for SLA targets and shows likely causes on transport outage alerts. Planned shutdowns and failed Manager reads count as unknown time.
 - Topology: **Sources** now lets you add, test, edit, schedule and remove [Cisco Catalyst SD-WAN Manager](docs/cisco-sdwan.md), load a sample and import selected controllers and WAN edges. Login failures distinguish a rejected password, an untrusted certificate and missing read permissions.
 - Fixed: [Path tracing in exported HTML maps](docs/path-trace.md#tracing-inside-the-html-export) starts offline again. Previously, the tracer tried to load vSphere software tracking code missing from the export.
 - Fixed: [vSphere and Hyper-V alert rules](docs/monitoring.md#vsphere-rule-metrics) keep their count of consecutive readings and the time a condition has held when Plexus restarts or another server takes over.

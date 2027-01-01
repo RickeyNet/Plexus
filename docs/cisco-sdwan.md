@@ -20,15 +20,15 @@ Browser sign-in and single sign-on are outside this collector.
 | Read | Starting permissions to verify on Manager |
 |---|---|
 | Controller and edge lists | Device Inventory: Controller read and Edge read |
-| Device status, transport locations (TLOCs) and BFD sessions | Device Monitoring read |
+| Device status, transport locations (TLOCs), BFD sessions and application-aware routing statistics | Device Monitoring read |
 | Site connectivity | RBAC VPN read for the intended VPNs |
 
 These are proposed read permissions, not a verified minimum. A successful
 empty response does not prove the account can see the intended devices.
 The access check needs the server and inventory reads and a visible Manager
 identity. Conflicting roles for one device disqualify it as evidence of
-Manager identity. The check reads the first BFD page only and never requests
-additional rights after a refusal.
+Manager identity. The check reads only the first page of BFD sessions and
+path statistics and never requests additional rights after a refusal.
 
 ## Add and manage a source
 
@@ -95,16 +95,104 @@ list. An incomplete inventory cannot replace a complete one. On session
 expiry the collector signs in once more, verifies Manager again and starts
 the interrupted read from the beginning. A second expiry stops collection.
 
+## Availability and SLA
+
+Open **Monitoring > Availability & SLA > Integrations** for the uptime and
+outage history of controllers, WAN edges, sites, transports (**Uplinks**)
+and directed **Tunnels**. The first reading sets a baseline. A change to
+degraded or down can raise an alert; up clears it. A transport alert can
+include a likely cause, for example when one color fails while another
+still works at the same site. This is an inference from the available
+evidence, not a test of a physical circuit.
+
+Degraded time counts as available. Unknown time is excluded. An explicit
+administrative shutdown makes the affected reading unknown. Shutting down a
+BFD session covers its exact reverse direction too. If the stopped session
+disappears from the report, a continuing down reading from its peer does
+not start an outage. Only a working session or an explicit restart at the
+end that stopped it, dated after the stop, ends the pause. A cached **up**
+reading from before the stop does not count.
+
+If a router or transport shuts down and both session reports disappear,
+Plexus uses the last known pairing to exclude that session from the peer's
+failure count. A newer live reading or explicit enable resumes monitoring
+the router and its transports unless they were disabled separately. A cached
+reachable reading cannot end the pause. A router restart does not cancel
+a separate shutdown of a transport or tunnel, even if Manager first
+reports that shutdown after the restart. Plexus checks dated device and
+transport readings against the restart time. An inventory enable alone
+does not establish reachability. The router's state stays unknown until
+Manager supplies a device reading from the restart or later. If Manager
+then omits the router, Plexus still checks its peer's tunnel counts against
+the restart time. Repeating counts from the shutdown cannot start an outage.
+The peer's control connections are independent. A disabled transport that
+disappears can still explain a site's loss of connectivity. A separate
+failed active path can still confirm a site outage.
+
+Manager may count a stopped session as down or leave it out. When the
+counts fit either a stopped path or a continuing failure, the transport
+stays unknown and the existing failure alert stays open. If a tunnel reports
+a failure despite healthy totals, repeating those totals cannot prove
+recovery when the tunnel disappears. This includes readings with the same
+timestamp. A new healthy total or the failed tunnel's own return can
+resolve the conflict.
+If more sessions are up than were stopped, at least one path still works.
+A control failure then means degraded, even without session details.
+The same applies when Manager shows a separate working tunnel but omits
+one or both BFD counts.
+
+Restoring the control connections clears a control-only failure even while
+the session remains stopped. If another tunnel fails, restoring controls
+alone cannot clear the alert. When BFD totals are missing, Plexus waits for
+that tunnel to report up or for reliable totals to confirm recovery. If
+control readings are missing when the tunnel returns, Plexus remembers
+its recovery and can clear the alert when healthy controls return. A control
+failure alone cannot confirm a site outage during a planned tunnel stop.
+
+A failed Manager connection or required inventory read keeps the last good map but
+marks the source's tracked states unknown until the next successful read.
+Unknown readings neither raise an outage alert nor clear an existing one.
+
+Under **Monitoring > Configure > SLA Targets**, choose **Integration** and
+**Cisco Catalyst SD-WAN**. Use **Uptime %** for any tracked type. For
+**Tunnels** you can also target mean latency, jitter or packet loss. The
+server [evaluates the targets](sla-monitoring.md) and raises alerts for
+missed targets. High loss by itself does not change the BFD state.
+
+Each collection requests the last hour of application-aware routing
+statistics. Plexus matches both system IPs, both colors and the protocol in
+the reported direction. Each direction keeps the probe class of its first
+accepted reading. A different or ambiguous class, conflicting readings in
+the same second and incomplete sets of pages are skipped. It expects epoch
+milliseconds, latency and jitter in milliseconds, and loss from 0 to 100%.
+A missing measurement is not zero. After a shutdown or a gap in BFD reports,
+history resumes with measurements after the path is seen again. A disabled
+transport excludes readings from its shutdown in both directions, even for
+tunnels first seen after the transport returns. When a
+router takes over a system IP, its tunnels only use measurements after
+Plexus sees the new binding. These checks prevent an overlapping hour from
+counting planned downtime or a previous router's loss against an SLA.
+The history keeps each new timestamp once. Late readings at or before the newest stored time, more than 74
+readings per tunnel in one collection, or gaps between collections longer
+than an hour can leave gaps in history.
+
 ## Limits
 
-Each dataset has a four-minute budget, with up to 100 BFD pages of 1,000
+Plexus expects Manager to send changes in time order. It can handle missing
+rows and repeated readings, but it cannot reliably reconstruct events that
+arrive out of order. For example, an older shutdown received after a newer
+enable can pause monitoring again. If a transport row was missing when a
+tunnel failed, older healthy counts delivered later can suggest a false
+recovery.
+
+Each dataset has a four-minute budget, with up to 100 pages each of BFD
+sessions and path statistics, with 1,000
 rows by default and 16 MiB decoded per response. A Manager rate limit can
 delay or stop a pass. Plexus stores the retry deadline for that HTTPS origin,
 so a new collection on another process also waits before signing in.
-Availability and uptime targets use the stored collection. A failed inventory
-read leaves the last successful snapshot in place. Check the collection time
-before relying on it. There is no separate fast status check, path quality
-measurement, Manager alarm feed, policy or route read.
+Check the collection time before relying on the map. There is no separate
+fast status check, expiry timer when collection stops, Manager alarm feed,
+policy or route read.
 
 The response fields, timestamps and model mappings have not been verified
 on a live fabric. The collector retains reported software versions and

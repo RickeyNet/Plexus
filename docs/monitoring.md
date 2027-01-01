@@ -498,7 +498,7 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
 |------|--------------|
 | **Full** (`full`) | Pinged, read over SNMP when an SNMP profile applies and over SSH when a credential does. The default of every group, and what every host did before modes existed. |
 | **Ping only** (`ping`) | Pinged only, whatever SNMP profile or credential applies: polled as an `icmp_only` device, so a ping with no reply fails the poll. |
-| **From topology source** (`source`) | Not polled. Up / down comes from the linked device in the topology availability tracker. This is the default for new [F5 BIG-IP](f5-big-ip.md) imports. |
+| **From topology source** (`source`) | Not polled. Up / down comes from the linked device in the topology availability tracker. This is the default for new [F5 BIG-IP](f5-big-ip.md) and [Cisco Catalyst SD-WAN](cisco-sdwan.md#availability-and-sla) imports. |
 | **Off** (`off`) | An inventory record only: never polled, never reported down, no alert, not counted on the dashboard or in availability and SLA. |
 
 - **Monitoring** on the group form and the host form, next to **Poll

@@ -1,7 +1,7 @@
 """Availability tracking of the entities that integrations collect.
 
 ``record_snapshot_states`` is called after every stored collection (a Meraki,
-Cato, FMC, Panorama, Appgate, OPNsense or VMware vSphere snapshot, an AWS,
+Cato, Cisco Catalyst SD-WAN, FMC, Panorama, Appgate, OPNsense, BIG-IP or VMware vSphere snapshot, an AWS,
 Azure or GCP discovery; see
 ``netcontrol.routes.meraki_topology``) and for the reports of the Microsoft
 Hyper-V servers (``netcontrol.routes.hyperv_monitoring``). It extracts the state of every
@@ -18,6 +18,8 @@ entity turns ``degraded`` or ``down``:
     alerts. The down alert of a site, WAN uplink or WAN appliance that has an
     outage cause is instead stored as a monitoring alert with no host, about
     the entity (``_cause_page``): same notice, and no recovery notice.
+    BIG-IP and Cisco Catalyst SD-WAN keep state alerts on their entities
+    even without a cause or imported host (``_entity_subject``).
 
 No alert is raised again while the entity stays down (or degraded); one
 that recovers to ``up`` can alert again. An entity down behind another down
@@ -79,7 +81,7 @@ from netcontrol.integrations.hyperv import metrics as hyperv_metrics
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
 from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
 from netcontrol.integrations.meraki.incident_match import summary_text
-from netcontrol.integrations.traffic import store_time
+from netcontrol.integrations.traffic import parse_time, store_time
 from netcontrol.integrations.vsphere import metrics as vsphere_metrics
 from netcontrol.outage_cause import keep_earlier
 from netcontrol.public_url import absolute_url, load_base_url
@@ -525,7 +527,7 @@ async def _raise_after_flapping(row: dict) -> None:
         dedup_key=dedup_key(row),
         own_notice=True,
         outage_cause=cause,
-        **await _cause_page(row, cause),
+        **(_entity_subject(row) or await _cause_page(row, cause)),
     )
 
 
@@ -691,7 +693,7 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
     ``vendor_alert`` (already raised by a vendor alert feed). An entity with no
     inventory host is stored as an alert about the entity when it has an
     outage cause (``_cause_page``), and when ``folded``: its notice is in a
-    down summary, whose list then has it. BIG-IP state alerts also stay on
+    down summary, whose list then has it. BIG-IP and SD-WAN state alerts also stay on
     the entity until recovery when the device has not been imported."""
     if keys := await _meraki_alert_already_raised(t):
         if cause := t.get("outage_cause"):
@@ -703,8 +705,7 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
         # What Meraki itself reports about the entity: named in the message
         # only; the key, mutes and notification are those of any state alert.
         t = {**t, "explained": summary_text(meraki_incident_evidence.for_transition(t, t["incident_rows"]))}
-    stored: dict[str, Any] = await _cause_page(t, t.get("outage_cause"))
-    stored.update(_bigip_subject(t))
+    stored = _entity_subject(t) or await _cause_page(t, t.get("outage_cause"))
     if folded:
         stored = {
             "subject_kind": ENTITY_SUBJECT_KIND,
@@ -785,9 +786,9 @@ async def _down_summary(
     return {a["dedup_key"] for a in folded}, woken
 
 
-def _bigip_subject(t: dict) -> dict[str, Any]:
-    """Keep BIG-IP state, role and expiry alerts on their entity even before import."""
-    if t.get("provider") != bigip_metrics.PROVIDER:
+def _entity_subject(t: dict) -> dict[str, Any]:
+    """Keep these providers' alerts on their entity even before import."""
+    if t.get("provider") not in (bigip_metrics.PROVIDER, "cisco_sdwan"):
         return {}
     return {"subject_kind": ENTITY_SUBJECT_KIND, "subject_ref": entity_subject_ref(t)}
 
@@ -803,7 +804,7 @@ async def _raise_failover(t: dict) -> str:
         message=_failover_message(t),
         severity="warning",
         dedup_key=failover_dedup_key(t, t["new_role"]),
-        **_bigip_subject(t),
+        **_entity_subject(t),
     )
 
 
@@ -823,7 +824,7 @@ async def _raise_expiry(t: dict) -> str:
     days = (t.get("meta") or {}).get("days_left")
     critical = t["new_tier"] != "expiring"
     return await deliver_alert(
-        **_bigip_subject(t),
+        **_entity_subject(t),
         host_id=t.get("host_id"),
         name=t["name"],
         alert_type=ALERT_TYPE,
@@ -966,6 +967,16 @@ async def check_bigip_attachments(org_ref: int, snapshot: dict) -> None:
     check_ssl_attachments(snapshot, rows)
 
 
+async def check_sdwan_quality(org_ref: int, snapshot: dict, now: str | None = None) -> dict:
+    """Filter the rolling window before saving a collection or applying it directly."""
+    if not snapshot.get("_pending_quality"):
+        return snapshot
+    from netcontrol.integrations.cisco_sdwan.normalize import qualify_history
+
+    stored = await db.list_topology_entity_states("cisco_sdwan", org_ref)
+    return qualify_history(snapshot, stored, store_time(parse_time(now) or datetime.now(UTC)))
+
+
 async def record_snapshot_states(
     provider: str,
     org_ref: int,
@@ -997,6 +1008,8 @@ async def record_snapshot_states(
         snapshot = snapshot or {}
         if provider == "bigip" and not status_read:
             await check_bigip_attachments(org_ref, snapshot)
+        if provider == "cisco_sdwan" and not status_read:
+            snapshot = await check_sdwan_quality(org_ref, snapshot, read_at)
         clean = frozenset() if status_read else clean_entity_types(provider, snapshot)
         preserve_unseen = provider == "bigip" and not {"device", "certificate"}.issubset(clean)
         # A tracked link that now reads as an empty port is down, not gone.
