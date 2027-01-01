@@ -5,11 +5,35 @@ device, its high availability group, every virtual server with its pools and
 members, how each virtual server translates addresses, and the certificates
 it presents, each with a state Plexus tracks over time.
 
-This is a proposal. Nothing here is built: Plexus has no BIG-IP code today
-beyond the manufacturer name in the device model. No application code
-changes with this document. The decisions below were made by the assistant
-from the vendor's published pages and the code as it stands, and have not
-been reviewed by the owner.
+This is a proposal. The decisions below were made by the assistant from the
+vendor's published pages and the code as it stands, and have not been
+reviewed by the owner.
+
+**Built so far** (`netcontrol/integrations/bigip/`, tests
+`tests/test_bigip_collection.py`): the client of step 2 and the reading
+half of step 3, for rows 1 to 10, 12, 13 and 19 (sign-in, devices, high
+availability, virtual servers, pools and members). Step 1 was not done: no
+lab device was available, so `sample.py` is invented from the pages below,
+not recorded, and every [lab] item is still open. The code therefore keeps
+the status answers as the device names them and interprets none of them.
+Differences from the text below, all Plexus decisions:
+
+- A `401` on a read takes one new token and repeats the request; a second
+  `401` is treated as a missing right for that call. A client signs in at
+  most 3 times in 10 minutes, then ends the pass, so a device that refuses
+  every token cannot fill the token budget. The limit of one sign-in a
+  minute across restarts is not built: it needs the source's stored state.
+- A `429` that does not lift after three tries ends the pass; what was read
+  is kept.
+- Row 13 is asked at `/mgmt/tm/ltm/pool/members/stats` and, on a `404`, at
+  `/mgmt/tm/ltm/pool/stats`.
+- `totalItems` is checked for collections only; a status answer is read
+  until no `nextLink` is left.
+
+Not built: virtual addresses, translation and certificates (rows 11, 14 to
+18), the snapshot, states, the status pass, software tracking, the source
+form and the pages (the rest of step 3 and steps 4 to 8). No BIG-IP source
+can be added yet.
 
 ## How to read this document
 
