@@ -455,6 +455,11 @@ job starts.
 Saving runs the launch checks that need no credential for you, so you cannot
 save a job you could not launch yourself. **Depends On** is not saved.
 
+If a host you chose disappears from inventory, Plexus stops the save or
+launch. Use **Clear** in **Hosts** and select the hosts you want, even if
+you also entered ad-hoc addresses. To save a past job with a missing host,
+use **+ New Saved Job** to choose fresh targets.
+
 - **Edit** and **Delete** are on a saved job you own, and on every saved job
   for an admin. If someone else saved a change while your form was open, the
   save is refused and names who changed it and when; **Load the new version**

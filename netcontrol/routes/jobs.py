@@ -1980,13 +1980,15 @@ async def plan_launch(
     ad_hoc_hosts = []
     inventory_group_id = None
 
-    if body.host_ids and len(body.host_ids) > 0:
+    if body.host_ids:
         await require_host_ids(request, body.host_ids, write=True)
         hosts = await db.get_hosts_by_ids(body.host_ids)
-        if not hosts:
-            raise HTTPException(400, "No valid hosts selected")
-        if hosts:
-            inventory_group_id = hosts[0].get("group_id")
+        # Unrestricted callers pass the scope check even for deleted hosts.
+        # Check the exact rows used by the plan before adding ad-hoc targets.
+        if {h["id"] for h in hosts} != set(body.host_ids):
+            message = "One or more selected hosts no longer exist. Choose the hosts again."
+            raise HTTPException(422, detail={"message": message, "fields": {"targets": message}})
+        inventory_group_id = hosts[0].get("group_id")
     elif body.inventory_group_id:
         await require_group(request, body.inventory_group_id, write=True, not_found="Inventory group not found")
         hosts = await db.get_hosts_for_group(body.inventory_group_id)

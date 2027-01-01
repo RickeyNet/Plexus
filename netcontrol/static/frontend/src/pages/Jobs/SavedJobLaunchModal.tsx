@@ -139,17 +139,18 @@ function LaunchForm({
   const canRun = playbook?.can_run !== false;
   const canCommit = playbook?.can_commit !== false;
 
-  // Hosts that no longer exist cannot be unticked in the picker: an open host list with some gone starts empty.
-  const [targets, setTargets] = useState<TargetsState>(() => {
-    const stored = targetsStateOf(job);
-    return job.problems.some((p) => p.field === 'targets') ? { ...stored, hostIds: new Set<number>() } : stored;
-  });
+  // Keep missing IDs until the user clears the selection, even when ad-hoc IPs could run alone.
+  const [targets, setTargets] = useState<TargetsState>(() => targetsStateOf(job));
   const [templateId, setTemplateId] = useState(job.template_id != null ? String(job.template_id) : '');
   const [priority, setPriority] = useState(String(job.priority ?? 2));
   const [inputValues, setInputValues] = useState<InputValues>(() => inputValuesOf(openSchema, job.parameters));
   const [credentialId, setCredentialId] = useState('');
   const [inputErrors, setInputErrors] = useState<Record<string, string>>({});
-  const [targetsErr, setTargetsErr] = useState<string | null>(null);
+  const [targetsErr, setTargetsErr] = useState<string | null>(() =>
+    targets.hostIds.size && job.problems.some((p) => p.field === 'targets')
+      ? 'Some saved hosts no longer exist. Clear the selection and choose the hosts again.'
+      : null,
+  );
   const [credentialErr, setCredentialErr] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [pendingCommit, setPendingCommit] = useState<boolean | null>(null);
