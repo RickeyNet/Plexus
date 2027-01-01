@@ -47,6 +47,8 @@ export function NewDeploymentModal({ isOpen, onClose, onCreated }: Props) {
   const [commands, setCommands] = useState('');
   const [checkState, setCheckState] = useState(DEFAULT_CHECKS.enabled);
   const [limits, setLimits] = useState(() => limitDraft(DEFAULT_CHECKS));
+  const [designChecks, setDesignChecks] = useState(false);
+  const [designFail, setDesignFail] = useState(false);
   const [errors, setErrors] = useState<{
     name?: string;
     group?: string;
@@ -95,6 +97,7 @@ export function NewDeploymentModal({ isOpen, onClose, onCreated }: Props) {
         template_id: templateId ? parseInt(templateId, 10) : null,
         risk_analysis_id: riskAnalysisId ? parseInt(riskAnalysisId, 10) : null,
         state_checks: checkState ? checksFromDraft(true, limits) : { ...DEFAULT_CHECKS, enabled: false },
+        design_checks: { enabled: designChecks, fail_on_new: designChecks && designFail },
       },
       {
         onSuccess: (result) => {
@@ -305,6 +308,32 @@ export function NewDeploymentModal({ isOpen, onClose, onCreated }: Props) {
                   </div>
                 );
               })}
+            </div>
+          )}
+        </Disclosure>
+        <Disclosure
+          title="Design checks"
+          summary={!designChecks ? 'Off' : designFail ? 'A new failure fails the verification' : 'Show what newly fails'}
+        >
+          <div className="form-group">
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer' }}>
+              <input type="checkbox" checked={designChecks} onChange={(e) => setDesignChecks(e.target.checked)} />
+              Run the design checks that cover these devices before and after
+            </label>
+            <small className="text-muted">
+              Each device is read once more before the commands are sent and again when they are verified. A check
+              that already failed before the change is not blamed on it.
+            </small>
+          </div>
+          {designChecks && (
+            <div className="form-group">
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', cursor: 'pointer' }}>
+                <input type="checkbox" checked={designFail} onChange={(e) => setDesignFail(e.target.checked)} />
+                A check that newly fails makes the verification fail
+              </label>
+              <small className="text-muted">
+                Off: what newly fails is shown only. A check that could not be read never fails the verification.
+              </small>
             </div>
           )}
         </Disclosure>

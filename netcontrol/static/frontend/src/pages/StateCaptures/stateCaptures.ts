@@ -1,7 +1,14 @@
 // Pure helpers of the State Captures tab and of a deployment's state: what a
 // capture is called, what a difference says, and the limits of the state
 // checks form.
-import type { StateAreaDiff, StateCapture, StateChecks, StateHostDiff } from '@/api/stateCaptures';
+import type {
+  DesignCheckChange,
+  DesignCheckOutcome,
+  StateAreaDiff,
+  StateCapture,
+  StateChecks,
+  StateHostDiff,
+} from '@/api/stateCaptures';
 import { countLabel, formatCount } from '@/lib/formatCount';
 import type { Tone } from '@/lib/severity';
 
@@ -100,4 +107,21 @@ export function limitsText(checks: StateChecks): string {
   return LIMITS.filter(({ key }) => checks[key] != null)
     .map(({ key, label, percent }) => `${label.replace(' (%)', '')}: ${checks[key]}${percent ? '%' : ''}`)
     .join(', ');
+}
+
+/** What a change made of a design check's subject, as it is named. */
+export const DESIGN_OUTCOME_LABELS: Record<DesignCheckOutcome, string> = {
+  newly_failed: 'Newly failed',
+  not_read: 'Not read',
+  already_failed: 'Failed before too',
+  fixed: 'Fixed',
+};
+
+/** The counts in one sentence: what the change did to the design checks. */
+export function designChecksSummary(result: DesignCheckChange): string {
+  const parts = (Object.keys(DESIGN_OUTCOME_LABELS) as DesignCheckOutcome[]).map(
+    (key) => `${result.counts[key]} ${DESIGN_OUTCOME_LABELS[key].toLowerCase()}`,
+  );
+  if (result.counts.passed !== null) parts.push(`${result.counts.passed} passed`);
+  return parts.join(', ');
 }

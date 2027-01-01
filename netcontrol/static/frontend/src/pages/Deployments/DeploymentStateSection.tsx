@@ -5,6 +5,7 @@ import { useDeploymentState } from '@/api/stateCaptures';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { DesignChecksChange } from '@/pages/StateCaptures/DesignChecksChange';
 import { differenceSummary, limitsText } from '@/pages/StateCaptures/stateCaptures';
 import { StateHostDiffs } from '@/pages/StateCaptures/StateHostDiffs';
 
@@ -16,8 +17,19 @@ export function DeploymentStateSection({ deployment }: { deployment: Pick<Deploy
   const settling = SETTLING.includes(deployment.status);
   const query = useDeploymentState(deployment.id, settling);
   const state = query.data;
+  const design = state?.design_checks;
   return (
     <div>
+      {design?.rule.enabled && (
+        <DesignChecksChange
+          result={design.result}
+          waiting={
+            settling
+              ? 'The design checks are run just before the commands are sent, and again when they are verified.'
+              : 'Not compared: the design checks are run again only when every host took the commands.'
+          }
+        />
+      )}
       <h4 style={{ margin: '0 0 0.5rem' }}>State Before and After</h4>
       {query.isError && !state ? (
         <QueryError what="the state of the devices" query={query} />
