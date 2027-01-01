@@ -144,6 +144,7 @@ def step_spec(saved_job: dict, *, dry_run: bool, priority: int, template_sha256:
         "saved_job_id": int(saved_job["id"]),
         "saved_job_name": str(saved_job.get("name") or ""),
         "playbook_id": int(saved_job["playbook_id"]),
+        "ansible_environment_id": saved_job.get("ansible_environment_id"),
         "commit": not dry_run,
         "template_id": saved_job.get("template_id"),
         "template_sha256": template_sha256,
@@ -419,6 +420,7 @@ async def _prepare(run: dict, row: dict, values: dict, now: datetime) -> tuple[s
     try:
         launch = jobs.JobLaunch(
             playbook_id=int(spec["playbook_id"]),
+            ansible_environment_id=spec.get("ansible_environment_id"),
             host_ids=host_ids,
             credential_id=int(credential_id),
             template_id=spec.get("template_id"),
@@ -447,6 +449,7 @@ async def _prepare(run: dict, row: dict, values: dict, now: datetime) -> tuple[s
         saved_job_id = None
     return "", {
         "playbook_id": int(spec["playbook_id"]),
+        "ansible_environment_id": plan.ansible_environment_id,
         "inventory_group_id": plan.inventory_group_id,
         "credential_id": int(credential_id),
         "template_id": spec.get("template_id"),

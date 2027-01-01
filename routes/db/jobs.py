@@ -42,6 +42,7 @@ __all__ = [
     "get_job_failed_hosts",
     "delete_expired_jobs",
     "start_job",
+    "start_ansible_job",
     "cancel_job",
     "update_job_priority",
     "JOB_PENDING_APPROVAL",
@@ -221,6 +222,7 @@ async def create_job(
     dynamic_group_id: int | None = None,
     approval_required: bool = False,
     saved_job_id: int | None = None,
+    ansible_environment_id: int | None = None,
 ) -> int:
     """Store a new job. ``approval_required``: it waits in
     ``pending_approval`` (never started by the queue) instead of ``queued``.
@@ -253,6 +255,7 @@ async def create_job(
             approval_required=approval_required,
             saved_job_id=saved_job_id,
             template_sha256=template_sha256,
+            ansible_environment_id=ansible_environment_id,
         )
         await db.commit()
         return job_id
@@ -291,6 +294,7 @@ async def insert_job_row(
     template_sha256: str | None = None,
     workflow_run_id: int | None = None,
     workflow_step: str | None = None,
+    ansible_environment_id: int | None = None,
 ) -> int:
     """Insert a job on the caller's connection and return its id. Nothing
     is committed: the caller's transaction decides, so a job and what
@@ -304,8 +308,8 @@ async def insert_job_row(
            (playbook_id, inventory_group_id, credential_id, template_id,
             dry_run, status, priority, depends_on, queued_at, launched_by,
             host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status,
-            template_sha256, saved_job_id, workflow_run_id, workflow_step)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            template_sha256, saved_job_id, workflow_run_id, workflow_step, ansible_environment_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             playbook_id,
             inventory_group_id,
@@ -326,6 +330,7 @@ async def insert_job_row(
             saved_job_id,
             workflow_run_id,
             workflow_step,
+            ansible_environment_id,
         ),
     )
     return int(cursor.lastrowid)
@@ -466,6 +471,39 @@ async def delete_expired_jobs(retention_days: int) -> int:
         )
         await db.commit()
         return cursor.rowcount or 0
+    finally:
+        await db.close()
+
+
+@tracks_changes("job", "update", id_arg="job_id")
+async def start_ansible_job(job_id: int) -> dict | None:
+    """Claim the job and snapshot the current version in the same statement.
+
+    A pre-upgrade queue entry has no selection and belongs to Built-in.
+    A deleted selection must never fall back to the task or Built-in.
+    """
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            """UPDATE jobs AS j SET status='running', started_at=?,
+                      ansible_environment_id=e.id, ansible_environment_name=e.name,
+                      ansible_environment_version=e.version
+               FROM ansible_environments e JOIN ansible_environment_versions v
+                 ON v.environment_id=e.id AND v.version=e.version
+               WHERE j.id=? AND j.status='queued' AND e.id=COALESCE(j.ansible_environment_id, 0)
+               RETURNING e.id, e.name, e.version, v.pins, v.check_result""",
+            (datetime.now(UTC).isoformat(), job_id),
+        )
+        row = row_to_dict(await cursor.fetchone())
+        if row is None:
+            cursor = await db.execute("SELECT 1 FROM jobs WHERE id=? AND status='queued'", (job_id,))
+            if await cursor.fetchone():
+                raise LookupError("Ansible environment unavailable")
+            return None
+        row["pins"] = json.loads(row["pins"])
+        row["check_result"] = json.loads(row["check_result"] or "{}")
+        await db.commit()
+        return row
     finally:
         await db.close()
 

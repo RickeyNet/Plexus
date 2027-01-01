@@ -15,6 +15,7 @@ __all__ = [
     "AnsibleEnvironmentConflict",
     "sync_builtin_ansible_environment",
     "list_ansible_environments",
+    "ansible_environment_exists",
     "save_ansible_environment",
     "delete_ansible_environment",
     "start_ansible_check",
@@ -73,6 +74,15 @@ async def sync_builtin_ansible_environment(pins: dict) -> None:
         version = await _version(db, 0, current["version"], encode_pins(pins))
         if version != current["version"]:
             await db.execute("UPDATE ansible_environments SET version=?, revision=revision+1 WHERE id=0", (version,))
+
+
+async def ansible_environment_exists(env_id: int) -> bool:
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT 1 FROM ansible_environments WHERE id=?", (env_id,))
+        return await cursor.fetchone() is not None
+    finally:
+        await db.close()
 
 
 async def list_ansible_environments() -> list[dict]:

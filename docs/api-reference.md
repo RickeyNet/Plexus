@@ -318,6 +318,14 @@ Admin only. See [Ansible environments](ansible-environments.md). Supply `name`, 
 | POST | `/api/ansible-environments/{id}/check?revision=N` | Return and store `ok`, `error` and, if available, `server`, `image`, `ansible_core` and `collections`. A completed request can report `ok: false`. |
 | DELETE | `/api/ansible-environments/{id}?revision=N` | Delete and remove version records. A task reference returns 409 naming the tasks. |
 
+For an Ansible task, set `ansible_environment_id` on the playbook (default
+`0`, Built-in). A saved job can set the same field to override the task;
+`null` follows the task and `0` explicitly selects Built-in. A direct job
+launch can also specify the id. Only admins may select or run these
+environments. A removed saved choice blocks launch with `409`. Job records
+keep `ansible_environment_id`, `ansible_environment_name` and
+`ansible_environment_version` independently of the catalogue.
+
 ### Templates
 | Method | Endpoint              | Description                             |
 |--------|-----------------------|-----------------------------------------|

@@ -93,6 +93,7 @@ class _SavedJobFields(SavedJobTargets):
     name: str = Field(default="", max_length=80)
     description: str = Field(default="", max_length=500)
     playbook_id: int | None = None
+    ansible_environment_id: int | None = Field(default=None, ge=0, le=2147483647, strict=True)
     template_id: int | None = None
     inputs: dict | None = None
     priority: int = Field(default=2, ge=0, le=4)
@@ -213,6 +214,8 @@ def _missing_references(row: dict, known_hosts: set[int], *, task_missing: bool)
     problems: list[dict] = []
     if task_missing:
         problems.append({"field": "playbook_id", "message": f"Its task '{row.get('playbook_name') or ''}' was deleted"})
+    if row.get("environment_missing"):
+        problems.append({"field": "ansible_environment_id", "message": "Its Ansible environment was deleted"})
     if row.get("template_id") is None and row.get("template_name"):
         problems.append(
             {"field": "template_id", "message": f"Its instruction set '{row['template_name']}' was deleted"}
@@ -288,6 +291,8 @@ async def _describe(rows: list[dict], caller: _Caller, *, with_schema: bool = Fa
             )
         }
         item["can_edit"] = can_edit
+        if caller.admin:
+            item["ansible_environment_id"] = row.get("ansible_environment_id")
         item["problems"] = _problems(row, playbook, known_hosts)
         item["my_credential"] = (
             {"id": row["my_credential_id"], "name": row.get("my_credential_name") or ""}
@@ -325,6 +330,7 @@ def _launch_request(
     targets: SavedJobTargets,
     *,
     template_id: int | None,
+    ansible_environment_id: int | None,
     priority: int,
     inputs: dict,
     commit: bool,
@@ -332,6 +338,7 @@ def _launch_request(
 ) -> JobLaunch:
     return JobLaunch(
         playbook_id=playbook_id,
+        ansible_environment_id=ansible_environment_id,
         inventory_group_id=targets.inventory_group_id or None,
         host_ids=targets.host_ids or None,
         dynamic_group_id=targets.dynamic_group_id or None,
@@ -355,6 +362,7 @@ def _stored_launch(row: dict, *, credential_id: int | None = None) -> JobLaunch:
             ad_hoc_ips=row.get("ad_hoc_ips"),
         ),
         template_id=row.get("template_id"),
+        ansible_environment_id=row.get("ansible_environment_id"),
         priority=int(row.get("priority") or 0),
         inputs=row.get("parameters") or {},
         commit=bool(row.get("commit")),
@@ -385,6 +393,7 @@ async def _checked_fields(request: Request, body: _SavedJobFields) -> dict:
             body.playbook_id,
             body,
             template_id=body.template_id or None,
+            ansible_environment_id=body.ansible_environment_id,
             priority=body.priority,
             inputs=body.inputs or {},
             commit=body.commit,
@@ -422,6 +431,7 @@ async def _checked_fields(request: Request, body: _SavedJobFields) -> dict:
         "description": body.description.strip(),
         "visibility": body.visibility,
         "playbook_id": body.playbook_id,
+        "ansible_environment_id": body.ansible_environment_id,
         "playbook_name": plan.playbook.get("name") or "",
         "playbook_filename": plan.playbook.get("filename") or "",
         "inventory_group_id": inventory_group_id,
@@ -476,6 +486,8 @@ async def _from_job(request: Request, body: SavedJobCreate, caller: _Caller) -> 
     updates: dict = {}
     if "playbook_id" not in sent:
         updates["playbook_id"] = spec["playbook_id"]
+    if "ansible_environment_id" not in sent and body.playbook_id in (None, spec["playbook_id"]):
+        updates["ansible_environment_id"] = spec.get("ansible_environment_id")
     if not sent & {*_TARGET_KEYS, "ad_hoc_ips"}:
         updates["ad_hoc_ips"] = spec["ad_hoc_ips"]
         if spec["host_ids"]:
@@ -587,6 +599,8 @@ async def update_saved_job(saved_job_id: int, body: SavedJobUpdate, request: Req
     remembered credential and the link from earlier jobs are kept."""
     row, caller = await _require_saved_job(request, saved_job_id, edit=True)
     await _require_version(row, caller, body.version, "save")
+    if "ansible_environment_id" not in body.model_fields_set and body.playbook_id == row.get("playbook_id"):
+        body.ansible_environment_id = row.get("ansible_environment_id")
     owner: tuple[int | None, str] | None = None
     if "owner_id" in body.model_fields_set and body.owner_id != row.get("owner_id"):
         if not caller.admin:
@@ -722,8 +736,8 @@ async def launch_saved_job_from_request(
         replaced.add("template_id")
     playbook = await db.get_playbook(row["playbook_id"]) if row.get("playbook_id") is not None else None
     known_hosts = {int(h["id"]) for h in await db.get_hosts_by_ids(_host_ids(row))} if _host_ids(row) else set()
-    for problem in _problems(row, playbook, known_hosts):
-        if problem["field"] in ("playbook_id", "template_id", "targets") and problem["field"] not in replaced:
+    for problem in _missing_references(row, known_hosts, task_missing=playbook is None):
+        if problem["field"] not in replaced:
             raise HTTPException(status_code=409, detail={"message": problem["message"], "field": problem["field"]})
 
     targets = body.targets
@@ -739,6 +753,7 @@ async def launch_saved_job_from_request(
         int(row["playbook_id"]),
         targets,
         template_id=body.template_id if "template_id" in body.model_fields_set else row.get("template_id"),
+        ansible_environment_id=row.get("ansible_environment_id"),
         priority=body.priority if body.priority is not None else int(row.get("priority") or 0),
         inputs={**(row.get("parameters") or {}), **(body.inputs or {})},
         commit=body.commit if body.commit is not None else bool(row.get("commit")),

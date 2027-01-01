@@ -53,6 +53,7 @@ class PlaybookCreate(BaseModel):
     tags: list[str] = []
     content: str = ""
     type: str = "python"  # "python" or "ansible"
+    ansible_environment_id: int | None = Field(default=None, ge=0, le=2147483647, strict=True)
     # Typed run-dialog inputs (netcontrol/job_inputs.py). Empty: use the
     # schema the Python class declares in code, if any.
     input_schema: list | None = None
@@ -70,6 +71,7 @@ class PlaybookUpdate(BaseModel):
     tags: list[str] | None = None
     content: str | None = None
     type: str | None = None
+    ansible_environment_id: int | None = Field(default=None, ge=0, le=2147483647, strict=True)
     input_schema: list | None = None
     permissions: dict | None = None
     approval_required: bool | None = None
@@ -196,6 +198,19 @@ async def _require_admin_for_code(request: Request | None) -> None:
         raise HTTPException(
             status_code=403, detail="Only an admin can change a playbook's code, type or filename"
         ) from exc
+
+
+async def checked_environment_id(pb_type: str, env_id: int | None) -> int | None:
+    """Resolve a choice after the caller's Ansible admin check."""
+    if pb_type != "ansible":
+        if env_id is not None:
+            raise HTTPException(422, "Only Ansible tasks can use an environment")
+        return None
+    if env_id is None:
+        return 0
+    if env_id and not await db.ansible_environment_exists(env_id):
+        raise HTTPException(404, "Ansible environment not found. Choose another environment.")
+    return env_id
 
 
 def _same_text(a: str | None, b: str | None) -> bool:
@@ -495,6 +510,7 @@ async def put_playbook_permissions(playbook_id: int, body: PermissionsBody, requ
 async def create_playbook(body: PlaybookCreate, request: Request = None):
     await require_model_write(request)
     pb_type = body.type if body.type in ("python", "ansible") else "python"
+    env_id = await checked_environment_id(pb_type, body.ansible_environment_id)
     try:
         if pb_type == "ansible":
             filename = _sanitize_ansible_filename(body.filename)
@@ -516,6 +532,7 @@ async def create_playbook(body: PlaybookCreate, request: Request = None):
         body.tags,
         body.content,
         type=pb_type,
+        ansible_environment_id=env_id,
         input_schema=input_schema,
         permissions=permissions,
         approval_required=bool(approval_required),
@@ -561,6 +578,11 @@ async def update_playbook(playbook_id: int, body: PlaybookUpdate, request: Reque
     code_changed = content_changed or type_changed or filename_changed
     if code_changed:
         await _require_admin_for_code(request)
+    env_id = None
+    if "ansible_environment_id" in body.model_fields_set or type_changed:
+        if request is not None:
+            await require_owner_or_admin(request, None)
+        env_id = await checked_environment_id(pb_type, body.ansible_environment_id)
     input_schema = _clean_schema(body.input_schema)
     checked, unchanged = _checked_schema(playbook, input_schema)
     await _require_schema_secrets(checked, request, unchanged)
@@ -586,6 +608,7 @@ async def update_playbook(playbook_id: int, body: PlaybookUpdate, request: Reque
         tags=body.tags,
         content=body.content if content_changed else None,
         type=pb_type if type_changed else None,
+        ansible_environment_id=env_id,
         input_schema=input_schema,
         permissions=permissions,
         approval_required=approval_required,
@@ -598,6 +621,7 @@ async def update_playbook(playbook_id: int, body: PlaybookUpdate, request: Reque
         user=session["user"] if session else "",
         detail=f"updated playbook {playbook_id}"
         + (" code_changed=1" if code_changed else "")
+        + (f" environment={env_id}" if env_id is not None else "")
         + (f" approval_required={int(approval_required)}" if approval_required is not None else ""),
         correlation_id=_corr_id(request),
     )

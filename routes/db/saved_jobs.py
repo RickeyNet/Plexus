@@ -45,6 +45,7 @@ _FIELDS = (
     "playbook_id",
     "playbook_name",
     "playbook_filename",
+    "ansible_environment_id",
     "inventory_group_id",
     "dynamic_group_id",
     "target_name",
@@ -61,7 +62,9 @@ _JSON_LISTS = ("host_ids", "ad_hoc_ips")
 
 # One row with the reader's own remembered credential (never another user's).
 _SELECT = (
-    "SELECT s.*, mc.credential_id AS my_credential_id, c.name AS my_credential_name "
+    "SELECT s.*, mc.credential_id AS my_credential_id, c.name AS my_credential_name, "
+    "(s.ansible_environment_id IS NOT NULL AND NOT EXISTS "
+    "(SELECT 1 FROM ansible_environments e WHERE e.id=s.ansible_environment_id)) AS environment_missing "
     "FROM saved_jobs s "
     "LEFT JOIN saved_job_credentials mc ON mc.saved_job_id = s.id AND mc.user_id = ? "
     "LEFT JOIN credentials c ON c.id = mc.credential_id"

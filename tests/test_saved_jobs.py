@@ -17,7 +17,7 @@ import pytest
 import routes.database as db
 from netcontrol.chatops import dispatcher
 from routes.crypto import encrypt
-from routes.runner import BasePlaybook, LogEvent, register_playbook
+from routes.runner import BasePlaybook, LogEvent, PlaybookResult, register_playbook
 
 from mcp_helpers import admin_client, user_client
 
@@ -163,6 +163,119 @@ def _job(job_id: int) -> dict:
 
 def _stored(saved_job_id: int) -> dict | None:
     return _run(db.get_saved_job(saved_job_id))
+
+
+@pytest.fixture
+def ansible_task(env, monkeypatch):
+    from netcontrol.routes import jobs
+
+    seen = []
+
+    async def execute(**kwargs):
+        seen.append(kwargs["selected_environment"])
+        return PlaybookResult(status="success", hosts_ok=1, hosts_failed=0, hosts_skipped=0)
+
+    monkeypatch.setattr(jobs, "ANSIBLE_RUNNER_AVAILABLE", True)
+    monkeypatch.setattr(jobs, "execute_ansible_playbook", execute, raising=False)
+    admin = env["admin"]
+    task = admin.post("/api/playbooks", json={
+        "name": "Read interfaces", "type": "ansible", "filename": "read_interfaces.yml",
+        "content": "- hosts: all\n  tasks: []\n",
+    })
+    assert task.status_code == 201, task.text
+    return task.json()["id"], seen
+
+
+def _start_ansible(admin, job_id):
+    from netcontrol.routes import jobs
+
+    async def start():
+        assert await jobs._prepare_and_start(await db.get_job(job_id))
+        task = jobs._running_job_tasks.get(job_id)
+        if task:
+            await task
+
+    admin.raw.portal.call(start)
+    return _job(job_id)
+
+
+def test_ansible_task_default_and_legacy_null_use_builtin(env, ansible_task):
+    admin = env["admin"]
+    task, seen = ansible_task
+    assert admin.get(f"/api/playbooks/{task}").json()["ansible_environment_id"] == 0
+
+    async def legacy_task():
+        conn = await db.get_db()
+        try:
+            await conn.execute("UPDATE playbooks SET ansible_environment_id=NULL WHERE id=?", (task,))
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    admin.raw.portal.call(legacy_task)
+    launch = admin.post("/api/jobs/launch", json={
+        "playbook_id": task, "inventory_group_id": env["g1"], "credential_id": env["admin_cred"],
+    })
+    assert launch.status_code == 201, launch.text
+    job = _start_ansible(admin, launch.json()["job_id"])
+    assert job["status"] == "success" and job["ansible_environment_id"] == 0
+    assert job["ansible_environment_name"] == "Built-in"
+    assert job["ansible_environment_version"] == seen[0]["version"] > 0
+
+
+def test_saved_ansible_job_inherits_or_overrides_and_snapshots_at_start(env, ansible_task):
+    admin = env["admin"]
+    task, seen = ansible_task
+    pins = {"ansible_core": "2.22.1", "collections": [], "packages": []}
+    custom, _ = _run(db.save_ansible_environment("Network", "", pins))
+    inherited = _new(admin, env, playbook_id=task, inputs={})
+    assert admin.put(f"/api/playbooks/{task}", json={"ansible_environment_id": custom}).status_code == 200
+    explicit = _new(admin, env, name="Use release", playbook_id=task, inputs={}, ansible_environment_id=0)
+    assert admin.get(f"{API}/{explicit}").json()["ansible_environment_id"] == 0
+    first = _launch(admin, inherited, credential_id=env["admin_cred"]).json()["job_id"]
+    second = _launch(admin, explicit, credential_id=env["admin_cred"]).json()["job_id"]
+    # A task edit doesn't redirect the queue. New pins before start do take effect.
+    assert admin.put(f"/api/playbooks/{task}", json={"ansible_environment_id": 0}).status_code == 200
+    updated = {**pins, "ansible_core": "2.21.1"}
+    _run(db.save_ansible_environment("Network", "", updated, custom, 1))
+    assert _start_ansible(admin, first)["status"] == "success"
+    assert _start_ansible(admin, second)["status"] == "success"
+    assert _run(db.start_ansible_job(first)) is None
+    assert [s["id"] for s in seen] == [custom, 0]
+    assert seen[0]["pins"] == updated
+    _run(db.delete_ansible_environment(custom, 2))
+    history = admin.get(f"/api/jobs/{first}").json()
+    assert history["ansible_environment_id"] == custom
+    assert history["ansible_environment_name"] == "Network" and history["ansible_environment_version"] == 2
+
+
+def test_saved_ansible_override_requires_admin_and_never_falls_back_after_removal(env, ansible_task):
+    task, seen = ansible_task
+    admin, mate = env["admin"], env["mate"]
+    pins = {"ansible_core": "2.22.1", "collections": [], "packages": []}
+    custom, _ = _run(db.save_ansible_environment("Lab", "", pins))
+    fields = dict(playbook_id=task, inputs={}, ansible_environment_id=custom, visibility="everyone")
+    assert _create(mate, env, **fields).status_code == 403
+    saved = _new(admin, env, **fields)
+    assert _launch(mate, saved, credential_id=env["mate_cred"]).status_code == 403
+    queued = _launch(admin, saved, credential_id=env["admin_cred"]).json()["job_id"]
+    assert _job(queued)["ansible_environment_id"] == custom
+    _run(db.delete_ansible_environment(custom, 1))
+    count = _job_count()
+    assert _launch(admin, saved, credential_id=env["admin_cred"]).status_code == 409
+    assert _job_count() == count
+    assert _start_ansible(admin, queued)["end_reason"] == "not_started"
+    assert not seen
+    edit = {**fields, "version": 1, "name": "Use default", "inventory_group_id": env["g1"]}
+    assert admin.put(f"{API}/{saved}", json=edit).status_code == 404
+    edit["ansible_environment_id"] = None
+    assert admin.put(f"{API}/{saved}", json=edit).status_code == 200
+    assert _launch(admin, saved, version=1).status_code == 409
+    replacement = _launch(admin, saved, version=2, credential_id=env["admin_cred"]).json()["job_id"]
+    assert _job(replacement)["ansible_environment_id"] == 0
+    assert _run(db.cancel_job(replacement, "admin"))
+    assert _run(db.start_ansible_job(replacement)) is None
+    assert _job(replacement)["ansible_environment_version"] is None
 
 
 def _delete_task(filename: str) -> None:

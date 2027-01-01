@@ -23,6 +23,7 @@ import { ModalActions } from '@/components/ModalActions';
 import { ModalForm } from '@/components/ModalForm';
 import { QueryError } from '@/components/QueryError';
 
+import { AnsibleEnvironmentField } from './AnsibleEnvironmentField';
 import { JobInputsForm } from './JobInputsForm';
 import { seedInputValues, validateInputs, validateInputValue, buildInputsPayload, type InputValue, type InputValues } from './jobInputs';
 import { RunCredentialField } from './RunCredentialField';
@@ -106,6 +107,7 @@ function SavedJobForm({
   const [name, setName] = useState(source ? (mode === 'copy' ? copyName(source.name) : source.name) : '');
   const [description, setDescription] = useState(source?.description ?? '');
   const [playbookId, setPlaybookId] = useState(source?.playbook_id != null ? String(source.playbook_id) : '');
+  const [environmentId, setEnvironmentId] = useState(source?.ansible_environment_id ?? null);
   const [targets, setTargets] = useState<TargetsState>(() => targetsStateOf(source));
   const [templateId, setTemplateId] = useState(source?.template_id != null ? String(source.template_id) : '');
   const [priority, setPriority] = useState(String(source?.priority ?? 2));
@@ -149,6 +151,7 @@ function SavedJobForm({
 
   function changePlaybook(next: string) {
     setPlaybookId(next);
+    setEnvironmentId(null);
     clearError('playbook_id');
     // Another task has other inputs: start from its defaults, and ask for none of them.
     const pb = playbooksQuery.data?.find((p) => String(p.id) === next);
@@ -198,6 +201,7 @@ function SavedJobForm({
       name: name.trim(),
       description: description.trim(),
       playbook_id: Number(playbookId),
+      ansible_environment_id: isAdmin && isAnsible ? environmentId : undefined,
       ...targetsPayload(targets),
       template_id: !isAnsible && templateId ? Number(templateId) : null,
       inputs: buildInputsPayload(inputSchema, inputValues),
@@ -323,6 +327,13 @@ function SavedJobForm({
           <FieldError>{errors.playbook_id}</FieldError>
         </div>
 
+        {isAdmin && isAnsible && (
+          <AnsibleEnvironmentField
+            value={environmentId}
+            taskDefault={selectedPb.ansible_environment_id ?? 0}
+            onChange={setEnvironmentId}
+          />
+        )}
         <SavedJobTargetsField
           id={`${formId}-targets`}
           value={targets}

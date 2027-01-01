@@ -156,6 +156,7 @@ async def _prepare(row: dict, now: datetime) -> tuple[str, str, dict | None]:
         return "skipped", "maintenance_window", None
     job = {
         "playbook_id": int(fields["playbook_id"]),
+        "ansible_environment_id": plan.ansible_environment_id,
         "inventory_group_id": plan.inventory_group_id,
         "credential_id": int(row["credential_id"]),
         "template_id": saved.get("template_id"),

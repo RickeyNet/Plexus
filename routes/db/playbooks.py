@@ -85,6 +85,8 @@ def _decode_playbook_json(row: dict) -> None:
     row["input_schema"] = _json_or(row.get("input_schema"), [])
     row["permissions"] = _json_or(row.get("permissions"), {})
     row["approval_required"] = bool(row.get("approval_required"))
+    if row.get("type") == "ansible" and row.get("ansible_environment_id") is None:
+        row["ansible_environment_id"] = 0
 
 
 async def get_playbook(playbook_id: int) -> dict | None:
@@ -113,6 +115,7 @@ async def create_playbook(
     permissions: dict | None = None,
     approval_required: bool = False,
     updated_by: str | None = None,
+    ansible_environment_id: int | None = None,
 ) -> int:
     """Store a new playbook. ``updated_by``: the username that saved it (the
     API token's reserved name for a token caller); ``None`` for a playbook
@@ -121,7 +124,7 @@ async def create_playbook(
     try:
         cursor = await db.execute(
             "INSERT INTO playbooks (name, filename, description, tags, content, type, input_schema, permissions,"
-            " approval_required, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            " approval_required, updated_by, ansible_environment_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (
                 name,
                 filename,
@@ -133,6 +136,7 @@ async def create_playbook(
                 json.dumps(permissions or {}),
                 1 if approval_required else 0,
                 updated_by,
+                (ansible_environment_id or 0) if type == "ansible" else None,
             ),
         )
         await db.commit()
@@ -172,6 +176,7 @@ async def update_playbook(
     permissions: dict | None = None,
     approval_required: bool | None = None,
     updated_by: str | None = None,
+    ansible_environment_id: int | None = None,
 ):
     """Update playbook fields. None values are not updated. ``updated_by``:
     the username that saved the change (see ``create_playbook``)."""
@@ -198,6 +203,11 @@ async def update_playbook(
         if type is not None:
             updates.append("type = ?")
             params.append(type)
+        if type == "python":
+            updates.append("ansible_environment_id = NULL")
+        elif ansible_environment_id is not None:
+            updates.append("ansible_environment_id = ?")
+            params.append(ansible_environment_id)
         if input_schema is not None:
             updates.append("input_schema = ?")
             params.append(json.dumps(input_schema))

@@ -38,6 +38,7 @@ export interface SavedJobProblem {
 }
 
 export interface SavedJob {
+  ansible_environment_id?: number | null;
   id: number;
   name: string;
   description: string;
@@ -80,6 +81,7 @@ export interface SavedJobDetail extends SavedJob {
 }
 
 export interface SavedJobFields extends SavedJobTargets {
+  ansible_environment_id?: number | null;
   name: string;
   description?: string;
   playbook_id?: number | null;

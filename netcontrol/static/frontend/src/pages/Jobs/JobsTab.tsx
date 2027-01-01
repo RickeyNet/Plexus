@@ -269,6 +269,9 @@ function JobRow({
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
           {job.playbook_name || 'Unknown'}
+          {job.ansible_environment_version != null && (
+            <Badge>{job.ansible_environment_name} · version {job.ansible_environment_version}</Badge>
+          )}
           {showPri && (
             <Badge tone={priorityTone(job.priority)}>{priorityLabel(job.priority)}</Badge>
           )}

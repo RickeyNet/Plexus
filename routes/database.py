@@ -600,6 +600,9 @@ CREATE TABLE IF NOT EXISTS secret_variables (
 CREATE TABLE IF NOT EXISTS jobs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     playbook_id     INTEGER NOT NULL REFERENCES playbooks(id),
+    ansible_environment_id INTEGER,
+    ansible_environment_name TEXT,
+    ansible_environment_version INTEGER,
     inventory_group_id INTEGER REFERENCES inventory_groups(id),
     credential_id   INTEGER REFERENCES credentials(id),
     template_id     INTEGER REFERENCES templates(id),
@@ -654,6 +657,8 @@ CREATE TABLE IF NOT EXISTS saved_jobs (
     playbook_id         INTEGER REFERENCES playbooks(id) ON DELETE SET NULL,
     playbook_name       TEXT    NOT NULL DEFAULT '',
     playbook_filename   TEXT    NOT NULL DEFAULT '',
+    -- NULL follows the task. Keep a deleted override distinguishable from NULL.
+    ansible_environment_id INTEGER,
     inventory_group_id  INTEGER REFERENCES inventory_groups(id) ON DELETE SET NULL,
     -- Its foreign key (ON DELETE SET NULL) comes from migration 0261:
     -- dynamic_groups is created by migration 0097, after this schema.

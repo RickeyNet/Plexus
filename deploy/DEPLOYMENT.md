@@ -1179,6 +1179,15 @@ between jobs. The service checks Built-in and exact copies against the
 configured Built-in image. A check runs without network access for at most
 30 seconds and takes one runner slot. There is no in-server fallback.
 
+After upgrading, restart `plexus-runner-broker` between jobs so it can
+enforce checked image IDs. For Built-in and exact copies, Plexus verifies
+the installed pins automatically when it has no matching check. A successful
+probe can be reused for the same image ID and pins. The service resolves
+the tag again at launch, compares IDs and runs by immutable ID. A stale image
+with a compatible runner can still fail this check. If an upgrade left an
+old tag, run `docker compose --profile environment build runner-environment`
+and use **Check** again, including on any copy with a failed check.
+
 For different pins, provision an approved local runner image on each host.
 It needs Python, Ansible, ansible-runner 2.4, the pinned packages and
 collections, and must work read-only as user 1000 with `HOME=/tmp`.
@@ -1190,10 +1199,23 @@ As root, add one line to `state/runner-status/broker.conf` using the
 check_image.<64 lowercase hex digits> = sha256:<64 lowercase hex digits>
 ```
 
-Restart the service between jobs. Only root should be able to change this
-file. This registration allows a fixed version check only. It does not
-allow playbooks to run in the image. Remove obsolete entries on the host
-when no environment uses those pins.
+`check_image` permits only a fixed offline check. To approve a trusted
+image for running playbooks with device credentials, install the current
+runner service and use this entry instead, on every runner host:
+
+```text
+run_image.<64 lowercase hex digits> = sha256:<64 lowercase hex digits>
+```
+
+Only root should be able to change this file. Restart the service between
+jobs, then choose **Check** in **Settings > Ansible Environments**. The
+run entry also permits the check and takes precedence over a check-only
+entry for the same digest. The latest check must have passed for the exact
+image ID approved on the host; a failed check, changed ID or missing entry
+stops the run. Check again after changing the pins or image. Exact copies of
+Built-in use its configured image without a separate entry. Custom environments
+never fall back to running inside the server. Remove obsolete entries on the
+host when no environment uses those pins.
 
 ### View Logs
 

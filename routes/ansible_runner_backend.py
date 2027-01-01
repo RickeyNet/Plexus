@@ -23,6 +23,7 @@ from netcontrol.ansible_device_types import (
     map_network_os,
     unsupported_notices,
 )
+from netcontrol.ansible_environments import builtin_pins, check_environment, spec_digest
 from netcontrol.ansible_stream import (
     FRAME_BROKER,
     StreamError,
@@ -420,6 +421,7 @@ async def execute_ansible_playbook(
     extra_vars: dict | None = None,
     event_callback=None,
     job_id: int | None = None,
+    selected_environment: dict | None = None,
 ) -> PlaybookResult:
     """
     Execute an Ansible YAML playbook via ansible-runner: in an isolated
@@ -436,18 +438,18 @@ async def execute_ansible_playbook(
         event_callback: async callable(LogEvent), awaited for each event
             while the playbook runs (in order, each event once)
         job_id: the job this run belongs to (names the isolated run)
+        selected_environment: catalogue snapshot taken when the queue claimed this job
 
     Returns:
         PlaybookResult with host counts
     """
-    environment, in_app_warning, refusal = await _isolation_choice()
+    environment, in_app_warning, refusal = await _isolation_choice(selected_environment)
     if refusal:
         if event_callback:
             await event_callback(
                 LogEvent(
                     level="error",
-                    message=f"The playbook was not started: {refusal}. This server runs Ansible tasks "
-                    "only in an isolated environment (APP_ANSIBLE_ISOLATION=required).",
+                    message=f"The playbook was not started: {refusal}.",
                 )
             )
         return PlaybookResult(
@@ -463,6 +465,11 @@ async def execute_ansible_playbook(
 
         # Emit start event
         if event_callback:
+            if selected_environment:
+                await event_callback(LogEvent(
+                    level="info",
+                    message=f"In-server run: environment Built-in version {selected_environment['version']}.",
+                ))
             if in_app_warning:
                 await event_callback(
                     LogEvent(
@@ -564,13 +571,46 @@ _HALF_CHANGED_LINE = "A device may be left half changed: check it before you run
 _RAN_TO_END = ("successful", "failed")
 
 
-async def _isolation_choice() -> tuple[dict | None, str | None, str | None]:
+# One successful offline probe per immutable image and release pin set.
+# The broker compares the image id again when starting each container.
+_verified_builtin: tuple[str, str] | None = None
+
+
+async def _builtin_image_problem(selected: dict, image: str) -> str | None:
+    global _verified_builtin
+    check = selected.get("check_result") or {}
+    if check.get("ok") and check.get("image") == image:
+        return None
+    if selected["id"] != isolation.BUILTIN_ENVIRONMENT_ID and check:
+        return "check this copy of Built-in again in Settings > Ansible Environments"
+
+    key = (image, spec_digest(selected["pins"]))
+    if not check and _verified_builtin == key:
+        return None
+    verified = await check_environment(isolation.BUILTIN_ENVIRONMENT_ID, selected["pins"])
+    if not verified.get("ok") or verified.get("image") != image:
+        return "the Built-in image could not be verified against this version. Check the runner image and its pins"
+    _verified_builtin = key
+    return None
+
+
+async def _isolation_choice(selected: dict | None = None) -> tuple[dict | None, str | None, str | None]:
     """Where this run goes: the environment of an isolated run, or the
     warning for a run inside the server, or why the run is refused. All
     three ``None``: inside the server with nothing to say (no runner service
     is set up here, as on a development machine)."""
+    custom = selected is not None and selected["id"] != isolation.BUILTIN_ENVIRONMENT_ID
+    if selected and selected["pins"] != builtin_pins():
+        if not custom:
+            # A different release may have advanced the shared catalogue.
+            # In particular, do not fall back to this server's older packages.
+            return None, None, "this server's release does not match the selected Built-in version"
+        check = selected["check_result"]
+        if not check.get("ok") or not check.get("image"):
+            return None, None, "check this environment version in Settings > Ansible Environments before running it"
+        return {**selected, "digest": spec_digest(selected["pins"]), "expected_image": check["image"]}, None, None
     mode = isolation.isolation_mode()
-    if mode == isolation.MODE_AUTO and not isolation.broker_expected():
+    if not custom and mode == isolation.MODE_AUTO and not isolation.broker_expected():
         return None, None, None
     try:
         answer = await isolation.hello()
@@ -580,9 +620,24 @@ async def _isolation_choice() -> tuple[dict | None, str | None, str | None]:
         environment = isolation.environment_of(answer)
         problem = str(answer.get("problem") or "the runner service has no Built-in environment on this server")
     if environment is not None:
+        if selected:
+            image = environment.get("image")
+            if not image or not answer.get("checked_runs"):
+                return None, None, "update and restart the runner service to verify the Built-in image"
+            mismatch = await _builtin_image_problem(selected, image)
+            if mismatch:
+                return None, None, mismatch
+            environment = {
+                **environment,
+                "name": selected["name"],
+                "version": selected["version"],
+                "expected_image": image,
+            }
         return environment, None, None
-    if mode == isolation.MODE_REQUIRED:
+    if custom:
         return None, None, problem
+    if mode == isolation.MODE_REQUIRED:
+        return None, None, f"{problem}. This server runs Ansible tasks only in an isolated environment (APP_ANSIBLE_ISOLATION=required)"
     return None, problem, None
 
 
@@ -726,10 +781,12 @@ async def _execute_isolated(
             f"version {environment.get('version')}, network {environment.get('network') or 'open'}.",
         )
 
-        conn = await isolation.RunConnection.open(
-            {"job_id": job_id or 0, "environment_id": _number(environment.get("id"))},
-            payload,
-        )
+        header: dict = {"job_id": job_id or 0, "environment_id": _number(environment.get("id"))}
+        if "expected_image" in environment:
+            header["expected_image"] = environment["expected_image"]
+        if "digest" in environment:
+            header["digest"] = environment["digest"]
+        conn = await isolation.RunConnection.open(header, payload)
         end = await _read_isolated_run(conn, results, deliver)
 
         if end.message.get("type") == "refused":

@@ -13,6 +13,7 @@ import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { useAuthStatus } from '@/api/auth';
 import { CustomDataError } from '@/api/customData';
+import { isGitOwned } from '@/api/gitSources';
 import {
   useCreatePlaybook,
   usePlaybook,
@@ -23,6 +24,7 @@ import {
 } from '@/api/jobs';
 import { useAccessGroups } from '@/api/settings';
 
+import { AnsibleEnvironmentField } from './AnsibleEnvironmentField';
 import { parseTags } from './helpers';
 import { fieldFromRow, rowFromField, validateSchemaRows, type SchemaRow } from './jobInputs';
 import { InputSchemaEditor, JobPermissionsEditor } from './PlaybookInputsEditor';
@@ -90,6 +92,7 @@ export function PlaybookFormModal({ mode, playbookId, onClose }: Props) {
   const formId = useId();
   const isOpen = mode != null;
   const detailQuery = usePlaybook(mode === 'edit' ? playbookId : null);
+  const environmentOnly = mode === 'edit' && detailQuery.data && isGitOwned(detailQuery.data);
   const createMut = useCreatePlaybook();
   const updateMut = useUpdatePlaybook();
   const auth = useAuthStatus();
@@ -99,6 +102,7 @@ export function PlaybookFormModal({ mode, playbookId, onClose }: Props) {
   const [type, setType] = useState<PlaybookType>('python');
   const [name, setName] = useState('');
   const [filename, setFilename] = useState('');
+  const [environmentId, setEnvironmentId] = useState(0);
   const [description, setDescription] = useState('');
   const [tagsStr, setTagsStr] = useState('');
   const [content, setContent] = useState(PYTHON_DEFAULT);
@@ -137,6 +141,7 @@ export function PlaybookFormModal({ mode, playbookId, onClose }: Props) {
     setSchemaDirty(false);
     setPermissionsDirty(false);
     setApprovalDirty(false);
+    setEnvironmentId(mode === 'edit' ? detailQuery.data?.ansible_environment_id ?? 0 : 0);
     if (mode === 'create') {
       setType('python'); setName(''); setFilename(''); setDescription('');
       setTagsStr(''); setContent(PYTHON_DEFAULT); setContentDirty(false);
@@ -166,6 +171,13 @@ export function PlaybookFormModal({ mode, playbookId, onClose }: Props) {
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setSaveError(null);
+    if (environmentOnly && playbookId != null) {
+      updateMut.mutate(
+        { id: playbookId, data: { ansible_environment_id: environmentId } },
+        { onSuccess: onClose, onError: (err) => setSaveError(err.message) },
+      );
+      return;
+    }
     const nextErrors = {
       name: name.trim() ? undefined : 'Name is required',
       filename: filename.trim() ? undefined : 'Filename is required',
@@ -195,6 +207,9 @@ export function PlaybookFormModal({ mode, playbookId, onClose }: Props) {
     if (schemaDirty) data.input_schema = schemaRows.map(fieldFromRow);
     if (isAdmin && permissionsDirty) data.permissions = permissions;
     if (isAdmin && approvalDirty) data.approval_required = approvalRequired;
+    if (isAdmin && type === 'ansible' && (mode === 'create' || environmentId !== detailQuery.data?.ansible_environment_id)) {
+      data.ansible_environment_id = environmentId;
+    }
     const onError = (err: unknown) => {
       if (err instanceof CustomDataError && Object.keys(err.fields).length > 0) {
         const rowErrs = Object.fromEntries(Object.entries(err.fields).filter(([k]) => /^\d+(\.|$)/.test(k)));
@@ -217,12 +232,15 @@ export function PlaybookFormModal({ mode, playbookId, onClose }: Props) {
 
   const loadFailed = mode === 'edit' && detailQuery.error != null && !detailQuery.data;
   const loading = mode === 'edit' && detailQuery.isPending;
+  const environmentField = isAdmin && type === 'ansible' && (
+    <AnsibleEnvironmentField value={environmentId} onChange={(id) => setEnvironmentId(id ?? 0)} />
+  );
 
   return (
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={mode === 'edit' ? 'Edit Task' : 'New Task'}
+      title={environmentOnly ? `Environment for ${name}` : mode === 'edit' ? 'Edit Task' : 'New Task'}
       size="medium"
       footer={
         <>
@@ -239,6 +257,11 @@ export function PlaybookFormModal({ mode, playbookId, onClose }: Props) {
         <QueryError what="task" query={detailQuery} />
       ) : loading ? (
         <LoadingState />
+      ) : environmentOnly ? (
+        <form id={formId} onSubmit={handleSubmit}>
+          {saveError && <Callout tone="danger">{saveError}</Callout>}
+          {environmentField}
+        </form>
       ) : (
         <form id={formId} onSubmit={handleSubmit}>
           {saveError && <Callout tone="danger">{saveError}</Callout>}
@@ -255,6 +278,7 @@ export function PlaybookFormModal({ mode, playbookId, onClose }: Props) {
               </select>
             )}
           </div>
+          {environmentField}
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-name`}>Name</label>
             <input

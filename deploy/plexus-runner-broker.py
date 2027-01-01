@@ -9,7 +9,7 @@ This service decides the image, every Docker flag, the limits and the
 network. Nothing from a request reaches a shell or a Docker flag.
 
 One connection carries one request. The first line is a JSON header (at most
-64 KiB): ``hello``, ``check`` or ``run``. A run's header is followed by the payload
+64 KiB): ``hello``, ``check``, ``run`` or ``run_checked``. A run's header is followed by the payload
 (``payload_bytes`` bytes: the stream the ``ansible-runner worker`` in the
 container reads on its standard input). The answer comes in frames (one kind
 byte, a four-byte length, the payload): ``O`` frames carry the worker's
@@ -192,9 +192,9 @@ def read_settings(path: str | None) -> dict:
                 if not value or not set(value) <= _IMAGE_CHARS or value.startswith("-"):
                     raise ValueError(f"{path} line {number}: image is not an image reference")
                 settings[name] = value
-            elif re.fullmatch(r"check_image\.[0-9a-f]{64}", name):
+            elif re.fullmatch(r"(?:check|run)_image\.[0-9a-f]{64}", name):
                 if not re.fullmatch(r"sha256:[0-9a-f]{64}", value):
-                    raise ValueError(f"{path} line {number}: checks require an immutable image id")
+                    raise ValueError(f"{path} line {number}: environments require an immutable image id")
                 settings[name] = value
             elif name == "runs_subnet":
                 if not set(value) <= _SUBNET_CHARS:
@@ -304,7 +304,7 @@ class Broker:
         if code == 126:
             return None, "Docker does not answer on this server"
         parts = out.split("|")
-        if code != 0 or len(parts) != 3 or not parts[0].startswith("sha256:"):
+        if code != 0 or len(parts) != 3 or not re.fullmatch("sha256:[0-9a-f]{64}", parts[0]):
             return None, f"the Built-in environment image ({ref}) is not on this server"
         if parts[1] != RUNNER_MINOR:
             return None, f"the Built-in environment image ({ref}) does not carry ansible-runner {RUNNER_MINOR}"
@@ -550,18 +550,24 @@ def handle_run(broker: Broker, conn: socket.socket, header: dict, rest: bytes) -
     job_id = 0 if check else _whole(header.get("job_id"), 0, 2**53)
     size = 0 if check else _whole(header.get("payload_bytes"), 1, MAX_PAYLOAD_BYTES)
     environment_id = _whole(header.get("environment_id"), 0, 2**31)
-    if job_id is None or size is None or environment_id is None:
+    expected_image = header.get("expected_image")
+    needs_image = header["op"] == "run_checked" or (not check and environment_id != BUILTIN_ENVIRONMENT_ID)
+    if job_id is None or size is None or environment_id is None or (needs_image and not isinstance(expected_image, str)):
         _say(conn, {"type": "refused", "reason": "bad_request", "text": "the runner service did not accept the request"})
         return
     name = f"plexus-run-{job_id}-{secrets.token_hex(6)}"
     run = Run(broker, name)
     custom_image = None
-    if check and environment_id != BUILTIN_ENVIRONMENT_ID:
+    if environment_id != BUILTIN_ENVIRONMENT_ID:
         digest = header.get("digest")
         if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
-            custom_image = broker.settings.get(f"check_image.{digest}")
+            # Only root's run list grants execution. A check-only entry never
+            # does, and the request's image is a comparison, not a Docker argument.
+            custom_image = broker.settings.get(f"run_image.{digest}")
+            if check:
+                custom_image = custom_image or broker.settings.get(f"check_image.{digest}")
     if environment_id != BUILTIN_ENVIRONMENT_ID and not custom_image:
-        _say(conn, {"type": "refused", "reason": "unknown_environment", "text": "this environment is not built on this server"})
+        _say(conn, {"type": "refused", "reason": "unknown_environment", "text": "no matching image is approved for this environment on this server"})
         return
     if not broker.claim(run):
         _say(conn, {"type": "refused", "reason": "busy", "text": "the runner is busy"})
@@ -572,7 +578,10 @@ def handle_run(broker: Broker, conn: socket.socket, header: dict, rest: bytes) -
         if len(rest) > size:
             _say(conn, {"type": "ended", "reason": "cancelled", "exit_code": -1})
             return
-        _run(broker, conn, run, job_id, payload, header.get("limits"), check=check, custom_image=custom_image)
+        _run(
+            broker, conn, run, job_id, payload, header.get("limits"), check=check, custom_image=custom_image,
+            expected_image=expected_image,
+        )
     finally:
         if run.proc is None:
             broker.release(run)
@@ -586,14 +595,20 @@ def handle_run(broker: Broker, conn: socket.socket, header: dict, rest: bytes) -
 
 def _run(
     broker: Broker, conn: socket.socket, run: Run, job_id: int, payload: bytes, asked_limits: object,
-    *, check: bool = False, custom_image: str | None = None,
+    *, check: bool = False, custom_image: str | None = None, expected_image: str | None = None,
 ) -> None:
+    environment: dict | None
     if custom_image:
         environment, problem = {"image": custom_image}, ""
     else:
         environment, problem = broker.builtin()
     if environment is None:
         _say(conn, {"type": "refused", "reason": "not_built", "text": problem})
+        return
+    # The Built-in tag can move between hello, the offline probe and this
+    # request. Run only by the immutable id from this final host lookup.
+    if expected_image is not None and environment["image"] != expected_image:
+        _say(conn, {"type": "refused", "reason": "image_changed", "text": "the checked runner image changed"})
         return
     if not check and not broker.ensure_network():
         # Never a run on another network than its own.
@@ -693,6 +708,7 @@ class _Handler(socketserver.BaseRequestHandler):
                         "version": BROKER_VERSION,
                         "install": broker.install_id,
                         "runner": RUNNER_MINOR,
+                        "checked_runs": True,
                         "environments": [environment] if environment else [],
                         "problem": problem,
                         "limits": broker.limits(None),
@@ -701,7 +717,7 @@ class _Handler(socketserver.BaseRequestHandler):
                         "firewall": False,
                     },
                 )
-            elif header.get("op") in ("run", "check"):
+            elif header.get("op") in ("run", "run_checked", "check"):
                 handle_run(broker, conn, header, rest)
             else:
                 _say(conn, {"type": "refused", "reason": "bad_request", "text": "the runner service did not accept the request"})

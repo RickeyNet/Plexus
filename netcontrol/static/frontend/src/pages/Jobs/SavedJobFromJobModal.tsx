@@ -11,6 +11,7 @@ import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
 import { ModalForm } from '@/components/ModalForm';
 
+import { AnsibleEnvironmentField } from './AnsibleEnvironmentField';
 import { jobTargetLabel } from './helpers';
 import { formatJobInputs } from './jobInputs';
 import { SavedJobPromptField, SavedJobSharingField } from './SavedJobFields';
@@ -39,6 +40,7 @@ export function SavedJobFromJobModal({ job, onClose, onSaved }: Props) {
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [environmentId, setEnvironmentId] = useState(job.ansible_environment_id ?? null);
   const [prompt, setPrompt] = useState<SavedJobPrompt>(NO_PROMPT);
   const [visibility, setVisibility] = useState<SavedJobVisibility>('private');
   const [accessGroupIds, setAccessGroupIds] = useState<Set<number>>(new Set());
@@ -61,6 +63,7 @@ export function SavedJobFromJobModal({ job, onClose, onSaved }: Props) {
     createMut.mutate(
       {
         from_job_id: job.id,
+        ansible_environment_id: isAdmin && playbook?.type === 'ansible' ? environmentId : undefined,
         name: saved,
         description: description.trim(),
         // The job's own mode; the launcher can always pick the other one.
@@ -135,6 +138,13 @@ export function SavedJobFromJobModal({ job, onClose, onSaved }: Props) {
           />
         </div>
 
+        {isAdmin && playbook?.type === 'ansible' && (
+          <AnsibleEnvironmentField
+            value={environmentId}
+            taskDefault={playbook.ansible_environment_id ?? 0}
+            onChange={setEnvironmentId}
+          />
+        )}
         <SavedJobPromptField
           id={formId}
           value={prompt}

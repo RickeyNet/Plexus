@@ -26,7 +26,7 @@ from dataclasses import dataclass
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from routes.runner import (
     STATUS_PARTIAL,
     STATUS_SUCCESS,
@@ -74,7 +74,12 @@ from netcontrol.object_scope import (
 from netcontrol.routes.auth import _get_user_features
 from netcontrol.routes.config_visibility import RAW_CONFIG_FEATURE, has_raw_config_feature
 from netcontrol.routes.host_identity import host_ip_problem
-from netcontrol.routes.playbooks import effective_input_schema, playbook_permissions, playbook_supports_dry_run
+from netcontrol.routes.playbooks import (
+    checked_environment_id,
+    effective_input_schema,
+    playbook_permissions,
+    playbook_supports_dry_run,
+)
 from netcontrol.routes.shared import (
     LIVE_STREAMS,
     _audit,
@@ -552,6 +557,7 @@ async def _finish_with_outputs(
 
 class JobLaunch(BaseModel):
     playbook_id: int
+    ansible_environment_id: int | None = Field(default=None, ge=0, le=2147483647, strict=True)
     inventory_group_id: int | None = None  # Optional for backward compatibility
     host_ids: list[int] | None = None  # List of specific host IDs to target
     # A dynamic group (saved host filter): its hosts are resolved when the
@@ -817,6 +823,7 @@ def job_clone_spec(job: dict) -> dict:
     Used by retry, rerun and the ChatOps job presets."""
     return {
         "playbook_id": job["playbook_id"],
+        "ansible_environment_id": job.get("ansible_environment_id"),
         "inventory_group_id": job.get("inventory_group_id"),
         "credential_id": job.get("credential_id"),
         "template_id": job.get("template_id"),
@@ -858,6 +865,7 @@ async def queue_job_from_spec(
         host_ids=spec.get("host_ids"),
         ad_hoc_ips=spec.get("ad_hoc_ips"),
         parameters=spec.get("parameters"),
+        ansible_environment_id=spec.get("ansible_environment_id"),
         dynamic_group_id=spec.get("dynamic_group_id"),
         approval_required=approval_required,
     )
@@ -1264,12 +1272,12 @@ async def _release_unstarted_job_stream(job_id: int) -> None:
         await _end_job_stream(job_id)
 
 
-async def _mark_job_started(job_id: int) -> bool:
-    """Move a prepared job from queued to running and tell its viewers.
+async def _announce_job_start(job_id: int, started: bool) -> bool:
+    """Tell viewers about a successful queued-to-running transition.
 
     False when the job was no longer queued (a cancel, or a concurrent kick):
     someone else owns it now, so no second runner is launched."""
-    if not await db.start_job(job_id):
+    if not started:
         LOGGER.warning("Queue: job %d was no longer queued at start; skipping launch", job_id)
         await _release_unstarted_job_stream(job_id)
         return False
@@ -1297,6 +1305,9 @@ async def _start_queued_job(next_job: dict) -> bool:
         return True
     if not await _launcher_may_run(playbook, next_job.get("launched_by")):
         await _fail_queued_job(job_id, f"{_ANSIBLE_ADMIN_ONLY}; the job's launcher is not an admin")
+        return True
+    if next_job.get("ansible_environment_id") is not None and playbook.get("type") != "ansible":
+        await _fail_queued_job(job_id, "The task is no longer an Ansible task. Review it before launching again.")
         return True
 
     hosts = await _resolve_job_hosts(next_job)
@@ -1492,7 +1503,12 @@ async def _start_queued_job(next_job: dict) -> bool:
             return True
         group = await db.get_group(next_job["inventory_group_id"])
         group_name = group["name"] if group else "plexus_targets"
-        if not await _mark_job_started(job_id):
+        try:
+            environment = await db.start_ansible_job(job_id)
+        except LookupError:
+            await _fail_queued_job(job_id, "The selected Ansible environment is no longer available.")
+            return True
+        if not await _announce_job_start(job_id, environment is not None):
             return False
         task = asyncio.create_task(
             _run_ansible_job(
@@ -1503,6 +1519,7 @@ async def _start_queued_job(next_job: dict) -> bool:
                 group_name,
                 dry_run,
                 extra_vars=job_parameters,
+                environment=environment,
                 secret_redact_values=_secret_redact_values,
             )
         )
@@ -1512,7 +1529,7 @@ async def _start_queued_job(next_job: dict) -> bool:
         if not pb_class:
             await _fail_queued_job(job_id, f"No runner for '{playbook['filename']}'")
             return True
-        if not await _mark_job_started(job_id):
+        if not await _announce_job_start(job_id, await db.start_job(job_id)):
             return False
         task = asyncio.create_task(
             _run_job(
@@ -1554,6 +1571,7 @@ async def _run_ansible_job(
     dry_run: bool,
     extra_vars: dict | None = None,
     secret_redact_values: set[str] | None = None,
+    environment: dict | None = None,
 ):
     """Background task: execute Ansible playbook, store events, broadcast via WebSocket."""
     event_writer = _JobEventWriter(job_id)
@@ -1576,6 +1594,7 @@ async def _run_ansible_job(
             extra_vars=extra_vars or None,
             event_callback=on_event,
             job_id=job_id,
+            selected_environment=environment,
         )
         await output.flush(event_writer)
         await event_writer.close()
@@ -1830,6 +1849,7 @@ class LaunchPlan:
     (``plan_launch``): what ``create_job`` stores."""
 
     playbook: dict
+    ansible_environment_id: int | None
     dry_run: bool
     host_count: int
     inventory_group_id: int | None
@@ -1877,6 +1897,11 @@ async def plan_launch(
         raise HTTPException(404, "Playbook not found")
 
     await _require_playbook_launch(request, playbook)
+
+    selected = body.ansible_environment_id
+    if selected is None:
+        selected = playbook.get("ansible_environment_id")
+    env_id = await checked_environment_id(playbook.get("type", "python"), selected)
 
     # ``commit`` wins over the legacy ``dry_run`` flag; a dry run is the default.
     dry_run = (not body.commit) if body.commit is not None else body.dry_run
@@ -2022,6 +2047,7 @@ async def plan_launch(
     stored_ad_hoc = [ip.strip() for ip in body.ad_hoc_ips if ip.strip()] if body.ad_hoc_ips else None
     return LaunchPlan(
         playbook=playbook,
+        ansible_environment_id=env_id,
         dry_run=dry_run,
         host_count=len(hosts),
         inventory_group_id=inventory_group_id,
@@ -2060,6 +2086,7 @@ async def launch_from_request(
         host_ids=plan.host_ids,
         ad_hoc_ips=plan.ad_hoc_ips,
         parameters=plan.parameters,
+        ansible_environment_id=plan.ansible_environment_id,
         dynamic_group_id=plan.dynamic_group_id,
         approval_required=needs_approval,
         saved_job_id=saved_job["id"] if saved_job else None,

@@ -179,15 +179,13 @@ def test_in_use_refusal_names_tasks_and_builtin_is_read_only(admin):
     assert admin.put(f"{URL}/0", json={**BODY, "revision": builtin["revision"]}).status_code == 409
     assert admin.delete(f"{URL}/0?revision={builtin['revision']}").status_code == 409
 
-    async def assign():
-        conn = await db.get_db()
-        try:
-            await conn.execute("UPDATE playbooks SET ansible_environment_id=? WHERE id=?", (env, task.json()["id"]))
-            await conn.commit()
-        finally:
-            await conn.close()
-
-    admin.raw.portal.call(assign)
+    path = f"/api/playbooks/{task.json()['id']}"
+    editor = user_client(admin, features=["playbooks", "playbooks.write"])
+    assert editor.put(path, json={"ansible_environment_id": env}).status_code == 403
+    assert admin.get(path).json()["ansible_environment_id"] == 0
+    assert admin.put(path, json={"ansible_environment_id": env}).status_code == 200
+    assert admin.put(path, json={"description": "Read ports only"}).status_code == 200
+    assert admin.get(path).json()["ansible_environment_id"] == env
     response = admin.delete(f"{URL}/{env}?revision=1")
     assert response.status_code == 409 and "Read ports" in response.text
     assert _rows(admin)[env]["used_by"] == ["Read ports"]

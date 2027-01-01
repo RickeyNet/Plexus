@@ -254,6 +254,9 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
               {isDry ? 'Dry run' : 'Commit'}
             </Badge>
             <StatusBadge status={effectiveStatus} />
+            {job.ansible_environment_version != null && (
+              <Badge>Environment: {job.ansible_environment_name} · version {job.ansible_environment_version}</Badge>
+            )}
             {job.priority != null && job.priority !== 2 && (
               <Badge tone={priorityTone(job.priority)}>{priorityLabel(job.priority)}</Badge>
             )}

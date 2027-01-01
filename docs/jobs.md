@@ -52,6 +52,7 @@ task or of another task; save a changed copy under a new filename.
 | Field | Meaning |
 |---|---|
 | Type | **Python (Netmiko)** or **Ansible (YAML)**. It cannot be changed after the task is created. |
+| Environment | Ansible only. An admin sets the [default environment](#choosing-an-ansible-environment) for the task. |
 | Name | The name shown in lists and in the launch dialog. |
 | Filename | Letters, digits, `_` and `-`. Plexus adds `.py` (Python) or `.yml` (Ansible). |
 | Description | Free text. |
@@ -376,6 +377,9 @@ again from **Change > Delegator > Saved Jobs** without filling in the launch
 form, and you can share it with other users. Seeing the tab needs the `jobs`
 feature; everything but reading needs **Modify** (`jobs.write`).
 
+For an Ansible task, leave **Environment** at **Task default** or choose
+another [Ansible environment](#choosing-an-ansible-environment) for this saved job.
+
 A saved job holds no credential. Everyone who launches it signs in to the
 devices with a credential of their own, and every launch passes the same
 checks as [Launching a job](#launching-a-job) for the person who launches it:
@@ -392,7 +396,7 @@ badge says how many fields it asks for at launch. The search box filters by
 name, description, task, owner and target group.
 
 **Needs attention** marks a saved job that cannot be launched as it is, with
-the reason under it: its task, its instruction set or its target group was
+the reason under it: its task, its Ansible environment, its instruction set or its target group was
 deleted, some of its hosts no longer exist, or a stored input no longer fits
 the task's inputs. Its owner or an admin repairs it with **Edit**.
 
@@ -814,10 +818,41 @@ A task of your own gets the two inputs and the same session by using
 `run_device_session` (see
 [Writing playbooks](writing-playbooks.md#device-sessions)).
 
-## Isolated Ansible runs
+## Choosing an Ansible environment
 
-Administrators can inspect the Built-in image and check other sets of pins in
-[Settings > Ansible Environments](ansible-environments.md). Jobs still use Built-in.
+An environment supplies Ansible, its collections and Python packages. Only
+admins can select environments or run Ansible tasks. Sharing a saved job
+does not grant those rights.
+
+1. In **Delegator > Tasks**, create or edit an Ansible task and choose
+   **Environment**. **Built-in** ships with Plexus. New tasks start there,
+   and tasks from before the upgrade keep using it. For a task synced from
+   Git, choose **Environment** on its row to change only this setting.
+2. In **Saved Jobs**, choose **Task default** to follow the task at each
+   launch, or select a specific environment, including **Built-in**, to
+   override it for just this saved job. To undo the override, edit the saved
+   job and select **Task default**.
+3. For different pins, have the runner host [approve the image](../deploy/DEPLOYMENT.md#checking-ansible-environments)
+   and use **Check** in [Settings > Ansible Environments](ansible-environments.md).
+   Each new version needs a successful check. An exact copy of Built-in
+   uses the shipped image. All custom choices require an isolated runner,
+   even when the server allows Built-in to run in the app.
+
+For isolated runs, Plexus verifies the Built-in image against the selected
+version, including for exact copies. An older image left after an upgrade
+or a change of image between verification and launch stops the job. Rebuild
+the runner image and run **Check** again if its contents do not match.
+
+The job keeps the environment chosen at launch. When it starts, Plexus
+records the current version and name in **Assignments** and the job window.
+Later edits and deletions leave that record intact. A retry keeps the
+environment and takes its current version at the new start.
+
+If a saved override is deleted, **Needs attention** tells you to edit the
+saved job. A job still queued for that environment stops before running.
+Plexus never substitutes another environment for a missing choice or image.
+
+## Isolated Ansible runs
 
 An Ansible task can run in a container of its own, apart from the Plexus
 server. The container holds Ansible, the
@@ -854,7 +889,7 @@ Docker: it can only ask this service to run a playbook. On a server installed
 before this existed, run `sudo bash deploy/bootstrap.sh` once and then
 `docker compose up -d`.
 
-The setting `APP_ANSIBLE_ISOLATION` decides what happens when the service
+For **Built-in**, `APP_ANSIBLE_ISOLATION` decides what happens when the service
 does not answer:
 
 | Value | Service answers | Service does not answer |
@@ -871,8 +906,7 @@ root; one `name = value` per line, then
 Not yet part of this: an isolated run can still open connections to any
 address the Docker host can reach except other runs and the Plexus network,
 an offline (air-gap) install and an install updated from a registry image
-do not get the run image and the service by themselves, and every task
-uses the one built-in environment.
+do not get the run image and the service by themselves.
 
 ## Ansible collections in the image
 

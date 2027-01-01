@@ -95,7 +95,7 @@ export function PlaybooksTab() {
               key={pb.id}
               pb={pb}
               canEdit={canEdit}
-              canDelete={isAdmin}
+              isAdmin={isAdmin}
               onEdit={() => setEditing({ mode: 'edit', id: pb.id })}
               isDeleting={deleting.isPending(pb.id)}
               onDelete={() => void handleDelete(pb)}
@@ -120,14 +120,14 @@ export function PlaybooksTab() {
 function PlaybookRow({
   pb,
   canEdit,
-  canDelete,
+  isAdmin,
   isDeleting,
   onEdit,
   onDelete,
 }: {
   pb: Playbook;
   canEdit: boolean;
-  canDelete: boolean;
+  isAdmin: boolean;
   isDeleting: boolean;
   onEdit: () => void;
   onDelete: () => void;
@@ -152,10 +152,12 @@ function PlaybookRow({
         <div className="text-muted" style={{ fontSize: '0.75rem', marginTop: '0.25rem' }}>File: {pb.filename}</div>
       </div>
       <div style={{ display: 'flex', gap: '0.4rem' }}>
-        {!isGitOwned(pb) && (
+        {isGitOwned(pb) ? (
+          isAdmin && isAnsible && <button className="btn btn-sm btn-secondary" onClick={onEdit}>Environment</button>
+        ) : (
           <>
             {canEdit && <button className="btn btn-sm btn-secondary" onClick={onEdit}>Edit</button>}
-            {canDelete && <DeleteButton busy={isDeleting} onClick={onDelete} />}
+            {isAdmin && <DeleteButton busy={isDeleting} onClick={onDelete} />}
           </>
         )}
       </div>

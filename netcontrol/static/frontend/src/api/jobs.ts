@@ -60,6 +60,7 @@ export interface JobPermissions {
 }
 
 export interface Playbook extends GitOwnership {
+  ansible_environment_id?: number | null;
   id: number;
   name: string;
   filename: string;
@@ -84,6 +85,7 @@ export interface Playbook extends GitOwnership {
 }
 
 export interface PlaybookCreate {
+  ansible_environment_id?: number;
   name: string;
   filename: string;
   description?: string;
@@ -98,6 +100,7 @@ export interface PlaybookCreate {
 }
 
 export interface PlaybookUpdate {
+  ansible_environment_id?: number;
   name?: string;
   filename?: string;
   description?: string;
@@ -127,6 +130,9 @@ export type JobStatus =
 export type JobApprovalStatus = 'not_required' | 'pending' | 'approved' | 'denied';
 
 export interface Job {
+  ansible_environment_id?: number | null;
+  ansible_environment_name?: string | null;
+  ansible_environment_version?: number | null;
   id: number;
   playbook_id?: number;
   playbook_name?: string;

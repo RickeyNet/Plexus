@@ -265,6 +265,105 @@ def _run_dirs() -> set[str]:
     return set(glob.glob(os.path.join(tempfile.gettempdir(), backend.RUN_DIR_PREFIX + "*")))
 
 
+async def test_builtin_and_copies_refuse_stale_and_retagged_runner_images(service_factory, tmp_path, monkeypatch):
+    from netcontrol import ansible_isolation as runner
+    from netcontrol.ansible_environments import builtin_pins
+
+    from routes import ansible_runner_backend as backend
+
+    service = service_factory()
+    service.stop()
+    monkeypatch.setenv("APP_ANSIBLE_ISOLATION", "auto")
+    monkeypatch.setattr(backend, "_verified_builtin", None)
+    tag = f"plexus-environment/current:{service.install}"
+    older = f"plexus-environment/older:{service.install}"
+    # Same runner 2.4, earlier collection. The broker's compatibility
+    # label alone cannot distinguish this from the release we just installed.
+    (tmp_path / "Dockerfile").write_text(
+        f"FROM {_IMAGE}\nUSER root\n"
+        'RUN python -c "import json, pathlib; '
+        "p = pathlib.Path('/usr/share/ansible/collections/ansible_collections/ansible/utils/MANIFEST.json'); "
+        "m = json.loads(p.read_text()); m['collection_info']['version'] = '6.0.0'; "
+        'p.write_text(json.dumps(m))"\nUSER runner\n',
+        encoding="utf-8",
+    )
+    _docker("build", "--network", "none", "-t", older, str(tmp_path))
+    try:
+        _docker("tag", _IMAGE, tag)
+        with open(service.conf, "w", encoding="utf-8") as handle:
+            handle.write(f"image = {tag}\n")
+        service.start()
+        builtin = {"id": 0, "name": "Built-in", "version": 2, "pins": builtin_pins(), "check_result": {}}
+        copy = {**builtin, "id": 12, "name": "Release copy"}
+        log = _Log()
+        result = await _run(_DRY_RUN_PLAYBOOK, log, dry_run=True, selected_environment=builtin)
+        assert result.status == "success", log.text
+        assert "Built-in version 2" in log.text
+        failed = {**copy, "check_result": {"ok": False}}
+        assert (await _run(_DRY_RUN_PLAYBOOK, _Log(), dry_run=True, selected_environment=failed)).end_reason == "not_started"
+
+        # Retag after verification, immediately before the real run request.
+        original_open = runner.RunConnection.open
+
+        async def replace_before_start(header, payload):
+            _docker("tag", older, tag)
+            return await original_open(header, payload)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(runner.RunConnection, "open", replace_before_start)
+            log = _Log()
+            swapped = await _run(_DRY_RUN_PLAYBOOK, log, dry_run=True, selected_environment=copy)
+            assert swapped.end_reason == "not_started" and "checked runner image changed" in log.text, log.text
+
+        # Now the old image is already tagged at hello, as after a failed rebuild.
+        advertised = runner.environment_of(await runner.hello())
+        assert advertised and advertised["image"] == _docker("image", "inspect", "--format", "{{.Id}}", older)
+        for selected in (builtin, copy):
+            log = _Log()
+            stale = await _run(_DRY_RUN_PLAYBOOK, log, dry_run=True, selected_environment=selected)
+            assert stale.end_reason == "not_started" and "could not be verified" in log.text, log.text
+    finally:
+        service.wait_until_no_container()
+        _docker("image", "rm", tag, older)
+
+
+async def test_custom_run_needs_the_checked_image_on_the_run_list(service_factory, monkeypatch):
+    from netcontrol.ansible_environments import builtin_pins, check_environment, spec_digest
+
+    service = service_factory()
+    monkeypatch.setenv("APP_ANSIBLE_ISOLATION", "auto")
+    builtin = builtin_pins()
+    image = (await check_environment(0, builtin))["image"]
+    # The release image also satisfies a smaller set of required Python packages.
+    pins = {**builtin, "packages": []}
+    assert pins != builtin
+    digest = spec_digest(pins)
+    service.stop()
+    with open(service.conf, "a", encoding="utf-8") as handle:
+        handle.write(f"check_image.{digest} = {image}\n")
+    service.start()
+    checked = await check_environment(1, pins)
+    assert checked["ok"], checked
+    selected = {"id": 1, "name": "Network", "version": 3, "pins": pins, "check_result": checked}
+    refused = await _run(_DRY_RUN_PLAYBOOK, _Log(), dry_run=True, selected_environment=selected)
+    assert refused.end_reason == "not_started"
+
+    service.stop()
+    with open(service.conf, "a", encoding="utf-8") as handle:
+        handle.write(f"run_image.{digest} = {image}\n")
+    service.start()
+    wrong = {**selected, "check_result": {**checked, "image": "sha256:" + "0" * 64}}
+    assert (await _run(_DRY_RUN_PLAYBOOK, _Log(), dry_run=True, selected_environment=wrong)).end_reason == "not_started"
+    log = _Log()
+    result = await _run(_DRY_RUN_PLAYBOOK, log, dry_run=True, selected_environment=selected)
+    assert result.status == "success", log.text
+    assert "Isolated run: environment Network version 3" in log.text
+    service.wait_until_no_container()
+    service.stop()
+    offline = await _run(_DRY_RUN_PLAYBOOK, _Log(), dry_run=True, selected_environment=selected)
+    assert offline.end_reason == "not_started"
+
+
 async def test_check_reads_the_isolated_image_and_refuses_unlisted_content(service_factory):
     from netcontrol.ansible_environments import builtin_pins, check_environment, spec_digest
 

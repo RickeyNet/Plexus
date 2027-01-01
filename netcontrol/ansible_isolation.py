@@ -149,7 +149,10 @@ class RunConnection:
     @classmethod
     async def open(cls, header: dict, payload: bytes) -> RunConnection:
         """Connect and hand over the run. Raises ``BrokerUnavailable``."""
-        return await cls._request({**header, "op": "run", "payload_bytes": len(payload)}, payload)
+        # A broker replaced after hello must refuse a checked run if it
+        # predates image binding, rather than ignoring an unfamiliar field.
+        op = "run_checked" if "expected_image" in header else "run"
+        return await cls._request({**header, "op": op, "payload_bytes": len(payload)}, payload)
 
     @classmethod
     async def check(cls, environment_id: int, digest: str) -> RunConnection:

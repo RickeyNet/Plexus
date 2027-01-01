@@ -47,12 +47,14 @@ Checks of different versions cannot overwrite each other's readings.
 Only administrators can see these records or add, copy, edit, check or delete
 them. **Delete** asks for confirmation. If a task references the environment,
 Plexus names the tasks and keeps the record. Deletion removes the saved
-versions and results, not an image managed by the host.
+versions and results, not an image managed by the host. A saved job override
+does not block deletion. That saved job needs a new choice before it can run.
+Job history keeps the environment name and version.
 
 ## Limits
 
-Saving pins does not build an image or change where a job runs.
-[Isolated Ansible runs](jobs.md#isolated-ansible-runs) still use Built-in.
+Saving pins does not build an image. Before [selecting the environment](jobs.md#choosing-an-ansible-environment)
+on a task or saved job, approve the image on the runner host and check it here.
 System packages, package sources requiring passwords and multi-file playbooks
 are not supported in this form.
 
