@@ -77,7 +77,9 @@ async def merge_into_graph(
     virtual_hosts.merge_virtual_hosts(nodes_by_id, edges, hosts, sightings, host_node=host_node)
 
 
-async def resolve_ends(source: str, destination: str | None) -> tuple[str, str | None, dict[str, dict[str, Any]]]:
+async def resolve_ends(
+    source: str, destination: str | None, *, is_service_name: Callable[[str], bool] | None = None
+) -> tuple[str, str | None, dict[str, dict[str, Any]]]:
     """``(source, destination, machines)`` of a trace as it was asked: a
     virtual machine's name becomes the address its guest reports
     (``virtual_hosts.resolve_end``), and ``machines`` holds the machine of
@@ -87,11 +89,11 @@ async def resolve_ends(source: str, destination: str | None) -> tuple[str, str |
     machines: dict[str, dict[str, Any]] = {}
     if not hosts:
         return source, destination, machines
-    source, found = virtual_hosts.resolve_end(hosts, source)
+    source, found = virtual_hosts.resolve_end(hosts, source, is_service_name=is_service_name)
     if found is not None:
         machines["source"] = found
     if destination is not None:
-        destination, found = virtual_hosts.resolve_end(hosts, destination)
+        destination, found = virtual_hosts.resolve_end(hosts, destination, is_service_name=is_service_name)
         if found is not None:
             machines["destination"] = found
     return source, destination, machines

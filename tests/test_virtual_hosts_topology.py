@@ -19,7 +19,7 @@ from netcontrol.integrations.meraki.unified import external_key
 from netcontrol.integrations.vsphere import sample as vsphere_sample, source as vsphere_source
 
 from test_hyperv_monitoring import N1, _inventory as _hyperv_inventory
-from test_path_trace import _SUBNETS, _branch_and_hub, _tracer
+from test_path_trace import _SUBNETS, _branch_and_hub, _tracer, api  # noqa: F401 - api is a fixture
 
 ORG_REF = 7
 SWITCH = 1  # the inventory host id of the switch
@@ -315,6 +315,30 @@ def test_a_machine_without_an_address_or_with_a_shared_name_is_refused():
     twin = copy.deepcopy(hosts[0]) | {"key": "virt:vsphere:8:HostSystem:host-90", "name": "esx-hub-02.example.com"}
     with pytest.raises(ValueError, match="Several virtual machines are named app-01"):
         virtual_hosts.resolve_end([*hosts, twin], "app-01")
+
+
+def test_api_traces_to_a_service_whose_dns_name_two_virtual_machines_share(api, monkeypatch):  # noqa: F811
+    assert api.post("/api/sources/sample?provider=azure").status_code == 201
+    name = "stsampledata.blob.example.com"
+
+    async def stored() -> list[dict]:
+        hosts = _trace_hosts()
+        machines = hosts[0]["machines"]
+        for machine in machines:
+            machine["name"] = name
+        machines.append({"uid": "u3", "name": "client", "state": "running", "addresses": ["10.231.10.21"], "macs": []})
+        return hosts
+
+    monkeypatch.setattr(virtual_topology, "load_virtual_hosts", stored)
+    response = api.get(
+        "/api/topology/path", params={"source": "client", "destination": name, "protocol": "tcp", "port": 443}
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["source"]["virtual_machine"]["name"] == "client"
+    assert result["destination"]["address"] == "10.231.20.40"
+    assert "virtual_machine" not in result["destination"]
+    assert any(f"{name} is the DNS name of Private endpoint pe-sampledata-blob" in note for note in result["notes"])
 
 
 async def test_the_ends_of_a_trace_are_resolved_from_the_stored_hosts(monkeypatch):
