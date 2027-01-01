@@ -684,7 +684,8 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
     ``vendor_alert`` (already raised by a vendor alert feed). An entity with no
     inventory host is stored as an alert about the entity when it has an
     outage cause (``_cause_page``), and when ``folded``: its notice is in a
-    down summary, whose list then has it."""
+    down summary, whose list then has it. BIG-IP state alerts also stay on
+    the entity until recovery when the device has not been imported."""
     if keys := await _meraki_alert_already_raised(t):
         if cause := t.get("outage_cause"):
             await _keep_cause_on_meraki_alerts(keys, cause)
@@ -696,6 +697,9 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
         # only; the key, mutes and notification are those of any state alert.
         t = {**t, "explained": summary_text(meraki_incident_evidence.for_transition(t, t["incident_rows"]))}
     stored: dict[str, Any] = await _cause_page(t, t.get("outage_cause"))
+    if t["provider"] == "bigip" and not t.get("host_id"):
+        # A source can be monitored without importing an inventory host.
+        stored = {"subject_kind": ENTITY_SUBJECT_KIND, "subject_ref": entity_subject_ref(t)}
     if folded:
         stored = {
             "subject_kind": ENTITY_SUBJECT_KIND,
@@ -905,7 +909,15 @@ async def _record_metrics(provider: str, org_ref: int, entities: list[dict], now
     reported for its entities (``EntityState.metrics``; a rate was put on
     the snapshot when it was stored, ``integrations.traffic``), and the new
     buckets of a vendor's history (``EntityState.metric_samples``, each at
-    its own time). Never raises."""
+    its own time). Named values have their own raw and daily series. Never raises."""
+    values = [e for e in entities if e.get("values")]
+    if values:
+        try:
+            await db.record_topology_entity_values(provider, org_ref, values, now=now)
+        except Exception as exc:  # noqa: BLE001 - still store the traffic rates
+            LOGGER.warning(
+                "topology availability: %s org %s values not recorded: %s", provider, org_ref, type(exc).__name__
+            )
     try:
         samples = [e for e in entities if e.get("metrics")]
         samples += await _history_samples(provider, org_ref, entities)
@@ -953,6 +965,7 @@ async def record_snapshot_states(
     ``base_snapshot`` (its last collection; ``snapshot`` when not given).
     Alerts, mutes and recoveries work as for a collection."""
     clean = frozenset() if status_read else clean_entity_types(provider, snapshot)
+    preserve_unseen = provider == "bigip" and not clean
     # A cloud has no sites behind an ISP.
     has_wan = provider not in CLOUD_PROVIDERS
     read_at = now or store_time(datetime.now(UTC))
@@ -979,6 +992,7 @@ async def record_snapshot_states(
             now=read_at,
             clean_types=clean,
             status_read=status_read,
+            preserve_unseen=preserve_unseen,
         )
     except Exception as exc:  # noqa: BLE001 - the collection is already stored
         LOGGER.warning("topology availability: %s org %s not recorded: %s", provider, org_ref, type(exc).__name__)
@@ -1005,7 +1019,7 @@ async def record_snapshot_states(
     expiries, renewed = certificate_changes(entities, roles_before)
     # Down root cause: what is down behind another entity or inventory host.
     cause_snapshot, cause_entities = snapshot, entities
-    if status_read:
+    if status_read or preserve_unseen:
         cause_snapshot, cause_entities = base_snapshot or snapshot, await _tracked_entities(provider, org_ref, entities)
     cause = await entity_root_cause.evaluate(
         provider,

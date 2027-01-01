@@ -55,16 +55,38 @@ If the device list cannot be read, the previous snapshot stays on the map.
 If only part of a collection fails, open the warning count to see which
 read failed.
 
+## Availability and SLA
+
+Open **Monitoring > Availability & SLA > Integrations** and choose
+**F5 BIG-IP**. Open a row for outage history and uptime. Under **Configure
+> SLA Targets**, choose **Integration**, **F5 BIG-IP** and **Uptime %**.
+You can cover everything or choose one of these groups:
+
+| Applies to | How Plexus reads the state |
+|---|---|
+| Devices | Active and standby are up. Forced offline is degraded, offline is down. |
+| Traffic groups and configuration sync | Each floating traffic group has a role per device. Switching between active and standby raises a failover alert even if both stay up. A lone working member is degraded. Pending changes, sync failure and disconnection degrade sync without counting a traffic outage. |
+| Virtual servers, pools and pool members | Available is up, temporarily unavailable is degraded, offline is down. A working pool with an enabled member down is degraded. Names include the partition and each member belongs to its own pool. |
+
+Degraded time counts as available. Disabled services, forced-offline members
+and unknown health are excluded from uptime. A disabled member does not
+lower its pool's state. A failed read leaves the last observation in place;
+an unreachable management address does not mark the services down.
+Plexus records changes on collection and resolves state alerts on recovery.
+An SLA alert resolves when the measured window meets its target again.
+
+Where reported, the service history shows current connections and traffic
+in and out, with daily summaries. Traffic is the average in bits per second
+between collections. The first reading, a counter reset or a gap over
+three hours gives no rate. The source does not measure latency, jitter or loss.
+
 ## Limits
 
-The device state comes from the source's view of failover. Active and
-standby count as up, forced offline as degraded and offline as down.
-Other states are unknown. Availability and SLA targets use full collections.
 New inventory hosts get their status from this source. To ping them
 independently, set their monitoring mode to **Ping**. The collection
 reports software versions; advisories need manual entry or import.
-Virtual servers, pools and members are collected but do not have separate
-availability tracking. Releases before 13.1 are refused when identified.
+There is no separate status pass between collections.
+Releases before 13.1 are refused when identified.
 The sample is based on documentation; live release and role coverage
 has not been verified.
 

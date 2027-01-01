@@ -339,7 +339,7 @@ def _virtual_status() -> dict[str, Any]:
         "selfLink": _link(VIRTUAL_STATUS_PATH),
         "entries": {
             _stats_link(VIRTUAL_PATH, path): _fields(
-                tmName=path, **{"clientside.bitsIn": 8000, "clientside.bitsOut": 64000}, **row
+                tmName=path, **{"clientside.bitsIn": 8000, "clientside.bitsOut": 64000, "clientside.curConns": 5}, **row
             )
             for path, row in rows.items()
         },

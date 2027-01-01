@@ -662,6 +662,7 @@ async def apply_topology_entity_states(
     now: str | None = None,
     clean_types: Collection[str] = (),
     status_read: bool = False,
+    preserve_unseen: bool = False,
 ) -> dict[str, Any]:
     """Bring the stored state of one organization / account up to date with
     the entities of its latest collection.
@@ -678,7 +679,9 @@ async def apply_topology_entity_states(
     stored entity absent from the collection is deleted, with its
     entity-scope mute and no transition, when its type is in ``clean_types``
     (the collection proves it is gone; see ``clean_entity_types``); otherwise
-    it turns ``unknown`` and is flagged ``missing``. Returns ``{"tracked",
+    it turns ``unknown`` and is flagged ``missing``. With ``preserve_unseen``
+    an incomplete collection leaves unseen rows and their last-seen times
+    alone, but can still add entities that were read. Returns ``{"tracked",
     "new", "missing", "removed", "transitions", "alerts", "recoveries"}``:
     ``removed`` are the deleted state rows as they were, ``alerts`` the
     transitions that need an alert (to ``degraded`` or ``down``, worse than
@@ -792,7 +795,7 @@ async def apply_topology_entity_states(
         missing: list[tuple] = []
         removed: list[dict] = []
         for key, row in stored.items():
-            if key in seen or status_read:
+            if key in seen or status_read or preserve_unseen:
                 continue
             if row["entity_type"] in clean:
                 removed.append(row)

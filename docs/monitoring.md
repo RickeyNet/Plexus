@@ -2967,6 +2967,9 @@ list as **Right now**, so a long list of interfaces down on the Dashboard is
 not missing from Monitoring. **Availability and SLA.** **Devices** and
 **Integrations** are the history of up and down; **SLA** compares the
 measured figures with the targets set under **Configure > SLA Targets**.
+For [F5 BIG-IP](f5-big-ip.md#availability-and-sla), **Integrations** includes
+devices, traffic groups, configuration sync, virtual servers, pools and
+members. Open a service for its traffic and connection history.
 
 ### From a list to the device and why it is flagged
 

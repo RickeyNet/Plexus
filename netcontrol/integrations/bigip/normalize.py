@@ -1,4 +1,4 @@
-"""Turn the read-only BIG-IP collection into device nodes and import candidates."""
+"""Turn the read-only BIG-IP collection into devices, HA links and services."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
+from netcontrol.integrations.bigip.availability import device_role, ha_block, services
 from netcontrol.integrations.bigip.collector import READS, VOLUMES_READ, is_true
 from netcontrol.integrations.bigip.source import PROVIDER, failure
 from netcontrol.integrations.meraki.normalize import (
@@ -17,13 +18,13 @@ from netcontrol.integrations.meraki.normalize import (
     kv_section,
 )
 
-_STATES = {"active": "online", "standby": "online", "forcedoffline": "alerting", "offline": "offline"}
-
 
 def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[str, Any]:
     name = raw.get("name") or "F5 BIG-IP"
     source = raw.get("source") or {}
     nodes: dict[str, dict] = {}
+    devices: dict[str, str] = {}
+    local_id = ""
     for device in raw.get("devices") or []:
         local = is_true(device.get("selfDevice"))
         serial = str(device.get("chassisId") or "").strip()
@@ -32,8 +33,11 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
         if not label:
             continue
         key = f"d:{serial or device.get('fullPath') or label}"
-        role = str(device.get("failoverState") or "")
-        status = _STATES.get(role.lower().replace(" ", "").replace("-", "").replace("_", ""), "unknown")
+        if local:
+            local_id = key
+        if device.get("fullPath"):
+            devices[device["fullPath"]] = key
+        role, status = device_role(device, raw)
         software = source if local else device
         section = kv_section("F5 BIG-IP", [
             ("Reported by", name),
@@ -45,7 +49,7 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
         node = {
             "id": key, "site": "bigip", "kind": "appliance", "label": label,
             "model": device.get("marketingName") or device.get("platformId") or "BIG-IP",
-            "ip": ip, "serial": serial, "status": status, "sections": [section] if section else [],
+            "ip": ip, "serial": serial, "status": status, "raw_status": role, "sections": [section] if section else [],
         }
         if inventory:
             host = inventory.match(serial=serial, ips=[ip] if ip else [])
@@ -58,6 +62,12 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
         "status": _worst(statuses), "sections": [],
     }]
     _layout(sites, nodes, [])
+    # An offline appliance cannot report the health of its applications.
+    reporting = bool(local_id) and nodes[local_id]["status"] not in ("offline", "alerting")
+    monitored = services(raw, local_id) if reporting else []
+    ha = ha_block(raw, devices, local_id) if local_id else {}
+    pools = raw.get("pools") or []
+    expected = len(raw.get("virtual_servers") or []) + len(pools) + sum(len(p.get("members") or []) for p in pools)
     parts = raw.get("parts") or {}
     warnings = [
         {"scope": name, "path": read.label, "status": None, "message": failure(part["reason"])[1]}
@@ -75,11 +85,18 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
             "inventory_matches": sum(bool(n.get("inventory")) for n in nodes.values()),
             "virtual_servers": len(raw.get("virtual_servers") or []), "pools": len(raw.get("pools") or []),
             "complete": bool(raw.get("complete")),
+            "availability_complete": (
+                reporting and bool(raw.get("complete")) and ha.get("complete", False)
+                and len(monitored) == expected and all(p.get("members") is not None for p in pools)
+                and all(raw.get(read.key) is not None for read in READS)
+            ),
         },
         "collection": {"sources": ["F5 BIG-IP API"], "stats": raw.get("stats") or {}, "errors": warnings},
         "sites": sites,
         "nodes": list(nodes.values()),
         "edges": [],
+        "ha": ha,
+        "services": monitored,
         # Keep the collector's allow-listed objects, never raw response bodies
         # or exception details. A failed read remains None, not an empty list.
         "bigip": {read.key: raw[read.key] for read in (*READS, VOLUMES_READ) if read.key in raw},

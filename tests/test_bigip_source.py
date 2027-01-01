@@ -86,7 +86,9 @@ def test_add_check_edit_collect_import_and_remove(api, server):
     assert data["provider"] == "bigip" and data["org"]["name"] == "West pair"
     assert len(data["bigip"]["pools"]) == 3 and len(data["bigip"]["virtual_servers"]) == 5
     assert not server.tokens and "TOKEN-" not in str(data) and sample.SAMPLE_PASSWORD not in str(data)
-    assert [e.state for e in extract_entity_states("bigip", org["id"], data)] == ["up", "up"]
+    entities = extract_entity_states("bigip", org["id"], data)
+    assert [e.state for e in entities if e.entity_type == "device"] == ["up", "up"]
+    assert {e.entity_type for e in entities} == {"device", "link", "service"}
     assert [(d["platform"], d["version"]) for d in snapshot_devices(data, "bigip")] == [
         ("bigip", sample.SAMPLE_VERSION), ("bigip", sample.SAMPLE_VERSION)
     ]
@@ -220,6 +222,36 @@ def test_an_empty_inventory_does_not_replace_the_last_good_collection(api, serve
     assert api.post(f"{path}/validate").json()["reason"] == "permission"
     assert _build(api, path)["status"] == "failed"
     assert api.get(f"{path}/importable-devices").json()["snapshot_id"] == first
+
+
+def test_unreachable_source_keeps_observations_and_history(api, server, monkeypatch):
+    ref = _add(api)["id"]
+    path = f"/api/sources/{ref}"
+    assert _build(api, path)["status"] == "completed"
+    query = {"provider": "bigip", "org_ref": ref}
+    summary = "/api/availability/topology/summary"
+    metrics = "/api/availability/topology/metrics"
+
+    def readings():
+        rows = api.get(summary, params=query).json()["entities"]
+        return {r["entity_id"]: (r["current_state"], r["last_seen"]) for r in rows}
+
+    before = readings()
+    pool = f"pool:{sample.POOL_COMMON_WEB}"
+    assert before[pool][0] == "up"
+    params = {**query, "entity_type": "service", "entity_id": pool}
+    values = api.get(metrics, params=params).json()["values"]
+    assert [(v["label"], v["samples"][0]["value"]) for v in values] == [("Current connections", 3)]
+    scoped = user_client(api, "limited-reader", features=["monitoring"], read_groups=[])
+    assert scoped.get(metrics, params=params).status_code == 404
+
+    def unreachable(request):
+        raise httpx.ConnectError("Connection refused", request=request)
+
+    monkeypatch.setattr(server, "handler", unreachable)
+    assert _build(api, path)["status"] == "failed"
+    assert readings() == before
+    assert api.get(metrics, params=params).json()["values"] == values
 
 
 def test_replacement_requires_confirmation_and_an_active_build_is_protected(api, server):

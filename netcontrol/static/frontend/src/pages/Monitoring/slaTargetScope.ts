@@ -24,10 +24,20 @@ export const ENTITY_TYPE_LABELS: Record<string, string> = {
   service: 'Cloud services',
 };
 
+const BIGIP_ENTITY_TYPES: Record<string, string> = {
+  device: 'Devices',
+  link: 'Traffic groups and configuration sync',
+  service: 'Virtual servers, pools and pool members',
+};
+
+export function targetEntityTypes(provider: string): Record<string, string> {
+  return provider === 'bigip' ? BIGIP_ENTITY_TYPES : ENTITY_TYPE_LABELS;
+}
+
 /** What an SLA target covers, for the list of targets. */
 export function slaTargetScopeLabel(t: SlaTarget): string {
   if (t.provider) {
-    const kind = t.entity_type ? (ENTITY_TYPE_LABELS[t.entity_type] ?? t.entity_type).toLowerCase() : 'everything it tracks';
+    const kind = t.entity_type ? (targetEntityTypes(t.provider)[t.entity_type] ?? t.entity_type).toLowerCase() : 'everything it tracks';
     return `Integration: ${providerLabel(t.provider)}, ${kind}`;
   }
   if (t.host_name) return `Device: ${t.host_name}`;

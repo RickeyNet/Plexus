@@ -78,6 +78,7 @@ from netcontrol.drivers import supports_cli
 from netcontrol.executors import run_long_blocking
 from netcontrol.integrations.apc import snmp as apc_snmp
 from netcontrol.integrations.availability import ENTITY_TYPES as TOPOLOGY_ENTITY_TYPES
+from netcontrol.integrations.bigip import availability as bigip_availability
 from netcontrol.integrations.cato import snmp as cato_snmp
 from netcontrol.integrations.hyperv import metrics as hyperv_metrics
 from netcontrol.integrations.opnsense import health as opnsense_health
@@ -6967,7 +6968,7 @@ async def topology_availability_summary_api(
     reports (``null`` when none: OPNsense gateways, Meraki uplinks and Cato
     WAN links report them), of its
     traffic in / out in bits per second (``avg_in_bps`` / ``avg_out_bps``,
-    ``null`` when none: OPNsense tunnels and OpenVPN servers today),
+    ``null`` when none; for example, BIG-IP pools and virtual servers),
     ``alerting`` (an unresolved alert the caller reads is about it) and
     ``sla_status``, the worst latest status of the SLA targets that apply
     to it (``null`` when none)."""
@@ -7122,7 +7123,7 @@ async def topology_availability_metrics_api(
     and the window means. ``values``: what a source measures of the entity
     by metric name (a vSphere host's, virtual machine's or datastore's CPU,
     memory, storage, disk latency and traffic; a Hyper-V server's or virtual
-    machine's CPU and memory), one entry per metric with
+    machine's CPU and memory; a BIG-IP service's connections), one entry per metric with
     its ``label`` and ``unit``, its raw ``samples`` (a ``value`` of null:
     the collection at that time did not read it, a gap) and its ``daily``
     rollups."""
@@ -7133,7 +7134,7 @@ async def topology_availability_metrics_api(
     stored = await db.get_topology_entity_value_history(provider, org_ref, entity_type, entity_id, days, limit=limit)
     history["values"] = [
         {"metric": metric, "label": described.label, "unit": described.unit, **stored[metric]}
-        for metric, described in (vsphere_metrics.METRICS | hyperv_metrics.METRICS).items()
+        for metric, described in (vsphere_metrics.METRICS | hyperv_metrics.METRICS | bigip_availability.METRICS).items()
         if metric in stored
     ]
     return history
