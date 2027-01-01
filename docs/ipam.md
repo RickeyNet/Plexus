@@ -15,7 +15,8 @@ a subnet are described in [Custom fields and tags](custom-fields-and-tags.md).
 
 - Open **Assets > IPAM** in the sidebar. The page title is **IP Address
   Management**.
-- You need the `ipam` feature to see the page.
+- You need the `ipam` feature to see the page. Cloud and topology subnets
+  require unrestricted inventory access.
 - Every change on this page (defining subnets, reservations, allocations,
   utilization snapshots, sources, DHCP servers, reconciliation, reach
   rules) needs an admin.
@@ -40,6 +41,7 @@ badge per holder:
 | **Cisco FMC**, **Panorama**, **OPNsense** | The subnet of a firewall interface (the firewall is the gateway of the subnet), or a remote access VPN address pool. An OPNsense firewall's pools are read from its `config.xml` (collected with **Config backup** on): the tunnel networks of its OpenVPN servers, the tunnel addresses of its WireGuard instances and its IPsec mobile pools. |
 | **Cato** | A network range in a site's configuration (its range settings and Wi-Fi SSID subnets), or a range Cato hands remote users (a VPN pool): a range of the dynamic IP allocation policy, or the account's default remote user range (entered in the source's settings; Cato's default `10.41.0.0/16` is assumed when it is empty, see [Cato topology](cato-topology.md#ipam)). A range a site only presents, listed by Cato's range lookup but not in the site's configuration, is not a subnet. For a site whose configuration was not read (**Site and network configuration** off, a site past the 250-site cap, or a refused query), every range of the lookup is listed. |
 | **Appgate SDP** | A network range configured for a site (its network subnets and the networks of its Gateways' interfaces), or a network of an IP pool the clients get their tunnel address from (a VPN pool). |
+| **F5 BIG-IP** | A connected subnet of a self IP on the [active appliance](f5-big-ip.md#topology-map-and-path-trace). Static routes do not make the appliance a holder. |
 | **Plexus** | A subnet an admin defined in Plexus with **+ Define Subnet**. |
 | **NetBox**, **phpIPAM**, **Infoblox** | A prefix synced from that external IPAM system. |
 

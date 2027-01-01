@@ -6,8 +6,9 @@ The rules are ``netcontrol.cert_inventory``; storage is
 
 - Reads (``router``, the ``monitoring`` feature): the certificate list (the
   checked certificates of inventory hosts, the manual entries, and the
-  OPNsense certificates the topology availability tracker follows, read
-  only), one certificate with its chain and change history. Object scope
+  OPNsense certificates and the certificates of BIG-IP virtual servers the
+  topology availability tracker follows, read only), one certificate with
+  its chain and change history. Object scope
   (model ``tls_certificate``): a certificate follows its inventory host;
   one without a host is for unrestricted callers only.
 - Changes (``router``, ``monitoring.write``): "check now" of one host the
@@ -404,31 +405,40 @@ def cert_payload(row: dict, settings: dict, ctx: PassContext, now: datetime) -> 
     }
 
 
-def opnsense_payload(row: dict, now: datetime) -> dict[str, Any]:
-    """A certificate the OPNsense collection tracks (a topology
-    ``certificate`` entity), listed read only; its tier uses the OPNsense
-    tracker's own fixed thresholds, which its alerts follow."""
+def _tracked_location(provider: str, kind: str, meta: dict) -> str:
+    if provider == "bigip":
+        users = [str(user) for user in meta.get("used_by") or [] if user]
+        return f"BIG-IP virtual server {', '.join(users)}".strip()
+    return "OPNsense trust store" + (" (CA)" if kind == "authority" else "")
+
+
+def tracked_payload(row: dict, now: datetime) -> dict[str, Any]:
+    """A certificate a source's collection tracks (a topology
+    ``certificate`` entity of an OPNsense firewall or a BIG-IP, by the
+    row's ``provider``; OPNsense without one), listed read only; its tier
+    uses the tracker's own fixed thresholds, which its alerts follow."""
     meta = row.get("meta") or {}
+    provider = str(row.get("provider") or "opnsense")
     valid_to = parse_utc(meta.get("valid_to"))
     tier = certificate_tier(valid_to.timestamp() if valid_to else None, now.timestamp())
     kind = str(meta.get("kind") or "certificate")
     return {
-        "key": f"opnsense:{row['org_ref']}:{row['entity_id']}",
+        "key": f"{provider}:{row['org_ref']}:{row['entity_id']}",
         "id": None,
-        "source": "opnsense",
+        "source": provider,
         "host_id": row.get("host_id"),
         "hostname": None,
         "ip_address": None,
         "port": None,
         "name": row.get("name") or "",
-        "location": "OPNsense trust store" + (" (CA)" if kind == "authority" else ""),
+        "location": _tracked_location(provider, kind, meta),
         "notes": "",
         "status": "tracked",
         "detail": "",
         "subject": "",
         "common_name": str(meta.get("common_name") or ""),
-        "issuer": "",
-        "issuer_common_name": "",
+        "issuer": str(meta.get("issuer") or ""),
+        "issuer_common_name": str(meta.get("issuer") or ""),
         "sans": [],
         "serial": "",
         "signature_algorithm": "",
@@ -526,17 +536,20 @@ async def list_certificates(request: Request, host_id: int | None = Query(defaul
     now = datetime.now(UTC)
     rows = await filter_rows(CERT_MODEL.name, await db.list_tls_certificates(host_id), request)
     items = [cert_payload(r, settings, ctx, now) for r in rows]
-    opnsense = [r for rows_ in ctx.opnsense.values() for r in rows_]
+    tracked = [r for rows_ in ctx.opnsense.values() for r in rows_]
     if host_id is None:
-        opnsense += [
+        tracked += [
             r
             for r in await db.list_topology_entity_states("opnsense", entity_type="certificate")
             if r.get("host_id") is None and not r.get("missing")
         ]
-    else:
-        opnsense = [r for r in opnsense if int(r.get("host_id") or 0) == host_id]
-    visible = await filter_rows(CERT_MODEL.name, opnsense, request)
-    items += [opnsense_payload(r, now) for r in visible]
+    tracked.extend(
+        r for r in await db.list_topology_entity_states("bigip", entity_type="certificate") if not r.get("missing")
+    )
+    if host_id is not None:
+        tracked = [r for r in tracked if int(r.get("host_id") or 0) == host_id]
+    visible = await filter_rows(CERT_MODEL.name, tracked, request)
+    items += [tracked_payload(r, now) for r in visible]
     items.sort(key=sort_key)
     return {
         "certificates": items,

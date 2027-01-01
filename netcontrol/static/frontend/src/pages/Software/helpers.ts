@@ -28,6 +28,8 @@ export function sourceLabel(source: string | null | undefined): string {
       return 'OPNsense';
     case 'vsphere':
       return 'VMware vSphere';
+    case 'bigip':
+      return 'F5 BIG-IP';
     case 'hyperv':
       return 'Microsoft Hyper-V';
     case 'manual':

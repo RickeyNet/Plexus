@@ -33,7 +33,7 @@ import { BackupPolicyModal } from './BackupPolicyModal';
 import type { ConfigSearch } from './configMatch';
 import { DevicesView } from './DevicesView';
 import { RestoreBackupModal } from './RestoreBackupModal';
-import { type BackupView, policyCredentialNote, runBackupPolicyMessage } from './helpers';
+import { BIGIP_BACKUP_NOTE, type BackupView, isBigIpConfig, policyCredentialNote, runBackupPolicyMessage } from './helpers';
 import { RAW_BACKUP_REASON, useCanDownloadBackups, useCanWriteHost, writeControl } from './scopeGating';
 
 type SubTab = 'devices' | 'history' | 'policies';
@@ -373,6 +373,7 @@ function HistoryList({
             ? `${(b.config_length / 1024).toFixed(1)} KB`
             : '-';
         const canWrite = canWriteHost(b.host_id);
+        const bigIp = isBigIpConfig(b);
         return (
           <div key={b.id} className="card">
             <div
@@ -442,9 +443,11 @@ function HistoryList({
                       <MenuSeparator />
                     </>
                   )}
-                  <MenuItem danger {...writeControl(canWrite)} onSelect={() => onRestore(b.id)}>
-                    Restore
-                  </MenuItem>
+                  {!bigIp && (
+                    <MenuItem danger {...writeControl(canWrite)} onSelect={() => onRestore(b.id)}>
+                      Restore
+                    </MenuItem>
+                  )}
                   <MenuItem
                     danger
                     {...writeControl(canWrite, deleting.isPending(b.id))}
@@ -479,6 +482,7 @@ function HistoryList({
               }}
             >
               {formatBackendDateTime(b.captured_at, '')} • {b.capture_method || '-'} • {sizeKb}
+              {bigIp && ` • ${BIGIP_BACKUP_NOTE}`}
               {b.error_message && (
                 <span style={{ color: 'var(--danger)' }}>
                   {' '}

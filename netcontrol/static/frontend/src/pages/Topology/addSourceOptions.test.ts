@@ -13,6 +13,7 @@ describe('addSourceOptions', () => {
       'Appgate SDP',
       'OPNsense firewall',
       'VMware vCenter or ESXi host',
+      'F5 BIG-IP',
       'AWS Account',
       'Azure Subscription',
       'GCP Project',

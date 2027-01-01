@@ -43,6 +43,7 @@ import {
 } from './interfaceRules';
 import { RuleAlertCount } from './RuleAlertCount';
 import { useCustomMetricOptions } from './useCustomMetricOptions';
+import { BIGIP_METRIC_OPTIONS } from './bigipMetrics';
 import { HYPERV_METRIC_OPTIONS } from './hypervMetrics';
 import { VSPHERE_METRIC_OPTIONS } from './vsphereMetrics';
 import {
@@ -105,6 +106,7 @@ const METRIC_OPTIONS: { value: string; label: string }[] = [
   { value: 'cato_wan_links_down', label: 'Cato Socket WAN links down' },
   ...VSPHERE_METRIC_OPTIONS,
   ...HYPERV_METRIC_OPTIONS,
+  ...BIGIP_METRIC_OPTIONS,
   { value: 'ups_battery_capacity_pct', label: 'UPS battery capacity %' },
   { value: 'ups_runtime_minutes', label: 'UPS runtime left (minutes)' },
   { value: 'ups_output_load_pct', label: 'UPS output load %' },

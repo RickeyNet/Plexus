@@ -11,7 +11,8 @@ headends, their address pools and the users connected right now). It is all
 read over the FMC REST API, read-only, and drawn on the same map as the
 devices Plexus discovers itself and any Meraki organizations, Cato accounts,
 Palo Alto Panoramas ([panorama-topology.md](panorama-topology.md)),
-Appgate SDP collectives ([appgate-topology.md](appgate-topology.md)), AWS
+Appgate SDP collectives ([appgate-topology.md](appgate-topology.md)),
+[F5 BIG-IP appliances](f5-big-ip.md), AWS
 accounts and Azure subscriptions. It is covered by the same search box,
 Path Mode and IPAM page, and is included in the HTML export.
 

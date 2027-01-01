@@ -98,15 +98,26 @@ function MonitoringNote({ enabledAtLoad }: { enabledAtLoad: boolean }) {
 
 function DeviceRow({
   device,
+  fromBigIp,
   checked,
   disabled,
   onToggle,
 }: {
   device: ImportableDevice;
+  fromBigIp: boolean;
   checked: boolean;
   disabled: boolean;
   onToggle: () => void;
 }) {
+  let action: string;
+  if (fromBigIp) {
+    action = device.existing ? "Keep settings" : "Use source status";
+  } else if (device.existing && canImportDevice(device)) {
+    action = "Switch to Full monitoring in the current group";
+  } else {
+    action = capabilityText(device);
+  }
+
   return (
     <tr>
       <td>
@@ -137,11 +148,7 @@ function DeviceRow({
           deviceTypeLabel(device.device_type)
         )}
       </td>
-      <td>
-        {device.existing && canImportDevice(device)
-          ? "Switch to Full monitoring in the current group"
-          : capabilityText(device)}
-      </td>
+      <td>{action}</td>
     </tr>
   );
 }
@@ -211,6 +218,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
   if (importable.error && !importable.data) return <QueryError what="the devices of this source" query={importable} />;
   if (!importable.data) return <LoadingState text="Reading the devices it found…" />;
   const data = importable.data;
+  const fromBigIp = data.provider === "bigip";
 
   if (result) return <ImportOutcome result={result} onNavigate={onNavigate} />;
 
@@ -313,6 +321,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
               <DeviceRow
                 key={device.key}
                 device={device}
+                fromBigIp={fromBigIp}
                 checked={selected.has(device.key)}
                 disabled={!canImportDevice(device) || (!selected.has(device.key) && selected.size >= max)}
                 onToggle={() => setPicked(toggleDevice(selected, device, max))}
@@ -376,7 +385,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
         </label>
       </fieldset>
 
-      <div className={updatesOnly ? "hidden" : "form-group"}>
+      {!fromBigIp && <div className={updatesOnly ? "hidden" : "form-group"}>
         <label className="form-label" htmlFor={`${uid}-profile`}>
           SNMP profile
         </label>
@@ -416,9 +425,9 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
             </div>
           </>
         )}
-      </div>
+      </div>}
 
-      <div className={updatesOnly ? "hidden" : "form-group"}>
+      {!fromBigIp && <div className={updatesOnly ? "hidden" : "form-group"}>
         <div className="form-label">Configuration backups</div>
         {backupCount === 0 ? (
           <div className="text-muted" style={NOTE}>
@@ -453,9 +462,9 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
             )}
           </>
         )}
-      </div>
+      </div>}
 
-      <MonitoringNote enabledAtLoad={data.monitoring_enabled} />
+      {!fromBigIp && <MonitoringNote enabledAtLoad={data.monitoring_enabled} />}
 
       {error && <Callout tone="danger">Import failed: {error}</Callout>}
       <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>

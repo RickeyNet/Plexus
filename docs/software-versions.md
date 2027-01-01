@@ -14,9 +14,11 @@ is the hardware lifecycle (end-of-life notices and support contracts; the
 `lifecycle` feature), described in [hardware-lifecycle.md](hardware-lifecycle.md).
 Each tab is shown only to users with its feature.
 
-- Permission: the `software` feature to view and export, `software.write` to refresh,
-  acknowledge alerts and manage advisories and end-of-life entries, admin
-  for the settings and the Cisco PSIRT credentials
+- Permission: the `software` feature to view and export, `software.write`
+  to acknowledge alerts within your write scope. Refreshing all devices or
+  managing advisories and end-of-life entries requires both `software.write`
+  and unrestricted inventory access. Only admins manage the settings and
+  Cisco PSIRT credentials.
 - API: `/api/software/*`
 
 Ubuntu package and Docker image CVEs on the Plexus server are separate from
@@ -26,7 +28,7 @@ network firmware advisories. See [Ubuntu host monitoring](ubuntu-host-monitoring
 
 1. Make sure Plexus knows some versions. An inventory host gets its version
    from SNMP enrichment or an SSH poll (the **Software** column on the
-   Inventory page); a Meraki organization, Cato account or Cisco FMC
+   Inventory page); a Meraki organization, Cato account, Cisco FMC or F5 BIG-IP
    gets it from its topology collection (**Network → Topology → Sources**).
    **Load Sample** on the Topology page is enough to try the page.
 2. Open **Network → Software**. The first visit builds the tracked set from
@@ -66,6 +68,7 @@ counts. Each source with matching devices also has its own tab.
 | Meraki | every device of the latest collection | the device's firmware (`wired-18-107-2` is shown as `18.107.2`) | by product: Meraki MX, MS, MR, MG, MV, MT |
 | Cato | every Socket of the latest collection | the Socket version | Cato Socket |
 | Cisco FMC | every managed device and the FMC of the latest collection | the FTD software version; the FMC version | Cisco Secure Firewall Threat Defense, Management Center |
+| F5 BIG-IP | the appliance and every peer of the latest collection that reports a version | the version in the appliance's device list (`17.1.1.3`); the active software volume when the local appliance gives none. The build and an engineering hotfix are not part of it. Advisories and end-of-support dates are entered by hand: see [f5-big-ip.md](f5-big-ip.md#software-versions-advisories-and-end-of-support) | F5 BIG-IP (`bigip`) |
 | VMware vSphere | every ESXi host of the latest collection whose version was read, and the vCenter itself (not the virtual machines) | the host's product version and build, the vCenter's own version and build: `8.0.3` build `24022510` is tracked as `8.0.3-24022510`, ordered by version, then build | VMware ESXi (`esxi`), VMware vCenter Server (`vcenter`); see [VMware ESXi and vCenter Server](#vmware-esxi-and-vcenter-server) |
 | Microsoft Hyper-V | every Hyper-V server whose Windows agent names its version (not the virtual machines) | the version of Windows with its update revision from the agent's posture report (`10.0.20348.2227`), else the base version of its health report (`10.0.20348`) | Windows Server (`windows-server`); see [Windows Server on a Hyper-V server](#windows-server-on-a-hyper-v-server) |
 | Application probe (Home Assistant) | every `app` probe of Home Assistant whose last check read a version | Core: `/api/config` `version` (tracked device `probe:<id>`); on Home Assistant OS / Supervised installs also the OS and the Supervisor from their update entities (`probe:<id>:os`, `probe:<id>:supervisor`, named `<probe> (Home Assistant OS)` ...). Calendar versions (`2026.11.3`) order as numbers, `2026.03.1` equals `2026.3.1` | Home Assistant Core (`home-assistant`), Home Assistant OS (`home-assistant-os`), Home Assistant Supervisor (`home-assistant-supervisor`); see [app-monitoring.md](app-monitoring.md) |
@@ -577,8 +580,9 @@ support of a device model) is the **Lifecycle** tab
 The **Software End of Life** card on the Versions tab lists the entries:
 platform, series, end-of-life date (the day security fixes stop), optional
 release date, URL and notes, and an enabled switch. **+ Add Series**, **Edit**
-and **Delete** need `software.write`; every user with the `software` feature
-sees the list. Entries can also be imported over the API (create or replace
+and **Delete** need `software.write` and unrestricted inventory access.
+Anyone with the `software` feature can see the list. Entries can also be
+imported over the API (create or replace
 by platform and series, source `import`). An entry is how every platform
 gets a status; for OPNsense it overrides the built-in estimate, and for
 VMware ESXi and vCenter Server the built-in published date.
@@ -856,6 +860,9 @@ organization.
 
 Use `search`, `platform` and `source` as for the overview. `eol_status` takes the combined software and hardware status (`supported`, `ending`, `end_of_life`, `end_of_sale` or `unknown`). Omit the filters to export all tracked devices in scope.
 
+Refresh and all writes to advisories and end-of-life entries, including
+imports, require `software.write` and unrestricted inventory access.
+
 | Method | Path | Notes |
 |---|---|---|
 | `GET` | `/api/software/overview` | `summary` (`advisories` counts the whole catalogue, `field_notices` the field notices in it), `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, `advisories_total` (the catalogue's size before a search), recent `changes`, `settings` (no secrets), `advisory_coverage` (what checks each platform; see [Advisory coverage](#advisory-coverage)). Query `platform` and `source` (`inventory`, `meraki`, `cato`, `fmc`, `probe`) narrow `devices` only. `search` narrows `devices` (name, model, serial, site, organization, version, or the ID, a CVE or a bug ID of an advisory the device has an open alert for), `alerts` (those of the devices found) and `advisories` (those whose ID, title, CVE or bug ID it names, and those with an alert on a device found); see [Bug IDs and search](#bug-ids-and-search). A device of an application probe whose application reports a newer release has `update_available` (that version) |
@@ -953,7 +960,7 @@ After an update, a Meraki source that synced before reads `ok` with an empty
   availability (the Dashboard's per-network upgrade information) is not
   read yet.
 - Cisco PSIRT and GitHub (the monitored applications) are the only
-  advisory feeds. Advisories for Meraki, Cato, Juniper, Arista, Fortinet,
+  advisory feeds. Advisories for F5 BIG-IP, Meraki, Cato, Juniper, Arista, Fortinet,
   Palo Alto, Aruba, Netgear, Dell, Extreme, HPE Comware, Ruckus, Huawei, Ubiquiti,
   MikroTik, VyOS, Check Point, SonicWall, WatchGuard, Eaton, Vertiv, Raritan,
   Server Technology, Supermicro, TrueNAS, NetApp, QNAP, wireless controller,

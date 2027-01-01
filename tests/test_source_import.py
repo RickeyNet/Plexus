@@ -81,7 +81,7 @@ def test_a_source_never_collected_lists_nothing_and_cannot_import(api):  # noqa:
     assert refused.status_code == 409
 
 
-@pytest.mark.parametrize("provider", ["meraki", "cato", "fmc", "panorama", "appgate", "opnsense"])
+@pytest.mark.parametrize("provider", ["meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "bigip"])
 def test_every_provider_lists_its_devices_or_says_why_not(api, provider):  # noqa: F811
     found = _importable(api, _sample(api, provider))
     assert found["provider"] == provider and found["snapshot_id"]
@@ -98,6 +98,24 @@ def test_every_provider_lists_its_devices_or_says_why_not(api, provider):  # noq
 
 
 # ── Import ───────────────────────────────────────────────────────────────────
+
+
+def test_bigip_sample_links_only_selected_devices_and_keeps_existing_hosts(api):  # noqa: F811
+    ref = _sample(api, "bigip")
+    devices = _importable(api, ref)["devices"]
+    assert len(devices) == 2
+    key = devices[0]["key"]
+    result = _import(api, ref, device_keys=[key], new_group_name="Sample pair").json()
+    group = result["group"]["id"]
+    hosts = _hosts_by_ip(api, group)
+    assert list(hosts) == [devices[0]["ip"]]
+    host = hosts[devices[0]["ip"]]
+    assert host["effective_monitoring_mode"] == "source"
+    assert host["source_provider"] == "bigip" and host["source_device_id"] == key
+    assert _sample(api, "bigip") == ref
+    again = _import(api, ref, device_keys=[key], group_id=group).json()
+    assert again["counts"] == {"added": 0, "skipped": 1, "errors": 0}
+    assert _hosts_by_ip(api, group)[devices[0]["ip"]]["id"] == host["id"]
 
 
 def test_import_adds_new_devices_to_a_new_group_and_skips_existing_hosts(api):  # noqa: F811

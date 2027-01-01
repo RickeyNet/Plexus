@@ -1,6 +1,6 @@
 /**
  * Pure helpers for the steps that follow adding a map source (Meraki, Cato,
- * FMC, Panorama, Appgate, OPNsense, vSphere): check its credentials, run its first collection,
+ * FMC, Panorama, Appgate, OPNsense, vSphere, BIG-IP): check its credentials, run its first collection,
  * then optionally import the devices it found into the inventory with an
  * SNMP profile and a backup policy. The component (SourceSetupModal) only
  * renders what these return.
@@ -29,7 +29,7 @@ export function stepState(step: SetupStep, current: SetupStep): 'done' | 'curren
 }
 
 /**
- * The heading over a failed check of a source. A vSphere test says which of
+ * The heading over a failed check of a source. A vSphere or BIG-IP test says which of
  * three things failed (`reason`), and each needs another fix: the password on
  * the source, the certificate, or the account's role on the server.
  */
@@ -37,6 +37,10 @@ export function checkFailureTitle(check: { reason?: string } | null | undefined)
   if (check?.reason === 'password') return 'The user name or password was refused';
   if (check?.reason === 'certificate') return 'The server certificate is not trusted';
   if (check?.reason === 'permission') return 'The account cannot read the inventory';
+  if (check?.reason === 'identity') return 'A different appliance answered';
+  if (check?.reason === 'version') return 'Unsupported software version';
+  if (['address', 'connection', 'timeout', 'request', 'token_limit', 'sign_in_limit', 'rate_limit', 'changed']
+    .includes(check?.reason ?? '')) return 'The source check failed';
   return 'The credentials did not work';
 }
 
@@ -161,6 +165,7 @@ export interface CollectedCounts {
 export function collectedText(provider: string, summary: CollectedCounts): string {
   if (provider === 'vsphere')
     return `${plural(summary.hosts ?? 0, 'host')}, ${plural(summary.virtual_machines ?? 0, 'virtual machine')}`;
+  if (provider === 'bigip') return plural(summary.devices ?? 0, 'BIG-IP device');
   return `${summary.sites ?? 0} sites, ${summary.devices ?? 0} devices`;
 }
 

@@ -1,5 +1,7 @@
 import { createContext, useContext } from 'react';
 
+export const ADD_SOURCE_TITLE = 'Connect a source such as Meraki, Cato, F5 BIG-IP or a cloud account';
+
 export interface AddSourceApi {
   /** Whether this user may add a source; hide the action when false. */
   available: boolean;

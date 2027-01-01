@@ -240,7 +240,7 @@ export function BackupPolicyModal({ policy, onClose }: Props) {
               Select a credential…
             </option>
           )}
-          <option value={NO_CREDENTIAL}>None (API-backed devices only, such as OPNsense)</option>
+          <option value={NO_CREDENTIAL}>None (OPNsense and BIG-IP only)</option>
           {svcCreds.length > 0 ? (
             <>
               <optgroup label="My credentials">
@@ -272,9 +272,8 @@ export function BackupPolicyModal({ policy, onClose }: Props) {
           className="text-muted"
           style={{ fontSize: '0.85em', marginTop: '0.25rem' }}
         >
-          Devices backed up over SSH use this credential. An OPNsense firewall is
-          backed up over the API key of its OPNsense source and needs none; with
-          None, every SSH device of the group gets an error entry.
+          OPNsense and BIG-IP use their source login. With None, every SSH
+          device in the group gets an error entry.
         </p>
         {staleCred && (
           <p

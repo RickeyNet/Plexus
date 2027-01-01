@@ -276,6 +276,11 @@ Hosts: the create, update and bulk edit bodies take `tenant_id` (an unknown id i
 ### Source device import
 Admin only (and the `topology` and `inventory` features). See [After adding a source](meraki-topology.md#after-adding-a-source).
 
+For [F5 BIG-IP](f5-big-ip.md#api), use provider `bigip`. Import lists the
+appliance and peers by management address. New devices use `icmp_only`
+with monitoring mode `source`. Backups use the appliance's own source
+login, not a credential supplied during import.
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET    | `/api/sources/{org_ref}/importable-devices` | The devices of the source's latest collection that have a usable management address: `devices` (each `key` (node id), `name`, `ip`, `model`, `serial`, `kind`, `site`, `platform`, `device_type` it would get, `capabilities` `{snmp_polling, config_backup}`, `existing` (the inventory host it already is, by address or by the collection's match, or null; includes `effective_monitoring_mode` for Cato Sockets)), `reason` (why the list is empty, else `""`), `provider`, `provider_note`, `snapshot_id`, `collected_at`, `suggested_group_name`, `max_devices`, `monitoring_enabled`. One device per address, sorted by name |
@@ -519,7 +524,7 @@ Read-only show commands on inventory devices. See [command-runner.md](command-ru
 | GET    | `/api/command-runs/{id}/compare/{other_id}/hosts/{host_id}` | `diffs` of one inventory device: `command`, `diff` (unified), `added`, `removed`; `secrets_masked` |
 
 ### Integration availability mutes
-Mutes of the entities the integrations collect (Meraki, Cato, FMC, Panorama, Appgate, OPNsense, AWS, Azure, GCP). A muted entity is left off the Dashboard and raises no alert. See [meraki-topology.md](meraki-topology.md#muting).
+Mutes of the entities the integrations collect (Meraki, Cato, FMC, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, AWS, Azure, GCP). A muted entity is left off the Dashboard and raises no alert. See [meraki-topology.md](meraki-topology.md#muting).
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -544,6 +549,12 @@ Which two alerts share one incident under a title you choose ([monitoring.md](mo
 
 ### Integration entity metrics and SLA
 Latency, jitter and loss reported by an integration for an entity (OPNsense gateways: dpinger RTT, RTT deviation as jitter, loss), and SLA targets of integration entities. See [sla-monitoring.md](sla-monitoring.md#targets-on-integrations).
+
+For `provider=bigip`, the metrics response also includes `values` for
+[appliance health](f5-big-ip.md#appliance-health) (`entity_type=device`)
+or current connections (`entity_type=service`) where measured. Service
+traffic rates use successive counter readings. Only uptime is available
+for integration SLA targets.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -732,11 +743,11 @@ A named set of inventory hosts, interfaces and probes with a status, an availabi
 | POST   | `/api/monitoring/services/evaluate` | Admin. Evaluates the status and SLA of every service now: `{"services": n, "evaluated_at"}` |
 
 ### Certificate inventory
-The TLS certificates of inventory hosts (read by a scheduled TLS handshake on the configured ports), manual entries, and the OPNsense certificates the topology availability tracker follows (read only). Reads need the `monitoring` feature; check now and manual entries need `monitoring.write` and are audited (`monitoring` / `certificate.*`); settings and overrides are admin only. A certificate follows its inventory host's object scope; one with no host is for unrestricted callers only (`404` otherwise). See [certificate-monitoring.md](certificate-monitoring.md).
+The TLS certificates of inventory hosts (read by a scheduled TLS handshake on the configured ports), manual entries, and the OPNsense and F5 BIG-IP certificates the topology availability tracker follows (read only). Reads need the `monitoring` feature; check now and manual entries need `monitoring.write` and are audited (`monitoring` / `certificate.*`); settings and overrides are admin only. A certificate follows its inventory host's object scope; one with no host is for unrestricted callers only (`404` otherwise). See [certificate-monitoring.md](certificate-monitoring.md).
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET    | `/api/monitoring/certificates` | `host_id` (optional: one host's). `{"certificates": [...], "warning_days", "critical_days", "enabled"}`, fewest days left first (no end date last). Each has `key` (`scan:<id>`, `manual:<id>`, `opnsense:<source>:<entity>`), `id` (null for OPNsense), `source` (`scan`, `manual`, `opnsense`), `host_id`, `hostname`, `ip_address`, `port`, `name`, `location`, `notes`, `status` (`ok`, `missing`: no longer served, `manual`, `tracked`), `detail`, `subject`, `common_name`, `issuer`, `issuer_common_name`, `sans` (`DNS:` / `IP:` entries), `serial` (hex), `signature_algorithm`, `signature_hash`, `key_type`, `key_bits`, `not_before`, `not_after`, `days_left`, `tier` (`valid`, `expiring`, `critical`, `expired`, `unknown`), `fingerprint_sha256`, `trusted` (null when not checked), `self_signed`, `name_matches`, `weak` (findings), `covered_by` (`probe '<name>'` or `OPNsense` when that already alerts on the expiry), `first_seen_at`, `last_seen_at`, `last_checked_at`, `changed_at`, `created_by`, `read_only` |
+| GET    | `/api/monitoring/certificates` | `host_id` (optional: one host's). `{"certificates": [...], "warning_days", "critical_days", "enabled"}`, fewest days left first (no end date last). Each has `key` (`scan:<id>`, `manual:<id>`, `opnsense:<source>:<entity>`, `bigip:<source>:<entity>`), `id` (null for tracked entries), `source` (`scan`, `manual`, `opnsense`, `bigip`), `host_id`, `hostname`, `ip_address`, `port`, `name`, `location`, `notes`, `status` (`ok`, `missing`: no longer served, `manual`, `tracked`), `detail`, `subject`, `common_name`, `issuer`, `issuer_common_name`, `sans` (`DNS:` / `IP:` entries), `serial` (hex), `signature_algorithm`, `signature_hash`, `key_type`, `key_bits`, `not_before`, `not_after`, `days_left`, `tier` (`valid`, `expiring`, `critical`, `expired`, `unknown`), `fingerprint_sha256`, `trusted` (null when not checked), `self_signed`, `name_matches`, `weak` (findings), `covered_by` (`probe '<name>'` or `OPNsense` when that already alerts on the expiry), `first_seen_at`, `last_seen_at`, `last_checked_at`, `changed_at`, `created_by`, `read_only` |
 | GET    | `/api/monitoring/certificates/{id}` | One certificate plus `chain` (the certificates the device sent, leaf first: `subject`, `issuer`, `not_after`, `fingerprint_sha256`, `key_type`, `key_bits`, `signature_algorithm`, `self_signed`, `is_ca`), `changes` (replacements newest first, at most 10: `changed_at`, `old_fingerprint`, `new_fingerprint`, `old_not_after`, `new_not_after`, `old_issuer`, `new_issuer`) and `schedule` (`next_scan_at`, `last_scan_at`, `last_result`; null without a host) |
 | POST   | `/api/monitoring/certificates/hosts/{host_id}/check` | `monitoring.write`, the host readable. Checks the host now: `{"host_id", "skipped", "ports": [{"port", "status" (`ok`, `missing`, `none`), "detail"}]}`; `skipped` says why a host was not contacted (opted out, address awaiting confirmation, refused by the outbound address check) |
 | POST   | `/api/monitoring/certificates` | `monitoring.write`. A manual entry from `name` (1 to 120), `not_after` (ISO date or time), `host_id` (optional, must be writable), `location`, `common_name`, `issuer` (up to 500), `notes` (up to 2000). Every field but `notes` is one line (no line break or other control character). `201` with the entry; `400` for an invalid or unknown field or host |

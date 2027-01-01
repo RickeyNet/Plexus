@@ -17,6 +17,13 @@ cannot be turned into addresses is kept in a rule's ``unresolved`` list.
 
 Optional keys, set only by the integration that has the data:
 
+``virtual_addresses`` (a BIG-IP)
+    The networks the device answers for without having them on an
+    interface (the destinations of its virtual servers). An address in one
+    is placed on the device, and a neighbor that delivers a flow for it on
+    a network they share hands the flow to the device
+    (``Tracer._virtual_holder``), which decides it.
+
 ``split_tunnel`` (the Cato Cloud node)
     The account's Split Tunnel policy, which decides what a remote user's
     Client sends into the tunnel: a list with one entry per enabled rule, in
@@ -240,6 +247,7 @@ def rule(
     conditions: list[dict] | None = None,
     exceptions: list[dict] | None = None,
     opaque: bool = False,
+    translated_by: str = "",
 ) -> dict[str, Any]:
     """A rule. ``established`` (a TCP access list entry) matches only
     packets of a connection already open: the replies, never a request.
@@ -271,7 +279,12 @@ def rule(
     whatever its ``action`` says (it hands it to a rule set that is not
     read, or to another routing instance), and ``unresolved`` says why. An
     ``unresolved`` entry of any other rule is something the rule matches on,
-    so the rules after it count where it does not apply."""
+    so the rules after it count where it does not apply.
+
+    ``translated_by`` (the ``name`` of a destination NAT entry of the same
+    block): the rule stands for what that entry lets through, and matches
+    only a flow the entry translated at this device (a BIG-IP virtual
+    server: a flow sent straight to the pool member is not its traffic)."""
     extra: dict[str, Any] = {}
     if dst_names:
         extra["dst_names"] = list(dst_names)
@@ -289,6 +302,8 @@ def rule(
         extra["exceptions"] = list(exceptions)
     if opaque:
         extra["opaque"] = True
+    if translated_by:
+        extra["translated_by"] = translated_by
     return {
         "index": index,
         "name": name,

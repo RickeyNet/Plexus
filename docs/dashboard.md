@@ -15,8 +15,9 @@ build your own dashboards with metric charts.
   access points that need a location (a **Needs attention** row) need
   `floor-plan`.
 - Most panels show data only after devices are polled. Polling is on by
-  default on a new install. Each poll pings every inventory device, with no
-  SNMP profile or credential needed. SNMP adds CPU, memory and interfaces.
+  default on a new install. Devices in **From topology source** mode, including
+  new BIG-IP imports, get their status from collection. Polling modes use
+  ping without a credential. SNMP adds CPU, memory and interfaces.
   SSH, with a service credential, adds VPN tunnels and routes. See
   [Monitoring](monitoring.md) for how polling is set up.
 
@@ -86,7 +87,7 @@ In the new interface, on a screen wider than 900 pixels, some panels sit side by
 | **Needs attention** / **All clear** | Every current problem, critical first. Each row counts what is wrong (the count opens the panel or page with the list), names the first few affected things, each a link to its own detail (a device to its device page, an interface to its detail on the device page, an alert to its alert page, a site, uplink or tunnel to its view under **Availability & SLA > Integrations**), and says on one line why the first is listed: the device's worst reason (what was measured, against what, since when, what raised it), "Last poll failed", "CPU 97% (critical from 90%)", the backup error, what the integration reports and since when. For devices that are down it names the cause first, with the number of devices behind it. Its device, interface and integration rows are repeated as **Right now** on **Monitoring > Alerts** | Device polls, open alerts, latest backups, topology sources, integration availability, AP Planner access points |
 | **Active Alerts** | The newest 20 open monitoring alerts: the device opens its device page and the message its alert detail page, with **Acknowledge** for users who may change monitoring, and **View all N in Monitoring → Alerts** when there are more (N counts every unacknowledged alert), then up to 20 sites, devices, uplinks or tunnels down or degraded on integrations, each opening its view under **Monitoring > Availability & SLA > Integrations** (state, why, history, alerts) | Unacknowledged alerts, integration availability |
 | **Get started with Plexus** | A setup checklist, until every step it shows is done | Sources, hosts, the polling setting, devices with SNMP data, SNMP profiles, the service credential, backup policies, notification channels |
-| **Integrations** | One card per connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source | Topology sources and their availability counts |
+| **Integrations** | One card per connected source, including [F5 BIG-IP](f5-big-ip.md). Disabled and demo sources are excluded. | Topology sources and their availability counts |
 | **Checks** | One tile per kind of check you have: services down or degraded, probes down, path tests failing (unreached or error), devices breaching their SLA, and devices with open software advisories (with how many are critical or high). Each count opens its page | Service, probe and path test states, SLA evaluations, software advisory alerts |
 | **Network Health** | **Healthy now**: the percentage of polled devices whose stored health is healthy (not warning, critical, unreachable or down), with how many of how many. The line shows, over the selected time range in 30 equal stretches, the share of device time that was healthy. Devices with no stored health history yet are counted apart, and time before the first stored change is left off the line rather than drawn as 0%. Only the devices you may read are counted. Needs Monitoring access | [Stored health history](monitoring.md#health-reasons) |
 | **Site Health** | One row per site, worst first, with devices that have no site together as **No site**: **Healthy now** (percentage of the devices with stored health), the share of device time that was healthy over the selected time range as a small trend line, and **Flagged devices**, the number that are warning, critical, unreachable or down now. The number opens those devices, worst first, each with its state and why it took that state (the reason stored when it changed; the device page has the current reasons). Only the devices you may read are counted and listed. Needs Monitoring access | [Stored health history](monitoring.md#health-reasons) |
@@ -165,7 +166,7 @@ offers a button for the next longer range.
    down or degraded site, device, uplink or tunnel opens the mute dialog. See
    [Muting](meraki-topology.md#muting).
 6. **Connect a source.** Administrators can use **Add source** in the
-   header to connect Meraki, Cato, a firewall manager or a cloud account.
+   header to connect a source such as Meraki, Cato, F5 BIG-IP or a cloud account.
 
 ## What the results mean
 
