@@ -9,30 +9,26 @@ server (``routes.db.hyperv.domain_reports``) and every bound machine
 state (``up`` / ``degraded`` / ``down`` / ``unknown``) and the words that
 explain it. ``netcontrol.integrations.availability.extract_entity_states``
 turns the records into the entities the shared tracker follows: state
-changes, outage history, uptime, SLA targets and alerts work as for a
-vSphere source, under the rules of
-``netcontrol.integrations.vsphere.availability``.
+changes, outage history, uptime, SLA targets and alerts use the same
+tracker as a vSphere source, with Hyper-V's own state rules.
 
 ``down`` is an outage: it counts against uptime and raises an alert.
 ``unknown`` is time nothing is known about: it counts neither for nor
 against uptime, raises no alert and closes none. So:
 
-- **Something a person did on purpose is no outage.** A virtual machine
-  that is off, saved or paused, and a server that is paused in its failover
-  cluster (drained for maintenance) are ``unknown``.
+- **Off is an outage.** Hyper-V does not say why a machine is off. A
+  saved machine, a paused machine without failed health and a server
+  paused in its failover cluster are ``unknown``.
 - **Silence is not an outage.** A server whose report is older than
   ``VIRTUALIZATION_STALE_SECONDS`` is ``unknown``, and so is every machine
   it holds: an agent that stopped says nothing about Hyper-V. The server is
   ``down`` only when another node of its failover cluster, in a current
   report, says that node is down while no node says it is up.
-- **A value that was not read is never a state.** A provider that could not
-  be read, a list of machines that failed or was cut before the machine, a
-  machine its server no longer lists (until the sync has counted it gone)
-  and a machine an older agent gives no health for are ``unknown`` or keep
-  the state their other values give, never ``down``.
+- **A missing machine is not off.** If the provider read fails or the
+  server does not list a machine exactly once, its state is ``unknown``.
+  Without a health reading the reported power state still applies.
 
-A machine is ``down`` when it runs, or was paused by Hyper-V, and Hyper-V
-reports its health as failed: it was meant to run and cannot.
+A running or paused machine is also ``down`` when Hyper-V reports failed health.
 ``degraded`` is a running machine with degraded health, a reporting server
 its cluster has down or with a virtual switch that is not healthy, and a
 cluster with a node down; it counts as available. A cluster is ``down``
@@ -286,8 +282,10 @@ def vm_state(vm: dict[str, Any], holder: dict[str, Any] | None) -> tuple[str, st
     if state == "paused":
         # Hyper-V pauses a machine itself when it cannot go on (its storage is full or gone).
         return ("down", "paused, failed health") if health == "failed" else ("unknown", "paused")
-    if state in ("off", "saved"):
-        return "unknown", state
+    if state == "off":
+        return "down", "off"
+    if state == "saved":
+        return "unknown", "saved"
     return "unknown", "changing state"
 
 

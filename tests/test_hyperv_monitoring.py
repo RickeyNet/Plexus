@@ -13,8 +13,8 @@ changed by the test where it says so; no server is asked.
   * the picture  - one inventory from every server's own report: a report
                    that grew old, a read that failed, a machine that moved,
                    a machine that is gone, a server without the role
-  * tracking     - a machine switched off on purpose is no outage; a failed
-                   machine is one, with its alert, recovery and uptime; a
+  * tracking     - outages of switched-off and failed machines, with
+                   their alerts, recoveries and uptime; a
                    server its cluster has down; a silent server; a restart;
                    a revoked agent; an uptime SLA target
   * each value   - CPU and memory of a server, its running machines and the
@@ -209,9 +209,9 @@ _HOLDER = {"fresh": True, "role": "ok", "machines": []}
         ({"state": "running", "health": "failed"}, ("down", "running, failed health")),
         # Being moved changes nothing.
         ({"state": "running", "health": "ok", "migrating": True}, ("up", "running")),
-        # Someone switched it off, saved it or paused it: no outage, whatever its health.
-        ({"state": "off", "health": "ok"}, ("unknown", "off")),
-        ({"state": "off", "health": "failed"}, ("unknown", "off")),
+        # An explicit off report is an outage regardless of health.
+        ({"state": "off", "health": "ok"}, ("down", "off")),
+        ({"state": "off", "health": "failed"}, ("down", "off")),
         ({"state": "saved", "health": "ok"}, ("unknown", "saved")),
         ({"state": "paused", "health": "ok"}, ("unknown", "paused")),
         ({"state": "paused"}, ("unknown", "paused")),
@@ -322,7 +322,7 @@ def test_the_sample_servers_are_tracked_as_servers_a_cluster_and_machines():
         CLUSTER_ID: ("service", "up", "2 of 2 nodes up"),
         WEB: ("device", "up", "running"),
         DB: ("device", "up", "running"),
-        FILES: ("device", "unknown", "off"),
+        FILES: ("device", "down", "off"),
         BUILD: ("device", "up", "running"),
     }
     host, vm = found[f"host:{N1}"], found[WEB]
@@ -339,7 +339,7 @@ def test_the_sample_servers_are_tracked_as_servers_a_cluster_and_machines():
 def test_the_tracker_reads_the_inventory_as_its_entities():
     snapshot = monitor.snapshot_of(_inventory())
     entities = {e.entity_id: e for e in extract_entity_states("hyperv", ORG, snapshot)}
-    assert len(entities) == 8 and entities[FILES].state == "unknown" and entities[f"host:{N1}"].host_id == N1
+    assert len(entities) == 8 and entities[FILES].state == "down" and entities[f"host:{N1}"].host_id == N1
     assert all(e.provider == "hyperv" and e.org_ref == ORG for e in entities.values())
     # The inventory holds everything that is still followed: what it lacks is gone.
     assert "device" in clean_entity_types("hyperv", snapshot) and "service" in clean_entity_types("hyperv", snapshot)
@@ -662,24 +662,36 @@ async def test_the_stored_reports_become_one_inventory():
     assert (by_id[lab]["cluster_uid"], by_id[lab]["cluster"]) == ("", "")
 
 
-async def test_a_machine_someone_switched_off_is_no_outage(notices):
+async def test_a_machine_reported_off_then_running_has_one_outage(notices):
     servers = await _domain()
     one = servers[sample.NODE_1]
     first = await monitor.record(now=T0)
     assert first["tracked"] == 8 and first["alerts"] == [] and notices == []
     stored = await _stored()
     assert stored[f"host:{one[0]}"]["host_id"] == one[0] and stored[WEB]["host_id"] is None
-    assert (stored[FILES]["state"], stored[FILES]["raw_status"]) == ("unknown", "off")
+    assert (stored[FILES]["state"], stored[FILES]["raw_status"]) == ("down", "off")
 
     await _reported(one[2], _changed(sample.NODE_1, sample.WEB, state="off", cpu_percent=None, memory_assigned_mb=None))
     second = await monitor.record([one[0]], now=T1)
     changed = {t["entity_id"]: (t["old_state"], t["new_state"]) for t in second["transitions"]}
-    assert changed == {WEB: ("up", "unknown")}
-    assert second["alerts"] == [] and second["alerted"] == 0 and notices == []
+    assert changed == {WEB: ("up", "down")}
+    assert _raised(notices) == [_key(WEB)]
     stored = await _stored()
-    assert (stored[WEB]["state"], stored[WEB]["raw_status"], stored[WEB]["alert_state"]) == ("unknown", "off", "")
+    assert (stored[WEB]["state"], stored[WEB]["raw_status"], stored[WEB]["alert_state"]) == ("down", "off", "down")
 
-    # Saved or paused by a person: the same.
+    await _reported(one[2], sample.report(sample.NODE_1))
+    third = await monitor.record([one[0]], now=T2)
+    assert [t["entity_id"] for t in third["recoveries"]] == [WEB]
+    summary = await db.get_topology_availability_summary("hyperv", ORG, "device", 2, now=T2)
+    row = next(e for e in summary["entities"] if e["entity_id"] == WEB)
+    assert row["down_seconds"] == 86400 and row["outage_count"] == 1 and row["uptime_pct"] == pytest.approx(50.0)
+    outages = await db.get_topology_outages("hyperv", ORG, "device", WEB, days=2, now=T2)
+    assert [(o["started_at"], o["ended_at"], o["duration_seconds"]) for o in outages] == [(T1, T2, 86400)]
+
+
+async def test_saved_or_paused_time_is_not_an_outage(notices):
+    one = (await _domain())[sample.NODE_1]
+    await monitor.record(now=T0)
     for state in ("saved", "paused"):
         await _reported(one[2], _changed(sample.NODE_1, sample.WEB, state=state))
         again = await monitor.record([one[0]], now=T1)
@@ -691,7 +703,7 @@ async def test_a_machine_someone_switched_off_is_no_outage(notices):
     assert third["recoveries"] == [] and notices == []
     summary = await db.get_topology_availability_summary("hyperv", ORG, "device", 2, now=T2)
     row = next(e for e in summary["entities"] if e["entity_id"] == WEB)
-    # Up the first day; the day it was off counts neither way.
+    # Up the first day; the day it was saved or paused counts neither way.
     assert row["down_seconds"] == 0 and row["outage_count"] == 0 and row["uptime_pct"] == pytest.approx(100.0)
     assert await db.get_topology_outages("hyperv", ORG, "device", WEB, days=2, now=T2) == []
 
@@ -744,10 +756,10 @@ async def test_switching_a_failed_machine_off_does_not_close_its_alert(notices):
     await monitor.record([one[0]], now=T1)
     assert (await _stored())[WEB]["alert_state"] == "down"
 
-    # Unknown closes nothing: the outage is not known to be over.
+    # A change of reason while still down does not split the outage.
     await _reported(one[2], _changed(sample.NODE_1, sample.WEB, state="off", health="failed"))
     result = await monitor.record([one[0]], now=T2)
-    assert result["recoveries"] == [] and (await _stored())[WEB]["state"] == "unknown"
+    assert result["transitions"] == [] and result["recoveries"] == [] and (await _stored())[WEB]["state"] == "down"
     assert [kind for kind, _ in notices] == ["raised"]
 
 
@@ -876,7 +888,7 @@ async def test_a_revoked_agent_is_no_longer_followed_and_its_alerts_close(notice
     assert [event["dedup_key"] for kind, event in notices if kind == "resolved"] == []
 
 
-async def test_an_uptime_sla_target_counts_outages_and_not_switched_off_time(notices):
+async def test_an_uptime_sla_target_counts_switched_off_time_as_down(notices):
     servers = await _domain()
     one, lab = servers[sample.NODE_1], servers[sample.LAB]
     await monitor.record(now="2026-01-01 00:00:00")
@@ -895,18 +907,20 @@ async def test_an_uptime_sla_target_counts_outages_and_not_switched_off_time(not
         by_id = {r["entity_id"]: r for r in rows}
         # Up one day, down one.
         assert by_id[WEB]["status"] == "breach" and by_id[WEB]["value"] == pytest.approx(50.0)
-        # Running one day, switched off the next: only the running day counts.
-        assert by_id[BUILD]["status"] == "met" and by_id[BUILD]["value"] == pytest.approx(100.0)
+        # Running one day, switched off the next.
+        assert by_id[BUILD]["status"] == "breach" and by_id[BUILD]["value"] == pytest.approx(50.0)
         assert by_id[f"host:{one[0]}"]["status"] == "met" and by_id[DB]["status"] == "met"
-        # Off the whole window: nothing to judge.
-        assert by_id[FILES]["status"] == "no_data"
+        # Already off at the first report.
+        assert by_id[FILES]["status"] == "breach" and by_id[FILES]["value"] == pytest.approx(0.0)
 
         alerts = [event for kind, event in notices if kind == "raised" and event["alert_type"] == "sla_breach"]
-        assert [e["dedup_key"] for e in alerts] == [f"sla:topo:{target}:hyperv:{ORG}:device:{WEB}"]
-        assert alerts[0]["severity"] == "critical" and "Machine uptime" in alerts[0]["message"]
+        assert {e["dedup_key"] for e in alerts} == {
+            f"sla:topo:{target}:hyperv:{ORG}:device:{uid}" for uid in (WEB, BUILD, FILES)
+        }
+        assert all(e["severity"] == "critical" and "Machine uptime" in e["message"] for e in alerts)
         # Unchanged status: no second alert.
         await monitoring_routes.run_sla_cycle(datetime(2026, 1, 3, 1, tzinfo=UTC))
-        assert len([e for kind, e in notices if kind == "raised" and e["alert_type"] == "sla_breach"]) == 1
+        assert len([e for kind, e in notices if kind == "raised" and e["alert_type"] == "sla_breach"]) == 3
     finally:
         await db.delete_sla_target(target)
 

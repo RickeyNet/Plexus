@@ -81,8 +81,9 @@ page with its health, so you need not look it up under Monitoring:
 - **State** is **Up**, **Degraded**, **Down** or **Unknown**, as worked out
   under [Availability of a vSphere source](#availability-of-a-vsphere-source)
   and [Availability of Hyper-V servers](#availability-of-hyper-v-servers).
-  Hover over it for the source's own words. Unknown is not an outage: a
-  machine someone switched off is unknown, and its **Status** says offline.
+  Hover over it for the source's own words. A powered-off machine has
+  **Status** offline in both systems. Its availability **State** is **Down**
+  for Hyper-V and **Unknown** for vSphere.
 - **Load** is what the last collection or report read. A value that was not
   read shows **Not read**, never 0. It turns amber from 75% and red from
   90% of CPU, memory or storage.
@@ -586,7 +587,8 @@ server:
 | Virtual machine running | Up; degraded while Hyper-V gives its health as degraded |
 | Virtual machine running whose health Hyper-V gives as failed | Down |
 | Virtual machine paused whose health Hyper-V gives as failed (Hyper-V pauses a machine that cannot go on, for example when its storage is full) | Down |
-| Virtual machine off, saved or paused | Unknown |
+| Virtual machine off | Down |
+| Virtual machine saved, or paused without failed health | Unknown |
 | Virtual machine starting, stopping or saving | Unknown |
 | Virtual machine whose server has no current report, could not read its machines, or does not list it | Unknown |
 | Failover cluster with every node up, or with nodes paused or joining and at least one up | Up |
@@ -594,11 +596,15 @@ server:
 | Failover cluster with no node up and at least one down | Down |
 | Failover cluster none of whose servers has a current report that read it, or whose reports disagree about every node | Unknown |
 
+**Off counts as downtime.** When the server reports a machine as off and
+then running again in good health, **History** shows one outage with its
+start and end times. Repeated off reports do not restart the outage.
+Hyper-V does not say why the machine is off, so planned shutdowns also
+count against uptime and SLA targets.
+
 **Unknown is not an outage.** Time in the unknown state counts neither for
-nor against uptime, raises no alert and closes none. So a machine someone
-switched off, saved or paused and a node drained for maintenance cost no
-uptime and breach no SLA target; an entity that was unknown for the whole
-SLA window shows **No data**.
+nor against uptime, raises no alert and closes none. An entity that was
+unknown for the whole SLA window shows **No data**.
 
 **An agent that stops makes nothing look down.** A server whose report is
 older than 15 minutes (three reports) turns unknown together with the
@@ -622,10 +628,8 @@ Gaps, where Windows does not give what vSphere does:
   server on its own that goes down only stops reporting, which is unknown;
   its inventory host's own monitoring (ping, SNMP, the agent heartbeat) is
   what alerts. A failover cluster whose nodes all stop is unknown, not down.
-- **A failed machine that is off looks like one switched off.** Hyper-V
-  gives no reason why a machine is off, so a machine that went off because
-  its files were lost is unknown, not down. A machine Hyper-V paused is told
-  from one a person paused only by its health.
+- Only the health reading distinguishes a machine Hyper-V paused because
+  it failed from one a person paused.
 - An agent older than this feature sends no health: a running machine is
   then up, never down or degraded. Update the agent (version 0.7.0).
 - Virtual switches are not tracked on their own (a switch that is not

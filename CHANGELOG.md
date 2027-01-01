@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: [Hyper-V virtual machines](docs/virtualization.md#availability-of-hyper-v-servers) reported as off now count as down instead of unknown. **History** shows when the outage began and ended. Planned shutdowns count against uptime and SLA targets too.
 - Fixed: [Hyper-V virtual machines](docs/virtualization.md#a-cluster-whose-nodes-all-report) now follow their new server when it lists them in a fresh, complete report and the old server has not reported for more than 15 minutes. Previously, the old cluster and status could stay on the record until an administrator revoked the old server's agent.
 - Fixed: [Path tracing in exported HTML maps](docs/path-trace.md#tracing-inside-the-html-export) starts offline again. Previously, the tracer tried to load vSphere software tracking code missing from the export.
 - Fixed: [vSphere and Hyper-V alert rules](docs/monitoring.md#vsphere-rule-metrics) keep their count of consecutive readings and the time a condition has held when Plexus restarts or another server takes over.
