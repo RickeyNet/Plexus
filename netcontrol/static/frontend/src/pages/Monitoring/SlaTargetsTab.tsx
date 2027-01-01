@@ -166,6 +166,7 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
     target && !target.provider && target.host_id != null ? String(target.host_id) : '',
   );
   const [provider, setProvider] = useState(target?.provider ?? '');
+  const uptimeOnly = scope === 'integration' && provider === 'cisco_aci';
   const [entityType, setEntityType] = useState(target?.entity_type ?? '');
   const [providerError, setProviderError] = useState('');
   const [nameError, setNameError] = useState('');
@@ -239,7 +240,7 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
         </div>
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-metric`}>Metric</label>
-          <select id={`${formId}-metric`} className="form-select" value={metric} onChange={(e) => setMetric(e.target.value)}>
+          <select id={`${formId}-metric`} className="form-select" disabled={uptimeOnly} value={metric} onChange={(e) => setMetric(e.target.value)}>
             <option value="uptime">Uptime %</option>
             <option value="latency">Latency (ms)</option>
             <option value="jitter">Jitter (ms)</option>
@@ -278,7 +279,10 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
         </div>
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-scope`}>Scope</label>
-          <select id={`${formId}-scope`} className="form-select" value={scope} onChange={(e) => setScope(e.target.value as TargetScope)}>
+          <select id={`${formId}-scope`} className="form-select" value={scope} onChange={(e) => {
+            setScope(e.target.value as TargetScope);
+            if (e.target.value === 'integration' && provider === 'cisco_aci') setMetric('uptime');
+          }}>
             <option value="global">Global (all devices)</option>
             <option value="group">Group</option>
             <option value="host">Device</option>
@@ -295,6 +299,7 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
                 value={provider}
                 onChange={(e) => {
                   setProvider(e.target.value);
+                  if (e.target.value === 'cisco_aci') setMetric('uptime');
                   setProviderError('');
                   if (!targetEntityTypes(e.target.value)[entityType]) setEntityType('');
                 }}

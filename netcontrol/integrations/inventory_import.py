@@ -85,7 +85,7 @@ PROVIDER_NOTES: dict[str, str] = {
     ),
     "cisco_aci": (
         "Only controllers, leaves and spines with a unique fabric address can be imported. This address may not "
-        "be reachable outside the fabric. New hosts use source monitoring; ACI status is currently unknown."
+        "be reachable outside the fabric. New hosts use the state reported by APIC."
     ),
     "opnsense": (
         "OPNsense firewalls are polled over SNMP through the generic path once an SNMP profile is assigned. "

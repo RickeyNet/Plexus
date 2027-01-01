@@ -61,10 +61,49 @@ from Monitoring. Use **Collect Now** to refresh Monitoring and the device
 list before importing again. **Delete** removes the login and collection history;
 imported inventory hosts remain.
 
+## Availability and SLA
+
+Open **Monitoring > Availability & SLA > Integrations** and select **Cisco
+ACI**. Each collection updates device and connection states, outage history
+and uptime. An observed change to degraded or down can raise an alert even
+before you import the device. A return to up clears it.
+
+| Item | Evidence from APIC |
+|---|---|
+| Controller | In-service active or standby member. Impaired fitness degrades an available member. Down requires at least two distinct controllers reporting it unavailable and no conflicting report. |
+| Leaf or spine | Fabric membership and system state. Discovery and firmware downloads are degraded. Conflicting up and down reports are unknown. |
+| Fabric link | Both enabled physical ports, link state and wiring issues. A port down takes precedence over a wiring warning. Parallel links have separate histories. |
+| External port | A routed or bridged attachment resolved to a single physical port. A protected pair or port channel alone cannot prove connectivity. |
+| Tunnel or routing neighbor | Tunnel interface state, BGP session or OSPF adjacency. BGP **active** is still connecting. OSPF **two-way** can be normal and is treated as unknown. |
+
+Choose **Integration > Cisco ACI** in [SLA targets](sla-monitoring.md#targets-on-integrations)
+for an uptime target. Degraded time counts as available. Planned shutdowns,
+maintenance and missed observations count as unknown and are excluded.
+A failed APIC collection leaves the last map in place, records unknown time
+and neither opens nor clears outage alerts. **Test Login** does not update
+monitoring. If collection stops altogether, there is no independent expiry timer.
+
+## Health scores
+
+Select **Health scores** in the integration view to see measurements for the
+fabric, tenants and application endpoint groups. The account needs access to
+`fabricHealthTotal` and `healthInst`. Scores range from 0 to 100. A zero is
+a real score; a missing or invalid reading leaves a gap. Daily summaries
+outlive raw samples according to SLA retention. These objects have no
+reachability reading, so their availability is unknown and they have no SLA.
+
+In **Monitoring > Configure > Rules**, create a metric rule and choose a
+Cisco ACI health score. For example, set **Cisco ACI tenant health score**
+to `< 80` without a device or group scope. Each tenant alerts separately.
+Missing scores cannot clear this threshold alert. The next qualifying
+healthy score clears it.
+
 ## Limits
 
-No APIC release has been qualified on a live fabric. Device status remains
-unknown. The reported builds are inventory details only. See
+No APIC release has been qualified on a live fabric. An external port or
+neighbor does not establish end-to-end reachability. APIC supplies no
+latency, jitter or loss readings in this collection. The reported builds
+are inventory details only. See
 [vendor monitoring coverage](vendor-monitoring-coverage.md) for the
 availability, SLA and software tracking gaps.
 

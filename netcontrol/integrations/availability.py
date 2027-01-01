@@ -79,6 +79,7 @@ ENTITY_TYPES = (
     "link",
     "service",
     "certificate",
+    "health",
 )
 CLOUD_PROVIDERS = ("aws", "azure", "gcp")
 VSPHERE_PROVIDER = "vsphere"
@@ -312,6 +313,8 @@ def _edge_detail(edge: dict) -> str:
 
 def _edge_type(provider: str, edge: dict) -> str:
     kind = _text(edge.get("kind"))
+    if provider == "cisco_aci" and kind == "fabric":
+        return "link"
     if provider in CLOUD_PROVIDERS:
         if kind == "vpn":
             return "vpn_connection"
@@ -329,6 +332,8 @@ def _edge_type(provider: str, edge: dict) -> str:
 
 def edge_entity_id(provider: str, edge: dict) -> str:
     """Edge ids are positional ("e12"); the ends and label are not."""
+    if provider == "cisco_aci":
+        return _text(edge.get("id"))  # APIC DN identifies parallel links independently.
     tag = _edge_label(provider, edge) or _text(edge.get("a_port")) or _text(edge.get("b_port"))
     return f"{_text(edge.get('kind'))}:{_text(edge.get('a'))}>{_text(edge.get('b'))}" + (f":{tag}" if tag else "")
 
@@ -396,8 +401,8 @@ def clean_entity_types(provider: str, snapshot: dict | None) -> frozenset[str]:
       longer enrolled or has no role any more, and a machine the sync has
       counted gone, are absent from it.
     """
-    # A narrower Manager account can silently omit devices or paths.
-    if not snapshot or _text(provider).lower() == "cisco_sdwan":
+    # A narrower Manager or APIC account can silently omit devices or paths.
+    if not snapshot or _text(provider).lower() in ("cisco_sdwan", "cisco_aci"):
         return frozenset()
     if _text(provider).lower() == HYPERV_PROVIDER:
         return frozenset(ENTITY_TYPES) if isinstance(snapshot.get(_HYPERV_INVENTORY_KEY), dict) else frozenset()
@@ -630,6 +635,8 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
 
     for node_id, node in nodes.items():
         kind = _text(node.get("kind"))
+        if provider == "cisco_aci" and node.get("role") not in ("controller", "leaf", "spine"):
+            continue
         if not node_id or kind in _SKIPPED_NODE_KINDS:
             continue
         if kind == "cloud" and provider not in CLOUD_PROVIDERS:
@@ -646,7 +653,7 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
                 entity_id=node_id,
                 name=_text(node.get("label")) or node_id,
                 state=node_state(raw),
-                raw_status=(_text(node.get("raw_status")) or raw) if provider == "bigip" else raw,
+                raw_status=(_text(node.get("raw_status")) or raw) if provider in ("bigip", "cisco_aci") else raw,
                 site=site_name(_text(node.get("site"))),
                 model=_text(node.get("model")),
                 host_id=_host_id(node),
@@ -659,6 +666,11 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
                 values=(node.get("values") or {}) if provider == "bigip" else {},
             )
         )
+
+    if provider == "cisco_aci":
+        for series in ("aci_connections", "aci_health"):
+            for record in snapshot.get(series) or []:
+                add(EntityState(provider=provider, org_ref=org_ref, **record))
 
     if provider in _SITE_PROVIDERS:
         for site_id, site in sites.items():
@@ -692,6 +704,8 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
         if _text(a.get("kind")) in _USER_KINDS or _text(b.get("kind")) in _USER_KINDS:
             continue  # remote users come and go: not an outage
         label = _edge_label(provider, edge)
+        if provider == "cisco_aci":
+            label = f"{label} {edge.get('a_port')} - {edge.get('b_port')}"
         entity_id = edge_entity_id(provider, edge)
         device = b if entity_type == "uplink" else (a if a.get("kind") not in ("wan", "vpn_peer") else b)
         meta = {"kind": _text(edge.get("kind")), "a": a_id, "b": b_id, **traffic_meta(edge)}
@@ -707,7 +721,7 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
                 entity_id=entity_id,
                 name=_edge_name(entity_type, label, edge, a, b),
                 state=edge_state(raw),
-                raw_status=raw,
+                raw_status=_text(edge.get("raw_status")) if provider == "cisco_aci" else raw,
                 site=site_name(_text(device.get("site"))) if device else "",
                 model=label,
                 meta=meta,

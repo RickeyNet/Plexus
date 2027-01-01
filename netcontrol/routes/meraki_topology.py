@@ -1479,18 +1479,22 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
         # Negative: NULL, the global interval.
         own = body.status_interval_seconds
         updates["status_interval_seconds"] = -1 if own is None else _clean_status_interval(own)
-    try:
-        org = await db.update_meraki_org(
-            org_ref, expected=current if provider in _CERTIFICATE_LOGINS else None, **updates
-        )
-    except db.MerakiOrgChanged:
-        raise HTTPException(
-            status_code=409, detail="The source changed while you were saving. Reopen Edit and try again."
-        ) from None
-    if not org:
-        raise HTTPException(status_code=409, detail="An organization or account with this name already exists")
-    if provider == PROVIDER_ACI and "options" in updates:
-        _topology_changed()
+    changing_access = provider == PROVIDER_ACI and "options" in updates
+    async with db.aci_monitoring_lock({org_ref} if changing_access else set(), editing=True):
+        try:
+            org = await db.update_meraki_org(
+                org_ref, expected=current if provider in _CERTIFICATE_LOGINS else None, **updates
+            )
+        except db.MerakiOrgChanged:
+            raise HTTPException(
+                status_code=409, detail="The source changed while you were saving. Reopen Edit and try again."
+            ) from None
+        if not org:
+            raise HTTPException(status_code=409, detail="An organization or account with this name already exists")
+        if changing_access:
+            _topology_changed()
+            if org["options"].get("_access_revision", 0) != current["options"].get("_access_revision", 0):
+                await _values_source_deleted(org_ref, provider)
     await _audit(
         "meraki_topology",
         "update_org",
@@ -1509,12 +1513,14 @@ async def delete_meraki_org_api(org_ref: int, request: Request):
         raise HTTPException(status_code=409, detail="Wait for the BIG-IP collection to finish before deleting")
     if org_ref in _running_builds:
         raise HTTPException(status_code=409, detail="A topology build is running for this organization")
-    await db.delete_meraki_org(org_ref)
-    await db.delete_source_status_read(_provider_of(org), org_ref)
-    if _provider_of(org) == PROVIDER_VSPHERE:
-        await _virtualization_source_deleted()
-    if _provider_of(org) in (PROVIDER_VSPHERE, PROVIDER_BIGIP):
-        await _values_source_deleted(org_ref, _provider_of(org))
+    provider = _provider_of(org)
+    async with db.aci_monitoring_lock({org_ref} if provider == PROVIDER_ACI else set(), editing=True):
+        await db.delete_meraki_org(org_ref)
+        await db.delete_source_status_read(provider, org_ref)
+        if provider == PROVIDER_VSPHERE:
+            await _virtualization_source_deleted()
+        if provider in (PROVIDER_VSPHERE, PROVIDER_BIGIP, PROVIDER_ACI):
+            await _values_source_deleted(org_ref, provider)
     payload_cache.forget(org_ref)
     _topology_changed()
     await _audit(
@@ -2135,7 +2141,7 @@ async def _values_changed(org: dict, snapshot: dict) -> None:
 
 
 async def _values_source_deleted(org_ref: int, provider: str) -> None:
-    """A vSphere source (or a BIG-IP one, ``provider``) was deleted: close
+    """A measured source was deleted or its access changed: close
     the alerts on its measured values, which no collection would judge
     again. Best-effort; never raises."""
     try:
@@ -2419,6 +2425,18 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
         if exc.kind == "changed":
             background_jobs.finish_job(job_id, "failed", error=error)
             return
+        if exc.kind not in ("busy", "lease_lost"):
+            # A failed collection ends known time without closing incidents
+            # or replacing the last good snapshot. Test Login never gets here.
+            try:
+                await db.apply_topology_entity_states(
+                    PROVIDER_ACI, org_ref, [], access_revision=org["options"].get("_access_revision", 0),
+                )
+            except db.MerakiOrgChanged:
+                background_jobs.finish_job(job_id, "failed", error=error)
+                return
+            except Exception as failure:
+                LOGGER.warning("cisco_aci: could not mark source %s unknown: %s", org_ref, type(failure).__name__)
     except CiscoSdwanApiError as exc:
         _, error = sdwan_source.failure(exc)
         LOGGER.warning("cisco_sdwan: build failed for source %s: %s", org_ref, exc.kind)

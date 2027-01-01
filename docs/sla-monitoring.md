@@ -172,7 +172,9 @@ pass, with the same metrics and the same met / warn / breach rule:
 
 - `uptime`: its time-weighted uptime over the window, as the
   availability page computes it (degraded counts as available, unknown time
-  is left out);
+  is left out). [Cisco ACI](cisco-aci.md#availability-and-sla) supports
+  uptime only, for controllers, leaves, spines, fabric links, external
+  ports, tunnels and routing neighbors. Health scores use metric rules;
 - `latency`, `jitter`, `packet_loss`: the mean of what the vendor reported
   for it in the window. Only some report them:
   - **OPNsense gateways**: dpinger RTT, RTT deviation as jitter, and loss

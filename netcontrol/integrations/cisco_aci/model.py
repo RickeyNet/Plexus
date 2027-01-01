@@ -34,6 +34,8 @@ FIELDS = {
     "l2extLNodeP": "name",
     "l2extLIfP": "name",
     "l2extRsPathL2OutAtt": "tDn state",
+    "fabricHealthTotal": "cur updTs",
+    "healthInst": "cur updTs",
 }
 REQUIRED = ("fabricNode", "infraCont")
 PARTITIONED = {"l1PhysIf", "ethpmPhysIf", "tunnelIf", "bgpPeerEntry", "ospfAdjEp"}
@@ -42,6 +44,8 @@ NODE = re.compile(POD.pattern + r"/node-([1-9][0-9]*)")
 _ID = r"[1-9][0-9]*"
 _NAME = r"[^/\[\]]+"
 _TENANT = rf"uni/tn-{_NAME}"
+TENANT = re.compile(_TENANT)
+EPG = re.compile(rf"{_TENANT}/ap-{_NAME}/epg-{_NAME}")
 _LINK_END = rf"({_ID})-({_ID})-({_ID})"
 _LINK = re.compile(rf"{POD.pattern}/lnkcnt-{_ID}/lnk-{_LINK_END}-to-{_LINK_END}")
 FABRIC_ROUTING_PROFILE = re.compile(rf"{_TENANT}/fabricExtConnP-{_ID}/fabricExtRoutingP-{_NAME}")
@@ -157,6 +161,10 @@ def project(name: str, item: Any, root: str) -> dict[str, str]:
         endpoints = tuple(row.get(k) for k in ("n1", "s1", "p1", "n2", "s2", "p2"))
         if not match or match.groups()[1:] != endpoints:
             raise ValueError
+    elif name in ("fabricHealthTotal", "healthInst"):
+        # These classes also contain unrelated scores. Only exact parent
+        # DNs are used by the health tracker.
+        pass
     elif name.startswith(("l2ext", "l3ext")):
         _external_identity(name, row, parts)
     else:

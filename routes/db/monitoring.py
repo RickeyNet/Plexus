@@ -4576,6 +4576,7 @@ async def record_target_statuses(
     history_table: str,
     key_columns: tuple[str, ...],
     status_columns: tuple[str, ...],
+    preserve_sources: frozenset[tuple[str, int]] = frozenset(),
 ) -> list[dict]:
     """One SLA evaluation pass into a latest-status table and its history
     (``sla_target_status`` for inventory hosts, ``topology_sla_target_status``
@@ -4583,12 +4584,17 @@ async def record_target_statuses(
     ``key_columns`` identify one (target, subject) row and lead
     ``status_columns``; the history rows carry the key, the metric, value,
     status, previous status and window. Returns ``results`` with
-    ``previous_status`` ('' when new) and ``status_since`` on each."""
+    ``previous_status`` ('' when new) and ``status_since`` on each.
+    A source skipped because its access changed may already have results
+    from the new login. Leave those rows out of the stale-row sweep."""
     keys = ", ".join(key_columns)
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(f"SELECT {keys}, status, status_since FROM {table}")
-        previous = {_status_key(r, key_columns): r for r in rows_to_list(await cursor.fetchall())}
+        previous = {
+            _status_key(r, key_columns): r for r in rows_to_list(await cursor.fetchall())
+            if not preserve_sources or (r["provider"], r["org_ref"]) not in preserve_sources
+        }
         upserts = []
         history = []
         out = []

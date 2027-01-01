@@ -13,9 +13,9 @@ or imported data. **No** = not implemented.
 
 [Cisco ACI](cisco-aci.md) in **Sources** reads controller and switch inventory,
 fabric links and external connections from APIC, on demand or on a schedule.
-Selected devices can be imported. No release has been qualified. Device states remain unknown, and
-reported APIC and ACI switch builds do not yet feed version history or
-advisory checks. There is no ACI availability, SLA or fault alert coverage.
+Selected devices can be imported. No release has been qualified. Reported
+APIC and ACI switch builds do not yet feed version history or advisory
+checks. There is no APIC fault feed.
 
 ## Availability and SLA
 
@@ -85,6 +85,7 @@ no poll row, availability transition or alert, and its SLA shows no data.
 
 | Vendor / source | Entities tracked | State source | Latency / loss / jitter | SLA targets | Notes |
 |---|---|---|---|---|---|
+| [Cisco ACI](cisco-aci.md#availability-and-sla) | Controllers, leaves, spines, fabric links, single-port external attachments, tunnels, BGP and OSPF neighbors | APIC runtime observations per collection; disabled and unread states are unknown | None. Separate [health scores](cisco-aci.md#health-scores) with history and alert rules for the fabric, tenants and application endpoint groups | Uptime for devices and connections | No inferred reachability for policies, protected paths or health scores. No independent timer if collection stops. |
 | [Cisco Catalyst SD-WAN](cisco-sdwan.md#availability-and-sla) | Controllers, WAN edges, sites, logical transports and directed BFD sessions | Manager reachability, site connectivity, transport and tunnel status per scheduled or manual collection. [Path Mode](cisco-sdwan.md#topology-map-and-path-trace) checks directed tunnels against installed overlay routes and centralized policy. Transport alerts can carry a likely outage cause. | Per-direction tunnel latency, jitter and packet loss from the last hour of application-aware routing statistics | Uptime for all tracked entities; latency, jitter and packet loss for tunnels | Single-tenant Manager 20.18.1; fields and units not verified on a fabric. Imported devices use source status. Planned shutdowns and Manager read failures give unknown states. No independent timer if collection stops. |
 | [F5 BIG-IP](f5-big-ip.md#availability-and-sla) | Appliance and peers, floating traffic groups by device, configuration sync, virtual servers, pools, pool members and certificates in use | Failover, sync, service status and certificate expiry per collection. A working pool with an enabled member down is degraded. Disabled services are unknown. | Connection counts and traffic rates where reported. [Appliance health](f5-big-ip.md#appliance-health) with history and alerts: CPU, memory, logical disks, power supplies, fans, temperatures and interfaces. No latency, loss or jitter. | Uptime for all tracked entities | Health readings and [read-only configuration backups](f5-big-ip.md#configuration-backups) are local to the appliance that answers. Active and standby are up; forced-offline devices are degraded. Failed reads do not mark objects down. No separate status pass. Field names and status words are based on invented samples, not verified on hardware. |
 | Cisco IOS / IOS XE / IOS XR / NX-OS / ASA (inventory) | host, interfaces | SNMP + ICMP poll | Yes (ICMP) | Yes | Full pipeline. |

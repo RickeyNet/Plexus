@@ -56,6 +56,7 @@ logged and never fails the collection.
 from __future__ import annotations
 
 import json
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -124,6 +125,7 @@ TYPE_LABELS = {
     "link": "Link",
     "service": "Service",
     "certificate": "Certificate",
+    "health": "Health score",
 }
 
 
@@ -694,7 +696,7 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
     ``vendor_alert`` (already raised by a vendor alert feed). An entity with no
     inventory host is stored as an alert about the entity when it has an
     outage cause (``_cause_page``), and when ``folded``: its notice is in a
-    down summary, whose list then has it. BIG-IP and SD-WAN state alerts also stay on
+    down summary, whose list then has it. BIG-IP, ACI and SD-WAN state alerts also stay on
     the entity until recovery when the device has not been imported."""
     if keys := await _meraki_alert_already_raised(t):
         if cause := t.get("outage_cause"):
@@ -789,7 +791,7 @@ async def _down_summary(
 
 def _entity_subject(t: dict) -> dict[str, Any]:
     """Keep these providers' alerts on their entity even before import."""
-    if t.get("provider") not in (bigip_metrics.PROVIDER, "cisco_sdwan"):
+    if t.get("provider") not in (bigip_metrics.PROVIDER, "cisco_sdwan", "cisco_aci"):
         return {}
     return {"subject_kind": ENTITY_SUBJECT_KIND, "subject_ref": entity_subject_ref(t)}
 
@@ -927,7 +929,7 @@ async def _record_metrics(provider: str, org_ref: int, entities: list[dict], now
     buckets of a vendor's history (``EntityState.metric_samples``, each at
     its own time). Named values have their own raw and daily series. Never raises."""
     values = [e for e in entities if e.get("values")]
-    if values:
+    if values and provider != "cisco_aci":  # ACI stores scores atomically with the access-checked states.
         try:
             await db.record_topology_entity_values(provider, org_ref, values, now=now)
         except Exception as exc:  # noqa: BLE001 - still store the traffic rates
@@ -1000,13 +1002,25 @@ async def record_snapshot_states(
     tracked entity of the source with the dependency graph of
     ``base_snapshot`` (its last collection; ``snapshot`` when not given).
     Alerts, mutes and recoveries work as for a collection."""
-    # A cloud has no sites behind an ISP.
-    has_wan = provider not in CLOUD_PROVIDERS
+    async with AsyncExitStack() as publication:
+        return await _record_snapshot_states(
+            provider, org_ref, snapshot or {}, snapshot_ref, now, status_read, base_snapshot, publication
+        )
+
+
+async def _record_snapshot_states(
+    provider: str, org_ref: int, snapshot: dict, snapshot_ref: str, now: str | None,
+    status_read: bool, base_snapshot: dict | None, publication: AsyncExitStack,
+) -> dict[str, Any]:
+    # A cloud or ACI fabric has no sites behind an ISP.
+    has_wan = provider not in CLOUD_PROVIDERS and provider != "cisco_aci"
+    if provider == "cisco_aci" and not now:
+        # A late or repeated projection is not a fresh APIC observation.
+        now = store_time(parse_time(snapshot.get("generated_at")) or datetime.now(UTC))
     read_at = now or store_time(datetime.now(UTC))
     if has_wan:
         await site_wan_links.note_read(provider, org_ref, read_at)
     try:
-        snapshot = snapshot or {}
         if provider == "bigip" and not status_read:
             await check_bigip_attachments(org_ref, snapshot)
         if provider == "cisco_sdwan" and not status_read:
@@ -1023,6 +1037,7 @@ async def record_snapshot_states(
         entities = [e.as_dict() for e in extract_entity_states(provider, org_ref, snapshot)]
         # The roles as they were, before this collection overwrites them.
         roles_before = await _stored_roles(provider, org_ref, entities)
+        revision = (snapshot.get("collection") or {}).get("access_revision", 0)
         result = await db.apply_topology_entity_states(
             provider,
             org_ref,
@@ -1033,8 +1048,16 @@ async def record_snapshot_states(
             clean_types=clean,
             status_read=status_read,
             preserve_unseen=preserve_unseen,
-            access_revision=(snapshot.get("collection") or {}).get("access_revision", 0),
+            access_revision=revision,
         )
+        if provider == "cisco_aci":
+            # The projection committed and released its row lock. An edit
+            # may have won since then. Fence the remaining commits, including
+            # score holds, alert delivery and recovery, against another edit.
+            await publication.enter_async_context(db.aci_monitoring_lock({org_ref}))
+            org = await db.get_meraki_org(org_ref)
+            if not org or org["provider"] != provider or org["options"].get("_access_revision", 0) != revision:
+                raise db.MerakiOrgChanged
     except Exception as exc:  # noqa: BLE001 - the collection is already stored
         LOGGER.warning("topology availability: %s org %s not recorded: %s", provider, org_ref, type(exc).__name__)
         return {
@@ -1050,6 +1073,10 @@ async def record_snapshot_states(
         }
     if not status_read:
         await _record_metrics(provider, org_ref, entities, now)
+        if provider == "cisco_aci":
+            from netcontrol.routes.entity_values import record_aci_values
+
+            await record_aci_values(org_ref, snapshot, now=read_at)
         if has_wan:
             await site_wan_links.record(provider, org_ref, snapshot, entities, clean=clean)
     removed = await finish_removal(result["removed"])

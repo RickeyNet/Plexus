@@ -12,6 +12,8 @@ PATH = POD + "/paths-101/pathep-[eth1/5]"
 PAIR = POD + "/protpaths-101-102/pathep-[outside]"
 ROUTED = "uni/tn-Sample/out-Transit"
 BRIDGED = "uni/tn-Sample/l2out-Exchange"
+TENANT = "uni/tn-Sample"
+EPG = TENANT + "/ap-Store/epg-Web"
 
 
 def build_sample_raw() -> dict:
@@ -29,7 +31,7 @@ def build_sample_raw() -> dict:
 
 
 def sample_data() -> dict[str, list[dict]]:
-    port = LEAF + "/sys/phys-[eth1/5]"
+    ports = [(LEAF, "eth1/5"), (LEAF, "eth1/49"), (SPINE, "eth1/2")]
     l3node = ROUTED + "/lnodep-Border"
     l3if = l3node + "/lifp-Uplink"
     l2node = BRIDGED + "/lnodep-Bridge"
@@ -55,8 +57,9 @@ def sample_data() -> dict[str, list[dict]]:
                         "n1": "101", "s1": "1", "p1": "49", "sp1": "0",
                         "n2": "201", "s2": "1", "p2": "2", "sp2": "0", "linkState": "ok", "wiringIssues": "none"}],
         "fabricPathEp": [{"dn": PATH, "name": "eth1/5"}, {"dn": PAIR, "name": "outside"}],
-        "l1PhysIf": [{"dn": port, "id": "eth1/5", "adminSt": "up"}],
-        "ethpmPhysIf": [{"dn": port + "/phys", "operSt": "up", "operStQual": "none"}],
+        "l1PhysIf": [{"dn": f"{node}/sys/phys-[{port}]", "id": port, "adminSt": "up"} for node, port in ports],
+        "ethpmPhysIf": [{"dn": f"{node}/sys/phys-[{port}]/phys", "operSt": "up", "operStQual": "none"}
+                        for node, port in ports],
         "tunnelIf": [{"dn": LEAF + "/sys/tunnel-[tunnel1]", "id": "tunnel1", "src": "192.0.2.11",
                       "dest": "192.0.2.21", "adminSt": "up", "operSt": "up"}],
         "bgpPeerEntry": [{"dn": LEAF + "/sys/bgp/inst/dom-Sample:Blue/peer-[198.51.100.2/32]/ent-[198.51.100.2]",
@@ -81,4 +84,6 @@ def sample_data() -> dict[str, list[dict]]:
         "l2extLNodeP": [{"dn": l2node, "name": "Bridge"}],
         "l2extLIfP": [{"dn": l2if, "name": "Trunk"}],
         "l2extRsPathL2OutAtt": [{"dn": f"{l2if}/rspathL2OutAtt-[{PAIR}]", "tDn": PAIR, "state": "formed"}],
+        "fabricHealthTotal": [{"dn": "topology/health", "cur": "99", "updTs": "2026-12-01T12:00:00Z"}],
+        "healthInst": [{"dn": TENANT + "/health", "cur": "95"}, {"dn": EPG + "/health", "cur": "94"}],
     }

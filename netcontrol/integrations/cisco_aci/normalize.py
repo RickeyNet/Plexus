@@ -1,4 +1,4 @@
-"""Build a fabric inventory view without assigning unqualified availability or release verdicts."""
+"""Build a fabric inventory view with APIC runtime observations and health scores."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 from netcontrol.integrations.meraki.normalize import SCHEMA_VERSION, _layout, kv_section
 
-from . import PROVIDER
+from . import PROVIDER, availability, metrics
 from .model import FABRIC_ROUTING_PROFILE, FIELDS, attachment, segments
 from .source import failure
 
@@ -110,8 +110,9 @@ def build_snapshot(raw: dict, inventory=None) -> dict:
             "id": row["dn"], "kind": "fabric", "a": a, "b": b, "label": "Fabric link",
             "a_port": _port(row, "1"), "b_port": _port(row, "2"), "sections": [],
         })
-    _layout(sites, nodes, links)
     external, routing_subnets = _external(raw)
+    connections = availability.qualify(raw, nodes, links, versions, external)
+    _layout(sites, nodes, links)
     return {
         "schema": SCHEMA_VERSION, "provider": PROVIDER, "generated_at": datetime.now(UTC).isoformat(),
         "org": {"id": "", "name": raw.get("name") or raw["binding"]["domain"]},
@@ -125,7 +126,9 @@ def build_snapshot(raw: dict, inventory=None) -> dict:
         },
         "sites": sites, "nodes": list(nodes.values()), "edges": links, "external": external,
         "fabric_routing_subnets": routing_subnets,
-        "fabric": {name: raw[name] for name in FIELDS if not name.startswith(("l2ext", "l3ext"))},
+        "aci_connections": connections, "aci_health": metrics.entity_values(raw),
+        "fabric": {name: raw[name] for name in FIELDS
+                   if not name.startswith(("l2ext", "l3ext")) and name not in ("healthInst", "fabricHealthTotal")},
     }
 
 

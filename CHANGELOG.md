@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Monitoring: [Cisco ACI](docs/cisco-aci.md#availability-and-sla) now tracks device and connection outages, uptime and SLA alerts. You can also review fabric, tenant and endpoint group health scores and set alert rules for them.
 - Topology: **Sources** now lets you add, test, edit, schedule and remove [Cisco ACI](docs/cisco-aci.md), import selected controllers and switches, or load a sample fabric. Separate messages explain a rejected login, an untrusted certificate and missing read access.
 - Docs: the [Cisco Catalyst SD-WAN guide](docs/cisco-sdwan.md) explains which permissions to check at each step, how Manager alarms differ from availability alerts and what still needs verification on a live fabric.
 - Monitoring: **Alerts** now shows [Cisco Catalyst SD-WAN alarms](docs/cisco-sdwan.md#manager-alarms), closes them when Manager reports a clear and avoids a second notification for an outage Plexus already reported.

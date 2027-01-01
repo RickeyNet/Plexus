@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import ipaddress
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import routes.database as _dbcore
@@ -27,6 +29,8 @@ __all__ = [
     "get_device_source_candidates",
     "list_meraki_orgs",
     "MerakiOrgChanged",
+    "aci_access_revisions",
+    "aci_monitoring_lock",
     "update_meraki_org",
     "delete_meraki_org",
     "get_meraki_org_api_key",
@@ -215,6 +219,50 @@ class MerakiOrgChanged(Exception):
     """The source no longer matches the settings checked before an edit."""
 
 
+_ACI_PUBLICATION = 0x41434950
+
+
+async def aci_access_revisions() -> dict[int, int]:
+    """Capture the access generation before reading any SLA windows."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT id, options_json FROM meraki_orgs WHERE provider = ?", ("cisco_aci",))
+        return {
+            row["id"]: json.loads(row["options_json"] or "{}").get("_access_revision", 0)
+            for row in await cursor.fetchall()
+        }
+    finally:
+        await db.close()
+
+
+@asynccontextmanager
+async def aci_monitoring_lock(refs: set[int], *, editing: bool = False) -> AsyncIterator[None]:
+    """Fence publication against login edits and deletes across processes.
+
+    The alerts, holds and SLA history commit separately. Keep a session
+    lock on the same connection through those commits, then release it.
+    Readers must recheck their observed revisions *after* taking the lock.
+    """
+    if not refs:
+        yield
+        return
+    lock = "SELECT pg_advisory_lock(?, ?)" if editing else "SELECT pg_advisory_lock_shared(?, ?)"
+    unlock = "SELECT pg_advisory_unlock(?, ?)" if editing else "SELECT pg_advisory_unlock_shared(?, ?)"
+    db = await _dbcore.get_db()
+    locked = []
+    try:
+        for ref in sorted(refs):
+            await db.execute(lock, (_ACI_PUBLICATION, ref))
+            locked.append(ref)
+        yield
+    finally:
+        try:
+            for ref in reversed(locked):
+                await db.execute(unlock, (_ACI_PUBLICATION, ref))
+        finally:
+            await db.close()
+
+
 async def _lock_org(db, org_ref: int) -> dict | None:
     """Lock the source in the caller's transaction until commit."""
     cursor = await db.execute(f"SELECT {_ORG_COLUMNS} FROM meraki_orgs WHERE id = ? FOR UPDATE", (org_ref,))
@@ -288,14 +336,7 @@ async def update_meraki_org(org_ref: int, *, expected: dict | None = None, **kwa
                 ):
                     # The new account may see fewer devices. Invalidate the
                     # old projection atomically, including rows marked missing.
-                    await db.execute(
-                        "DELETE FROM topology_entity_state WHERE provider = ? AND org_ref = ?",
-                        (expected["provider"], org_ref),
-                    )
-                    await db.execute(
-                        "DELETE FROM topology_availability_transitions WHERE provider = ? AND org_ref = ?",
-                        (expected["provider"], org_ref),
-                    )
+                    await _clear_aci_monitoring(db, org_ref)
         except Exception as exc:
             if _is_unique_violation(exc):
                 return None
@@ -304,6 +345,21 @@ async def update_meraki_org(org_ref: int, *, expected: dict | None = None, **kwa
     finally:
         await db.close()
     return await get_meraki_org(org_ref)
+
+
+async def _clear_aci_monitoring(db, org_ref: int) -> None:
+    # Also protects direct database callers. An edit through Sources already
+    # owns this lock until it finishes closing the previous login's alerts.
+    await db.execute("SELECT pg_advisory_xact_lock(?, ?)", (_ACI_PUBLICATION, org_ref))
+    for table in (
+        "topology_entity_state", "topology_availability_transitions", "topology_entity_values",
+        "topology_entity_value_daily", "topology_sla_target_status", "topology_sla_target_status_history",
+        "topology_rule_holds",
+    ):
+        await db.execute(
+            f"DELETE FROM {table} WHERE provider = ? AND org_ref = ?",  # nosec B608 - fixed tables above
+            ("cisco_aci", org_ref),
+        )
 
 
 async def delete_meraki_org(org_ref: int) -> bool:
@@ -320,9 +376,12 @@ async def delete_meraki_org(org_ref: int) -> bool:
             "DELETE FROM security_events WHERE org_ref = ? AND provider = (SELECT provider FROM meraki_orgs WHERE id = ?)",
             (org_ref, org_ref),
         )
-        cursor = await db.execute("DELETE FROM meraki_orgs WHERE id = ?", (org_ref,))
+        cursor = await db.execute("DELETE FROM meraki_orgs WHERE id = ? RETURNING provider", (org_ref,))
+        deleted = await cursor.fetchone()
+        if deleted and deleted[0] == "cisco_aci":
+            await _clear_aci_monitoring(db, org_ref)
         await db.commit()
-        return cursor.rowcount > 0
+        return deleted is not None
     finally:
         await db.close()
 

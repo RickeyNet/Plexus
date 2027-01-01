@@ -1,14 +1,15 @@
 """Cisco ACI in Sources: real API and storage with an offline APIC transport."""
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import netcontrol.routes.meraki_topology as topology
 import pytest
 import routes.database as db
-from netcontrol.integrations.cisco_aci import client, sample, source
-from netcontrol.routes import net_guard, state
+from netcontrol.integrations.cisco_aci import client, metrics, sample, source
+from netcontrol.integrations.cisco_aci.normalize import build_snapshot
+from netcontrol.routes import entity_values, monitoring, net_guard, state, topology_availability, topology_sla
 
 from mcp_helpers import admin_client, user_client
 from source_build_wait import wait_for_build
@@ -161,6 +162,8 @@ def test_aci_narrower_login_retires_monitoring_even_on_partial_read(api, server)
     summary = f"/api/availability/topology/summary?provider=cisco_aci&org_ref={ref}"
     snapshot_id = _collect(api, path)["result"]["snapshot_id"]
     old = api.get(f"/api/sources/snapshots/{snapshot_id}/data").json()
+    scores = f"/api/availability/topology/metrics?provider=cisco_aci&org_ref={ref}&entity_type=health&entity_id=topology"
+    assert api.get(scores).json()["values"][0]["samples"][0]["value"] == 99
     body = {"device_keys": [sample.LEAF], "new_group_name": "Keep inventory"}
     group = api.post(f"{path}/import-devices", json=body).json()["group"]["id"]
     assert api.put(path, json={"collect_interval_seconds": 900}).status_code == 200
@@ -172,13 +175,181 @@ def test_aci_narrower_login_retires_monitoring_even_on_partial_read(api, server)
     # A worker finishing its post-snapshot steps late cannot undo the edit.
     api.raw.portal.call(topology._availability_changed, "cisco_aci", ref, old, f"snapshot:{snapshot_id}")
     assert api.get(summary).json()["entities"] == []
+    assert api.get(scores).json()["values"] == []
     server.overrides["fabricPathEp"] = [error("403", "restricted")]
     assert _collect(api, path)["status"] == "partial"
     visible = api.get(summary).json()["entities"]
-    assert {e["entity_id"] for e in visible} == {sample.CONTROLLER, sample.SPINE}
+    assert {e["entity_id"] for e in visible if e["entity_type"] != "health"} == {sample.CONTROLLER, sample.SPINE}
     assert "border-leaf" not in str(visible)
     host, = api.get(f"/api/inventory/{group}/hosts").json()
     assert host["source_device_id"] == sample.LEAF and host["source_org_ref"] == ref
+
+
+def test_aci_unreachable_is_unknown_and_does_not_clear_an_outage(api, server):
+    path = _add(api)
+    ref = int(path.rsplit("/", 1)[1])
+    summary = f"/api/availability/topology/summary?provider=cisco_aci&org_ref={ref}"
+    assert _collect(api, path)["status"] == "completed"
+    server.data["tunnelIf"][0]["operSt"] = "down"
+    assert _collect(api, path)["status"] == "completed"
+    key = f"topo:cisco_aci:{ref}:tunnel:{server.data['tunnelIf'][0]['dn']}"
+
+    def open_keys():
+        return set(api.raw.portal.call(db.list_open_monitoring_alert_keys, None))
+
+    assert key in open_keys()
+    server.overrides["login"] = [httpx.ConnectError("unreachable") for _ in range(2)]
+    assert not api.post(f"{path}/validate").json()["ok"]
+    assert api.get(summary).json()["down"] == 1  # a login check isn't a collection
+    assert _collect(api, path)["status"] == "failed"
+    rows = api.get(summary).json()["entities"]
+    assert {r["current_state"] for r in rows} == {"unknown"}
+    assert {k for k in open_keys() if k.startswith(f"topo:cisco_aci:{ref}:")} == {key}
+    server.data["tunnelIf"][0]["operSt"] = "up"
+    assert _collect(api, path)["status"] == "completed"
+    assert key not in open_keys()
+
+
+async def _record_aci(ref, raw, hour):
+    return await topology_availability.record_snapshot_states(
+        "cisco_aci", ref, build_snapshot(raw), now=f"2026-12-01 {hour:02d}:00:00",
+    )
+
+
+async def test_aci_uptime_outage_and_scheduled_sla():
+    ref = (await db.create_meraki_org(**_body()))["id"]
+    raw = sample.build_sample_raw()
+    link = raw["fabricLink"][0]["dn"]
+    target = await db.create_sla_target(
+        "Fabric uptime", "uptime", 90, 80, provider="cisco_aci", org_ref=ref, window_days=1,
+    )
+    await _record_aci(ref, raw, 0)
+    raw["l1PhysIf"][1]["adminSt"] = "down"
+    raw["ethpmPhysIf"][1]["operSt"] = "down"
+    assert not (await _record_aci(ref, raw, 1))["alerts"]
+    raw["l1PhysIf"][1]["adminSt"] = "up"
+    await _record_aci(ref, raw, 2)
+    state_key = f"topo:cisco_aci:{ref}:link:{link}"
+    assert state_key in await db.list_open_monitoring_alert_keys(None)
+    raw["ethpmPhysIf"][1]["operSt"] = "up"
+    await _record_aci(ref, raw, 3)
+    assert state_key not in await db.list_open_monitoring_alert_keys(None)
+    now = "2026-12-01 04:00:00"
+    outage, = await db.get_topology_outages("cisco_aci", ref, "link", link, now=now)
+    assert outage["duration_seconds"] == 3600 and not outage["ongoing"]
+    await monitoring.run_sla_cycle(datetime(2026, 12, 1, 4, tzinfo=UTC))
+    rows = await db.get_topology_sla_compliance(provider="cisco_aci", org_ref=ref, target_id=target)
+    assert {r["entity_type"] for r in rows} == {"device", "link", "uplink", "peering", "tunnel"}
+    failed, = [r for r in rows if r["status"] == "breach"]
+    assert failed["entity_id"] == link and failed["value"] == pytest.approx(66.667)
+    sla_key = f"sla:topo:{target}:cisco_aci:{ref}:link:{link}"
+    assert sla_key in await db.list_open_monitoring_alert_keys(None)
+    await monitoring.run_sla_cycle(datetime(2026, 12, 2, 4, tzinfo=UTC))
+    assert sla_key not in await db.list_open_monitoring_alert_keys(None)
+
+
+@pytest.mark.parametrize("change", ["login", "delete"])
+@pytest.mark.parametrize("stage", ["collection", "sla"])
+def test_aci_access_changed_before_publication(api, server, monkeypatch, stage, change):
+    """Pause a different worker after its read, then invalidate its access via Sources."""
+    path = _add(api)
+    ref = int(path.rsplit("/", 1)[1])
+    portal = api.raw.portal
+    raw = sample.build_sample_raw()
+    portal.call(_record_aci, ref, raw, 0)
+    raw["tunnelIf"][0]["operSt"] = "down"
+    raw["fabricHealthTotal"][0]["cur"] = "0"
+    paused, resume = asyncio.Event(), asyncio.Event()
+    if stage == "sla":
+        portal.call(_record_aci, ref, raw, 1)
+        target = api.post("/api/sla/targets", json={
+            "name": "Tunnel uptime", "provider": "cisco_aci", "org_ref": ref, "entity_type": "tunnel",
+            "metric": "uptime", "window_days": 1, "target_value": 99, "warning_value": 95,
+        }).json()["id"]
+        module, function = topology_sla, "_entities"
+    else:
+        portal.call(db.create_alert_rule, "Low fabric score", metrics.FABRIC, "threshold", "<", 80)
+        module, function = db, "apply_topology_entity_states"
+    original = getattr(module, function)
+
+    async def pause(*args, **kwargs):
+        result = await original(*args, **kwargs)
+        if not paused.is_set():
+            assert result if stage == "sla" else result["alerts"]
+            paused.set()
+            await asyncio.wait_for(resume.wait(), 20)
+        return result
+
+    monkeypatch.setattr(module, function, pause)
+    expected_status, expected_history = [], []
+    if stage == "sla":
+        targets = [portal.call(db.get_sla_target, target)]
+        task = portal.start_task_soon(
+            topology_sla.evaluate_topology_sla_targets, targets, datetime(2026, 12, 1, 3, tzinfo=UTC),
+        )
+    else:
+        task = portal.start_task_soon(_record_aci, ref, raw, 1)
+    try:
+        portal.call(asyncio.wait_for, paused.wait(), 10)
+        if change == "delete":
+            assert api.delete(path).status_code == 200
+        else:
+            server.username = "limited"
+            server.data["healthInst"] = []
+            assert api.put(path, json={"options": {"username": server.username}}).status_code == 200
+            # Same tunnel and fabric IDs under the new login: matching IDs
+            # alone must not validate the older breach or zero score.
+            assert _collect(api, path)["status"] == "completed"
+            if stage == "sla":
+                fresh = portal.call(
+                    topology_sla.evaluate_topology_sla_targets, targets, datetime.now(UTC) + timedelta(minutes=1),
+                )
+                assert fresh["met"] == 1
+                expected_status = portal.call(db.get_topology_sla_compliance, "cisco_aci", ref)
+                expected_history = portal.call(db.get_topology_sla_compliance_history, target)
+                assert expected_status and expected_history
+    finally:
+        portal.call(resume.set)
+    stale = task.result(timeout=10)
+    assert stale["evaluated" if stage == "sla" else "tracked"] == 0
+    assert not [k for k in portal.call(db.list_open_monitoring_alert_keys, None) if f":cisco_aci:{ref}:" in k]
+    assert portal.call(db.get_topology_sla_compliance, "cisco_aci", ref) == expected_status
+    if stage == "sla":
+        assert portal.call(db.get_topology_sla_compliance_history, target) == expected_history
+
+
+@pytest.mark.parametrize("family,index,metric,entity", [
+    ("fabricHealthTotal", 0, metrics.FABRIC, "topology"),
+    ("healthInst", 0, metrics.TENANT_SCORE, sample.TENANT),
+    ("healthInst", 1, metrics.EPG_SCORE, sample.EPG),
+])
+async def test_aci_score_history_rule_restart_gap_and_recovery(family, index, metric, entity):
+    ref = (await db.create_meraki_org(**_body()))["id"]
+    rule = await db.create_alert_rule("Poor health", metric, operator="<", value=80, consecutive=2)
+    key = f"topo:cisco_aci:{ref}:health:{entity}:rule:{rule}"
+    raw = sample.build_sample_raw()
+    raw["healthInst"].append({"dn": sample.EPG + "/cep-sample/health", "cur": "0"})
+    row = raw[family][index]
+    row["cur"] = "70"
+    await _record_aci(ref, raw, 0)
+    assert key not in await db.list_open_monitoring_alert_keys(None)
+    entity_values._RULE_STATES.clear()  # simulate a restart between the two bad readings
+    row["cur"] = "0"
+    await _record_aci(ref, raw, 1)
+    assert {k for k in await db.list_open_monitoring_alert_keys(None) if ":rule:" in k} == {key}
+    await _record_aci(ref, sample.build_sample_raw(), 0)  # delayed old collection cannot clear it
+    assert key in await db.list_open_monitoring_alert_keys(None)
+    row["cur"] = "101"
+    await _record_aci(ref, raw, 2)
+    await _record_aci(ref, {**raw, family: None}, 3)
+    assert key in await db.list_open_monitoring_alert_keys(None)
+    row["cur"] = "100"
+    await _record_aci(ref, raw, 4)
+    assert key not in await db.list_open_monitoring_alert_keys(None)
+    history = await db.get_topology_entity_value_history("cisco_aci", ref, "health", entity, now="2026-12-01 05:00:00")
+    assert [s["value"] for s in history[metric]["samples"]] == [70, 0, None, None, 100]
+    assert history[metric]["daily"][0]["samples"] == 3
+    assert not await db.get_topology_outages("cisco_aci", ref, now="2026-12-01 05:00:00")
 
 
 @pytest.mark.parametrize("same_fabric", [True, False])

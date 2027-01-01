@@ -125,7 +125,9 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
     results: list[dict] = []
     rows: dict[tuple, dict] = {}
     ruled: set[tuple] = set()
-    by_target = {int(t["id"]): t for t in targets}
+    # A cached window can belong to a previous login even if the new
+    # account already reports the same entity id. Capture before any reads.
+    revisions = await db.aci_access_revisions() if any(t["provider"] == "cisco_aci" for t in targets) else {}
     index = await _mute_index(now=now_text) if targets else None
 
     async def window_values(uptime: bool, days: int) -> tuple[dict, dict]:
@@ -144,6 +146,8 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
         window_days = _window_days(target)
         window, values_of = await window_values(metric == "uptime", window_days)
         for row in await _entities(target):
+            if row["entity_type"] == "health":
+                continue  # A score is never evidence of reachability.
             key = _key(row)
             rows[key] = row
             if index and index.match_rule(row):
@@ -173,7 +177,30 @@ async def evaluate_topology_sla_targets(targets: list[dict], now: datetime | Non
                 }
             )
 
-    recorded = await db.record_topology_sla_target_statuses(results, evaluated_at)
+    # The status writer also prunes entities absent from this pass, even
+    # when none of this source's entities matched a target.
+    refs = set(revisions) | {int(r["org_ref"]) for r in results if r["provider"] == "cisco_aci"}
+    async with db.aci_monitoring_lock(refs):
+        skipped = frozenset[tuple[str, int]]()
+        if refs:
+            current = await db.aci_access_revisions()
+            skipped = frozenset(
+                ("cisco_aci", ref) for ref in refs if ref not in revisions or current.get(ref) != revisions[ref]
+            )
+        if skipped:
+            results = [r for r in results if (r["provider"], r["org_ref"]) not in skipped]
+            recorded = await db.record_topology_sla_target_statuses(results, evaluated_at, preserve_sources=skipped)
+        else:
+            recorded = await db.record_topology_sla_target_statuses(results, evaluated_at)
+        return await _publish(targets, results, recorded, evaluated_at, rows, ruled, index)
+
+
+async def _publish(
+    targets: list[dict], results: list[dict], recorded: list[dict], evaluated_at: str,
+    rows: dict[tuple, dict], ruled: set[tuple], index: Any,
+) -> dict[str, Any]:
+    """Keep status, history, breach alerts and recoveries under the same access fence."""
+    by_target = {int(t["id"]): t for t in targets}
 
     alerts = muted = 0
     worse = [

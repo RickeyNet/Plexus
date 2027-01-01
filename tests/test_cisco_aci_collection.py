@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from netcontrol.integrations import http_common
+from netcontrol.integrations.availability import extract_entity_states
 from netcontrol.integrations.cisco_aci import client as api
 from netcontrol.integrations.cisco_aci.collector import check_access, collect_cisco_aci
 from netcontrol.integrations.cisco_aci.normalize import build_snapshot
@@ -21,6 +22,7 @@ from netcontrol.integrations.cisco_aci.sample import (
     POD,
     ROUTED,
     SPINE,
+    build_sample_raw,
     sample_data,
 )
 from netcontrol.routes import net_guard
@@ -149,7 +151,7 @@ async def test_read_only_fabric_scan(apic, caplog, monkeypatch):
     assert [(nodes[dn]["role"], nodes[dn]["platform"]) for dn in (CONTROLLER, LEAF, SPINE)] == [
         ("controller", "aci-apic"), ("leaf", "aci-switch"), ("spine", "aci-switch"),
     ]
-    assert nodes[LEAF]["version"] == "16.1(2a)" and nodes[LEAF]["status"] == "unknown"
+    assert nodes[LEAF]["version"] == "16.1(2a)" and nodes[LEAF]["status"] == "online"
     link, = snapshot["edges"]
     assert (link["a"], link["b"], link["a_port"], link["b_port"]) == (LEAF, SPINE, "eth1/49", "eth1/2")
     targets = {r["class"]: r for r in snapshot["external"] if "target" in r}
@@ -160,6 +162,98 @@ async def test_read_only_fabric_scan(apic, caplog, monkeypatch):
     for secret in ("not-for-storage", "invented value", "invented-session-"):
         assert secret not in json.dumps([raw, snapshot]) + caplog.text
     assert POD not in caplog.text
+
+
+def _states(raw):
+    return {e.entity_id: e.state for e in extract_entity_states("cisco_aci", 1, build_snapshot(raw))}
+
+
+@pytest.mark.parametrize("membership,runtime,expected", [
+    ("active", "in-service", "up"), ("inactive", "out-of-service", "down"),
+    ("active", "downloading-firmware", "degraded"), ("discovering", "in-service", "degraded"),
+    ("active", "out-of-service", "unknown"), ("inactive", "in-service", "unknown"),
+    ("maintenance", "out-of-service", "unknown"), ("disabled", "out-of-service", "unknown"),
+    ("decommissioned", "out-of-service", "unknown"), ("new-word", "in-service", "unknown"),
+])
+def test_aci_switch_membership_and_runtime(membership, runtime, expected):
+    raw = build_sample_raw()
+    for node in raw["fabricNode"][1:]:
+        node["fabricSt"] = membership
+    for system in raw["topSystem"][1:]:
+        system["state"] = runtime
+    states = _states(raw)
+    assert states[LEAF] == states[SPINE] == expected
+    assert states[CONTROLLER] == "up"
+
+
+def test_aci_controller_requires_corroboration_and_active_admin():
+    raw = build_sample_raw()
+    view, = raw["infraWiNode"]
+    view.update(apicMode="standby", health="data-layer-partially-diverged")
+    assert _states(raw)[CONTROLLER] == "degraded"
+    view["operSt"] = "unavailable"
+    assert _states(raw)[CONTROLLER] == "unknown"
+    other = POD + "/node-2"
+    raw["fabricNode"].append({**raw["fabricNode"][0], "dn": other, "serial": "SAMPLE-C2", "id": "2"})
+    report = {**view, "dn": other + "/av/node-1"}
+    raw["infraWiNode"].append(report)
+    assert _states(raw)[CONTROLLER] == "down"
+    assert _states(raw)[other] == "unknown"
+    report["operSt"] = "available"
+    assert _states(raw)[CONTROLLER] == "unknown"
+    report.update(operSt="unavailable", adminSt="out-of-service")
+    assert _states(raw)[CONTROLLER] == "unknown"
+
+
+@pytest.mark.parametrize("admin,oper,qualifier", [
+    ("down", "down", "none"), ("up", "down", "admin-down"), ("up", "down", "administratively-down"),
+    ("up", "down", "channel-admin-down"), ("up", "channel-admin-down", "none"),
+])
+def test_aci_link_uses_both_enabled_ends_and_direct_external_port(admin, oper, qualifier):
+    raw = build_sample_raw()
+    link, = raw["fabricLink"]
+    key = link["dn"]
+    states = _states(raw)
+    assert states[key] == states[PATH] == "up"
+    assert PAIR not in states and ROUTED not in states
+    link["linkState"] = "invalid"
+    assert _states(raw)[key] == "degraded"
+    raw["ethpmPhysIf"][1]["operSt"] = "down"
+    raw["ethpmPhysIf"][0]["operSt"] = "down"
+    states = _states(raw)
+    assert states[key] == states[PATH] == "down"
+    raw["l1PhysIf"][2]["adminSt"] = "down"
+    raw["l1PhysIf"][0]["adminSt"] = admin
+    raw["ethpmPhysIf"][0].update(operSt=oper, operStQual=qualifier)
+    raw["ospfAdjEp"][0]["operSt"] = "down"
+    states = _states(raw)
+    assert states[key] == states[PATH] == "unknown"
+    assert states[raw["ospfAdjEp"][0]["dn"]] == "unknown"
+    raw["l1PhysIf"] = None
+    assert _states(raw)[key] == "unknown"
+
+
+@pytest.mark.parametrize("family,down,partial,off", [
+    ("tunnelIf", "down", "unsupported", "down"),
+    ("bgpPeerEntry", "idle", "active", "shut"),
+    ("ospfAdjEp", "down", "exchange", "two-way"),
+])
+def test_aci_connection_states(family, down, partial, off):
+    raw = build_sample_raw()
+    row, = raw[family]
+    key = row["dn"]
+    assert _states(raw)[key] == "up"
+    row["operSt"] = down
+    assert _states(raw)[key] == "down"
+    row["operSt"] = partial
+    assert _states(raw)[key] == ("unknown" if family == "tunnelIf" else "degraded")
+    row["operSt"] = off
+    if family == "tunnelIf":
+        row["adminSt"] = "down"
+    assert _states(raw)[key] == "unknown"
+    raw["fabricNode"][1]["fabricSt"] = "maintenance"
+    row.update(operSt=down, adminSt="up")
+    assert _states(raw)[key] == "unknown"
 
 
 async def test_relogin_replays_only_expired_page(apic):
@@ -314,6 +408,9 @@ async def test_versions_and_parallel_links_keep_their_own_evidence(apic):
         (POD + "/lnkcnt-101/lnk-101-1-49-to-201-1-2", LEAF, "eth1/49", SPINE, "eth1/2"),
         (second, LEAF, "eth1/50", SPINE, "eth1/3"),
     ]
+    assert {e.entity_id: e.state for e in extract_entity_states("cisco_aci", 1, snapshot) if e.entity_type == "link"} == {
+        link["dn"]: "up", second: "unknown",
+    }
 
 
 @pytest.mark.parametrize("change", [
