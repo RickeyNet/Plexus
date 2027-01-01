@@ -118,6 +118,13 @@ async def _sources(entries: list[tuple[int, dict]], as_of: datetime) -> tuple[di
         latest = entry["snapshot"]
         provider = str(latest.get("provider") or "meraki")
         snapshot = await _snapshot(kept[org_ref]) if org_ref in kept else None
+        if provider == "cisco_aci" and snapshot is not None:
+            # A retained snapshot can already be in either cache when the
+            # login changes. Only use the current account's endpoint data.
+            if (snapshot.get("collection") or {}).get("access_revision", 0) != (
+                latest.get("collection") or {}
+            ).get("access_revision", 0):
+                snapshot = None
         if snapshot is None:
             name = str((latest.get("org") or {}).get("name") or provider)
             snapshot = {

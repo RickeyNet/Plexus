@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Topology: the map and HTML export show [Cisco ACI](docs/cisco-aci.md#topology-map-and-path-trace) endpoint groups and external connections. **Path Mode** finds the leaf, checks contracts in both directions and explains when it cannot decide.
 - Software: **Versions** tracks [Cisco ACI](docs/cisco-aci.md#software-versions-and-support) controllers, leaves and spines, shows published support dates for selected releases and checks Cisco advisories. APIC product matches stay unconfirmed until you enter affected versions.
 - Monitoring: [Cisco ACI](docs/cisco-aci.md#availability-and-sla) now tracks device and connection outages, uptime and SLA alerts. You can also review fabric, tenant and endpoint group health scores and set alert rules for them.
 - Topology: **Sources** now lets you add, test, edit, schedule and remove [Cisco ACI](docs/cisco-aci.md), import selected controllers and switches, or load a sample fabric. Separate messages explain a rejected login, an untrusted certificate and missing read access.

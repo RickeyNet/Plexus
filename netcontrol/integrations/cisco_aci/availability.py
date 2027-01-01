@@ -25,7 +25,7 @@ _OSPF = {
 _PORT = {"up": "up", "down": "down", "link-up": "degraded"}
 _NODE_STATUS = {"up": "online", "down": "offline", "degraded": "alerting", "unknown": "unknown"}
 _EDGE_STATUS = {"up": "reachable", "down": "unreachable", "degraded": "degraded", "unknown": "unknown"}
-_SINGLE_PORT = re.compile(r"(topology/pod-\d+)/paths-(\d+)/pathep-\[(eth\d+/\d+(?:/\d+)?)\]")
+SINGLE_PORT = re.compile(r"(topology/pod-\d+)/paths-(\d+)/pathep-\[(eth\d+/\d+(?:/\d+)?)\]")
 
 
 def _switch(node: dict, systems: list[dict]) -> str:
@@ -59,7 +59,7 @@ def _controller(views: list[dict]) -> str:
     return "unknown"
 
 
-def _port_states(raw: dict) -> tuple[dict[str, str], set[str]]:
+def port_states(raw: dict) -> tuple[dict[str, str], set[str]]:
     runtime = {r["dn"]: r for r in raw["ethpmPhysIf"] or []}
     shutdown = {"admin-down", "channel-admin-down", "administratively-down"}
     disabled = {
@@ -90,7 +90,8 @@ def _link(row: dict, ends: list[str]) -> str:
     return "up" if row.get("linkState") == "ok" and wiring == "none" else "unknown"
 
 
-def qualify(raw: dict, nodes: dict, links: list[dict], systems: dict, external: list[dict]) -> list[dict]:
+def qualify(raw: dict, nodes: dict, links: list[dict], systems: dict, external: list[dict],
+            port_evidence: tuple[dict[str, str], set[str]]) -> list[dict]:
     """Set map statuses and return non-map runtime connections, keyed by their full DNs."""
     observers = {dn for dn, n in nodes.items() if n["role"] == "controller"}
     views: dict[str, list[dict]] = defaultdict(list)
@@ -115,7 +116,7 @@ def qualify(raw: dict, nodes: dict, links: list[dict], systems: dict, external: 
             continue
         node.update(status=_NODE_STATUS[state], raw_status=", ".join(evidence) or "unknown")
 
-    ports, disabled = _port_states(raw)
+    ports, disabled = port_evidence
     by_id = {row["dn"]: row for row in raw["fabricLink"] or []}
     for link in links:
         row = by_id[link["id"]]
@@ -142,7 +143,7 @@ def qualify(raw: dict, nodes: dict, links: list[dict], systems: dict, external: 
         # A resolved policy is not reachability. Follow only a single physical
         # port; never guess a member of a protected pair or port channel.
         target = attachment.get("target", "")
-        if match := _SINGLE_PORT.fullmatch(target):
+        if match := SINGLE_PORT.fullmatch(target):
             pod, number, port = match.groups()
             owner = f"{pod}/node-{number}"
             state = ports.get(f"{owner}/sys/phys-[{port}]", "unknown")

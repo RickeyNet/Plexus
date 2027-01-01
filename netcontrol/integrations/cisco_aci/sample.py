@@ -14,6 +14,10 @@ ROUTED = "uni/tn-Sample/out-Transit"
 BRIDGED = "uni/tn-Sample/l2out-Exchange"
 TENANT = "uni/tn-Sample"
 EPG = TENANT + "/ap-Store/epg-Web"
+BACKEND = TENANT + "/ap-Store/epg-Backend"
+ACCESS = POD + "/paths-101/pathep-[eth1/6]"
+WEB_IP = "192.0.2.101"
+BACKEND_IP = "192.0.2.102"
 
 
 def build_sample_raw() -> dict:
@@ -31,7 +35,7 @@ def build_sample_raw() -> dict:
 
 
 def sample_data() -> dict[str, list[dict]]:
-    ports = [(LEAF, "eth1/5"), (LEAF, "eth1/49"), (SPINE, "eth1/2")]
+    ports = [(LEAF, "eth1/5"), (LEAF, "eth1/49"), (SPINE, "eth1/2"), (LEAF, "eth1/6")]
     l3node = ROUTED + "/lnodep-Border"
     l3if = l3node + "/lifp-Uplink"
     l2node = BRIDGED + "/lnodep-Bridge"
@@ -43,6 +47,14 @@ def sample_data() -> dict[str, list[dict]]:
          "address": "192.0.2.11", "model": "N9K", "version": "16.1(2a)", "fabricSt": "active"},
         {"dn": SPINE, "id": "201", "role": "spine", "name": "spine-one", "serial": "SAMPLE-S1",
          "address": "192.0.2.21", "model": "N9K", "version": "16.1(2a)", "fabricSt": "active"},
+    ]
+    ctx, bd = TENANT + "/ctx-Blue", TENANT + "/BD-Store"
+    contract, filt = TENANT + "/brc-WebAccess", TENANT + "/flt-HTTPS"
+    subject = contract + "/subj-Secure"
+    clients = [
+        {"dn": f"{group}/cep-02:00:00:00:00:0{i}", "mac": f"02:00:00:00:00:0{i}",
+         "bdDn": bd, "vrfDn": ctx, "encap": f"vlan-10{i}"}
+        for i, group in enumerate((EPG, BACKEND), 1)
     ]
     return {
         "fabricNode": devices,
@@ -56,7 +68,8 @@ def sample_data() -> dict[str, list[dict]]:
         "fabricLink": [{"dn": POD + "/lnkcnt-101/lnk-101-1-49-to-201-1-2",
                         "n1": "101", "s1": "1", "p1": "49", "sp1": "0",
                         "n2": "201", "s2": "1", "p2": "2", "sp2": "0", "linkState": "ok", "wiringIssues": "none"}],
-        "fabricPathEp": [{"dn": PATH, "name": "eth1/5"}, {"dn": PAIR, "name": "outside"}],
+        "fabricPathEp": [{"dn": PATH, "name": "eth1/5"}, {"dn": PAIR, "name": "outside"},
+                         {"dn": ACCESS, "name": "eth1/6"}],
         "l1PhysIf": [{"dn": f"{node}/sys/phys-[{port}]", "id": port, "adminSt": "up"} for node, port in ports],
         "ethpmPhysIf": [{"dn": f"{node}/sys/phys-[{port}]/phys", "operSt": "up", "operStQual": "none"}
                         for node, port in ports],
@@ -67,7 +80,7 @@ def sample_data() -> dict[str, list[dict]]:
         "ospfAdjEp": [{"dn": LEAF + "/sys/ospf/inst-default/dom-Sample:Blue/if-[eth1/5]/adj-192.0.2.25",
                        "id": "192.0.2.25", "peerIp": "198.51.100.2", "operSt": "full"}],
         "l3extOut": [{"dn": ROUTED, "name": "Transit"}],
-        "l3extInstP": [{"dn": ROUTED + "/instP-Outside", "name": "Outside"}],
+        "l3extInstP": [{"dn": ROUTED + "/instP-Outside", "name": "Outside", "matchT": "AtleastOne"}],
         "l3extSubnet": [{"dn": ROUTED + "/instP-Outside/extsubnet-[203.0.113.0/24]",
                          "ip": "203.0.113.0/24", "scope": "import-security"}],
         "l3extRsEctx": [{"dn": ROUTED + "/rsectx", "tDn": "uni/tn-Sample/ctx-Blue", "state": "formed"}],
@@ -86,4 +99,36 @@ def sample_data() -> dict[str, list[dict]]:
         "l2extRsPathL2OutAtt": [{"dn": f"{l2if}/rspathL2OutAtt-[{PAIR}]", "tDn": PAIR, "state": "formed"}],
         "fabricHealthTotal": [{"dn": "topology/health", "cur": "99", "updTs": "2026-12-01T12:00:00Z"}],
         "healthInst": [{"dn": TENANT + "/health", "cur": "95"}, {"dn": EPG + "/health", "cur": "94"}],
+        "fvTenant": [{"dn": TENANT, "name": "Sample"}],
+        "fvAp": [{"dn": TENANT + "/ap-Store", "name": "Store"}],
+        "fvCtx": [{"dn": ctx, "name": "Blue", "pcEnfPref": "enforced"}],
+        "fvBD": [{"dn": bd, "name": "Store", "unicastRoute": "yes"}],
+        "fvRsCtx": [{"dn": bd + "/rsctx", "tDn": ctx, "state": "formed"}],
+        "fvSubnet": [{"dn": bd + "/subnet-[192.0.2.97/27]", "ip": "192.0.2.97/27", "scope": "private", "ctrl": "nd"}],
+        "fvAEPg": [{"dn": group, "name": group.split("epg-")[-1], "prefGrMemb": "exclude",
+                    "pcEnfPref": "unenforced", "matchT": "AtleastOne"}
+                    for group in (EPG, BACKEND)],
+        "fvRsBd": [{"dn": group + "/rsbd", "tDn": bd, "state": "formed"} for group in (EPG, BACKEND)],
+        "fvRsPathAtt": [{"dn": f"{EPG}/rspathAtt-[{ACCESS}]", "tDn": ACCESS, "state": "formed", "encap": "vlan-101"}],
+        "fvCEp": clients,
+        "fvIp": [{"dn": f"{client['dn']}/ip-[{addr}]", "addr": addr}
+                 for client, addr in zip(clients, (WEB_IP, BACKEND_IP), strict=True)],
+        "fvRsCEpToPathEp": [{"dn": f"{client['dn']}/rscEpToPathEp-[{ACCESS}]", "tDn": ACCESS, "state": "formed"}
+                            for client in clients],
+        "fvRsCons": [{"dn": EPG + "/rscons-WebAccess", "tDn": contract, "state": "formed"}],
+        "fvRsProv": [{"dn": group + "/rsprov-WebAccess", "tDn": contract, "state": "formed", "matchT": "AtleastOne"}
+                     for group in (BACKEND, ROUTED + "/instP-Outside")],
+        "vzBrCP": [{"dn": contract, "name": "WebAccess", "scope": "context"}],
+        "vzSubj": [{"dn": subject, "name": "Secure", "revFltPorts": "yes",
+                    "consMatchT": "AtleastOne", "provMatchT": "AtleastOne"}],
+        "vzConsLbl": [], "vzProvLbl": [], "vzConsCtrctLbl": [], "vzProvCtrctLbl": [],
+        "vzConsSubjLbl": [], "vzProvSubjLbl": [],
+        "vzRsSubjFiltAtt": [{"dn": subject + "/rssubjFiltAtt-HTTPS", "tDn": filt,
+                             "state": "formed", "action": "permit"}],
+        "vzFilter": [{"dn": filt, "name": "HTTPS"}],
+        "vzEntry": [{"dn": filt + "/e-TLS", "name": "TLS", "etherT": "ip", "prot": "tcp",
+                     "sFromPort": "unspecified", "sToPort": "unspecified", "dFromPort": "443", "dToPort": "443",
+                     "tcpRules": "", "stateful": "no", "applyToFrag": "no"}],
+        "vzRsFiltAtt": [], "vzRsSubjGraphAtt": [], "fvRsConsIf": [], "fvRsSecInherited": [],
+        "fvRsProtBy": [], "vzRsAnyToProv": [], "vzRsAnyToCons": [],
     }

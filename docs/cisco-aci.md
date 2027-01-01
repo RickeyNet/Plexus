@@ -62,6 +62,51 @@ before importing again. **Delete** removes the login and collection history;
 imported inventory hosts remain. Both actions close the source's software
 alerts and end its current version records, keeping their history.
 
+## Topology map and path trace
+
+Open **Topology** after a collection. The map groups switches by pod and
+application endpoint groups (EPGs) and external connections by tenant.
+Select an EPG to see learned addresses, MACs, paths and which contracts it
+consumes or provides. A single line to a leaf can represent several
+endpoints. A static binding shows where the group is configured. It does
+not tell you where a particular address was learned. Two leaves attached
+to the same group or external connection still need a fabric path between
+them.
+
+In [Path Mode](path-trace.md), try the sample source with `192.0.2.101`
+as the source and `192.0.2.102` as the destination. Set **Traffic** to
+TCP port `443`. The Web group consumes the WebAccess contract that Backend
+provides. The filter permits HTTPS and reverses the ports for replies.
+Try TCP port `22` instead: no term permits it in the enforced VRF, so the
+trace reports **Blocked**.
+
+For `203.0.113.9` on TCP port `443`, the sample trace reaches the Transit
+L3Out. The most specific external security prefix in the same VRF selects
+an external group. The trace checks its contract and follows the matching
+border leaf and port. **Could not be decided** means APIC's policy does
+not establish an installed route or a return path beyond that connection.
+Even when another source lists the destination, a deny stops at the fabric
+and a permit still needs evidence of a handoff. A local subnet in another
+VRF does not prevent the exit when its ownership is clear.
+L2Out attachments appear on the map but do not supply routed exits.
+
+The result models the configuration visible to the APIC login. It does
+not show whether a packet actually crossed the fabric. Plexus needs a
+unique learned endpoint, a physical leaf port, connected subnets, an
+enforced VRF and readable contract and filter data. Between leaves it
+needs a single confirmed path through a spine. Routed traffic also needs
+a gateway on each local subnet it uses. A subnet marked **No default
+gateway** can still locate a host on its own LAN. Overlapping addresses,
+protected paths, incomplete reads, conflicting terms, contract or subject
+labels and service graphs can prevent a decision. Check collection
+warnings and the login's security domains: APIC can omit objects silently.
+Collect again after an endpoint moves or if a saved collection predates
+these reads.
+
+The HTML map includes the group and port details and keeps a saved trace
+to an outside address. With the offline tracer included, type an address
+such as `203.0.113.9` and press Enter to trace it from the saved snapshot.
+
 ## Availability and SLA
 
 Open **Monitoring > Availability & SLA > Integrations** and select **Cisco

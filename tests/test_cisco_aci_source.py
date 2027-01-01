@@ -1,6 +1,7 @@
 """Cisco ACI in Sources: real API and storage with an offline APIC transport."""
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -500,6 +501,82 @@ def test_aci_sample_reload_and_conflicting_fabrics(api, server):
     assert _collect(api, live)["status"] == "completed"
     collision = api.post(f"{live}/import-devices", json={**body, "new_group_name": "Live"})
     assert collision.status_code == 409 and "No link" in collision.text
+
+
+def test_aci_map_contracts_and_html_export(api, server, tmp_path, monkeypatch):
+    from netcontrol.integrations.pathtrace import offline
+
+    from test_path_trace import _export_data, _fake_pyodide, _subnet_pick, _unpack
+    from viewer_harness import run_viewer
+
+    path = _add(api)
+    assert _collect(api, path)["status"] == "completed"
+    graph = api.get("/api/topology").json()
+    ids = {node["meraki"]["node_id"]: node["id"] for node in graph["nodes"]
+           if (node.get("meraki") or {}).get("provider") == "cisco_aci"}
+    leaf, spine, web, backend, routed, bridged = (
+        ids[key] for key in (sample.LEAF, sample.SPINE, sample.EPG, sample.BACKEND, sample.ROUTED, sample.BRIDGED)
+    )
+    links = {(e["from"], e["to"]): e for e in graph["edges"] if e.get("provider") == "cisco_aci"}
+    assert set(links) == {(leaf, spine), (web, leaf), (backend, leaf), (routed, leaf), (bridged, leaf)}
+    assert links[leaf, spine]["protocol"] == "fabric" and links[leaf, spine]["source_interface"] == "eth1/49"
+    assert links[web, leaf]["target_interface"] == "eth1/6" and "static binding" in links[web, leaf]["label"]
+    assert links[bridged, leaf]["status"] == "unknown"  # protected pair, not a physical member
+    params = {"source": sample.WEB_IP, "destination": sample.BACKEND_IP, "protocol": "tcp", "port": 443}
+    allowed = api.get("/api/topology/path", params=params).json()
+    assert allowed["verdict"] == "allowed", allowed
+    assert [h["node"] for h in allowed["request"]["hops"]] == [web, leaf, backend]
+    assert [h["node"] for h in allowed["reply"]["hops"]] == [backend, leaf, web]
+    assert "WebAccess" in str(allowed["request"]["hops"][1]["items"])
+    blocked = api.get("/api/topology/path", params={**params, "port": 22}).json()
+    assert blocked["verdict"] == "blocked" and "No contract term" in blocked["summary"]
+    outside = api.get("/api/topology/path", params={**params, "destination": "203.0.113.9"}).json()
+    assert [h["node"] for h in outside["request"]["hops"]] == [web, leaf, routed]
+    assert outside["verdict"] == "unknown" and "return path" in outside["summary"]
+
+    _fake_pyodide(tmp_path, monkeypatch)
+    query = {"traffic": {"protocol": "tcp", "port": 443}, "picks": [
+        _subnet_pick(api, sample.WEB_IP, sample.EPG), _subnet_pick(api, sample.BACKEND_IP, sample.BACKEND),
+    ]}
+    page = api.get("/api/topology/export.html", params={"path": json.dumps(query)})
+    exported = _export_data(page)
+    assert {s["cidr"] for s in exported["subnets"] if s["node_id"] in (web, backend)} == {
+        sample.WEB_IP + "/32", sample.BACKEND_IP + "/32",
+    }
+    leg = exported["path"]["legs"][0]["forward"]
+    assert leg["verdict"] == "allowed"
+    edges = {e["gid"]: e["id"] for e in exported["edges"]}
+    assert [h["edge"] for h in leg["request"]["hops"]] == [
+        None, edges[links[web, leaf]["id"]], edges[links[backend, leaf]["id"]],
+    ]
+    assert "netcontrol/integrations/pathtrace/aci.py" in json.loads(_unpack(page.text, "tracer-modules"))
+    trace = offline.build(json.loads(_unpack(page.text, "tracer-inputs"))).trace
+    assert trace(**params)["verdict"] == "allowed"
+    assert trace(**{**params, "port": 22})["verdict"] == "blocked"
+
+    # Enter an unowned address in the actual viewer, then give its request
+    # to the offline session with this file's inputs and remapped links.
+    address = "203.0.113.9"
+    asked = run_viewer(page.text, tmp_path, [{"enter": address}])["asked"]
+    request, = (r for r in asked if r["source"] == sample.WEB_IP and r.get("destination") == address)
+    assert request["source_node"] == web and request["destination_node"] is None
+    inputs = tmp_path / "inputs.json"
+    inputs.write_bytes(_unpack(page.text, "tracer-inputs"))
+    offline_leg = json.loads(offline.open_session(str(inputs))(json.dumps(request)))
+    assert offline_leg["verdict"] == "unknown" and "return path" in offline_leg["summary"]
+    assert [h["node"] for h in offline_leg["request"]["hops"]] == [web, leaf, routed]
+    assert offline_leg["request"]["hops"][-1]["edge"] == edges[links[routed, leaf]["id"]]
+
+    # A file with only the saved trace must restore that same leg too.
+    query["picks"][1] = {"key": f"i:{address}", "label": address, "address": address}
+    saved = api.get("/api/topology/export.html", params={"path": json.dumps(query), "engine": "0"})
+    embedded = _export_data(saved)["path"]
+    assert embedded["picks"][1]["node"] is None and embedded["picks"][1]["address"] == address
+    saved_leg = embedded["legs"][0]["forward"]
+    assert saved_leg["verdict"] == "unknown" and "return path" in saved_leg["summary"]
+    assert [h["node"] for h in saved_leg["request"]["hops"]] == [web, leaf, routed]
+    shown, = run_viewer(saved.text, tmp_path, [{"look": True}])["seen"]
+    assert "L3Out Transit" in shown["text"] and address in shown["text"]
 
 
 def test_aci_viewer_cannot_change_login_or_import(api, server):

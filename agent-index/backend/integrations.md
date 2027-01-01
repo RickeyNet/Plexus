@@ -36,6 +36,10 @@ switches, fabric links and runtime connections. `metrics.py` selects
 fabric, tenant and EPG health scores. `apply_topology_entity_states`
 stores them under the source revision lock; `entity_values.record_aci_values`
 judges the rules. Health rows have no uptime target.
+`cisco_aci/forwarding.py` projects groups and external attachments.
+`meraki/subnets.py` indexes learned addresses only. `pathtrace/aci.py`
+checks the contracts and follows confirmed links to the destination or
+the L3Out policy boundary, including in the HTML export.
 
 | Package | client | collector | normalize | sample | Other |
 |---|---|---|---|---|---|

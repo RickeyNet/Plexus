@@ -10,7 +10,7 @@ import httpx
 import pytest
 from netcontrol.integrations import http_common
 from netcontrol.integrations.availability import extract_entity_states
-from netcontrol.integrations.cisco_aci import client as api
+from netcontrol.integrations.cisco_aci import client as api, sample
 from netcontrol.integrations.cisco_aci.collector import check_access, collect_cisco_aci
 from netcontrol.integrations.cisco_aci.normalize import build_snapshot
 from netcontrol.integrations.cisco_aci.sample import (
@@ -152,7 +152,7 @@ async def test_read_only_fabric_scan(apic, caplog, monkeypatch):
         ("controller", "aci-apic"), ("leaf", "aci-switch"), ("spine", "aci-switch"),
     ]
     assert nodes[LEAF]["version"] == "16.1(2a)" and nodes[LEAF]["status"] == "online"
-    link, = snapshot["edges"]
+    link, = (e for e in snapshot["edges"] if e["kind"] == "fabric")
     assert (link["a"], link["b"], link["a_port"], link["b_port"]) == (LEAF, SPINE, "eth1/49", "eth1/2")
     targets = {r["class"]: r for r in snapshot["external"] if "target" in r}
     assert targets["l3extRsNodeL3OutAtt"]["target"] == LEAF
@@ -404,7 +404,8 @@ async def test_versions_and_parallel_links_keep_their_own_evidence(apic):
     nodes = {node["id"]: node for node in snapshot["nodes"]}
     assert nodes[LEAF]["version_conflict"] and nodes[LEAF]["version"] == "16.1(2b)"
     assert nodes[CONTROLLER]["version"] == "6.1(2a)" and not nodes[CONTROLLER]["version_conflict"]
-    assert [(e["id"], e["a"], e["a_port"], e["b"], e["b_port"]) for e in snapshot["edges"]] == [
+    assert [(e["id"], e["a"], e["a_port"], e["b"], e["b_port"])
+            for e in snapshot["edges"] if e["kind"] == "fabric"] == [
         (POD + "/lnkcnt-101/lnk-101-1-49-to-201-1-2", LEAF, "eth1/49", SPINE, "eth1/2"),
         (second, LEAF, "eth1/50", SPINE, "eth1/3"),
     ]
@@ -470,7 +471,8 @@ async def test_dns_rotation_keeps_one_member_then_discards_unfinished_pages(apic
 
 
 async def test_minute_budget_includes_retries_and_session_calls(apic, monkeypatch):
-    monkeypatch.setattr(api, "MAX_SECONDS", 3600)
+    # One minute per class plus the login, retries, cookie refreshes and logout.
+    monkeypatch.setattr(api, "MAX_SECONDS", (len(apic.data) + 20) * 60)
     send = api.send_request
 
     async def delayed_first_read(method, url, **options):
@@ -539,3 +541,203 @@ async def test_attachment_keeps_valid_extender_but_requires_visible_owner(apic):
     assert raw["parts"]["fabricPathEp"]["complete"]
     path, = (r for r in build_snapshot(raw)["external"] if r["class"] == "l3extRsPathL3OutAtt")
     assert "target" not in path and path["unresolved"] == "parent_not_visible"
+
+
+def _aci_trace(snapshot, *, destination=sample.BACKEND_IP, port=443):
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    from test_path_trace import _tracer
+
+    subnets = [{"org_ref": 7, **row} for row in subnet_index(snapshot)]
+    return _tracer({7: snapshot}, subnets=subnets).trace(sample.WEB_IP, destination, protocol="tcp", port=port)
+
+
+@pytest.mark.parametrize("gap", [
+    "denied", "unresolved", "unknown_term", "missing_path", "protected_path", "duplicate_ip", "wrong_vrf",
+    "missing_subject", "graph", "incomplete", "down_port", "no_reverse_evidence",
+])
+async def test_aci_undecided_instead_of_guessing(apic, gap):
+    data = apic.data
+    if gap == "denied":
+        apic.overrides["fvRsCons"] = [httpx.Response(403)]
+    elif gap == "unresolved":
+        data["fvRsProv"][0].update(tDn="uni/tn-Other/brc-WebAccess", tnVzBrCPName="WebAccess")
+    elif gap == "unknown_term":
+        data["vzEntry"][0]["dToPort"] = "unknown"
+    elif gap == "missing_path":
+        data["fvRsCEpToPathEp"].pop(0)  # the static binding is still present
+    elif gap == "protected_path":
+        row = data["fvRsCEpToPathEp"][0]
+        row.update(tDn=PAIR, dn=row["dn"].replace(sample.ACCESS, PAIR))
+    elif gap == "duplicate_ip":
+        data["fvIp"].append({"dn": data["fvCEp"][1]["dn"] + f"/ip-[{sample.WEB_IP}]", "addr": sample.WEB_IP})
+    elif gap == "wrong_vrf":
+        data["fvCEp"][1]["vrfDn"] = sample.TENANT + "/ctx-Red"
+    elif gap == "missing_subject":
+        data["vzSubj"].clear()
+    elif gap == "graph":
+        data["vzRsSubjGraphAtt"].append({"dn": data["vzSubj"][0]["dn"] + "/rsSubjGraphAtt"})
+    elif gap == "down_port":
+        data["ethpmPhysIf"][-1]["operSt"] = "down"
+    elif gap == "no_reverse_evidence":
+        del data["vzSubj"][0]["revFltPorts"]
+    raw = await collect_cisco_aci(apic.client())
+    if gap == "incomplete":
+        raw["parts"]["vzEntry"]["complete"] = False
+    result = _aci_trace(build_snapshot(raw))
+    assert result["verdict"] == "unknown" and result["summary"], result
+
+
+def test_aci_deny_and_reply_ports_are_evaluated():
+    raw = build_sample_raw()
+    raw["vzRsSubjFiltAtt"][0]["action"] = "deny"
+    denied = _aci_trace(build_snapshot(raw))
+    assert denied["verdict"] == "blocked" and "Deny:" in denied["summary"]
+    raw["vzRsSubjFiltAtt"][0]["action"] = "permit"
+    raw["vzSubj"][0]["revFltPorts"] = "no"
+    denied = _aci_trace(build_snapshot(raw))
+    assert denied["request"]["verdict"] == "allowed" and denied["reply"]["verdict"] == "blocked"
+    assert denied["verdict"] == "blocked"
+
+
+@pytest.mark.parametrize(("kind", "owner", "rn"), [
+    ("vzConsSubjLbl", "vzSubj", "conssubjlbl"),
+    ("vzProvSubjLbl", "vzSubj", "provsubjlbl"),
+    ("vzConsLbl", "fvRsCons", "conslbl"),
+    ("vzProvLbl", "fvRsProv", "provlbl"),
+    ("vzConsCtrctLbl", "fvAEPg", "cCtrctLbl"),
+    ("vzProvCtrctLbl", "fvAEPg", "pCtrctLbl"),
+])
+async def test_aci_labels_require_more_than_a_shared_filter(apic, kind, owner, rn):
+    parent = apic.data[owner][0]["dn"]
+    apic.data[kind].append({"dn": f"{parent}/{rn}-Required", "name": "Required"})
+    result = _aci_trace(build_snapshot(await collect_cisco_aci(apic.client())))
+    assert result["verdict"] == "unknown" and "Label matching" in result["summary"]
+
+
+def test_aci_incomplete_label_evidence():
+    raw = build_sample_raw()
+    raw["vzSubj"][0]["consMatchT"] = "All"
+    assert _aci_trace(build_snapshot(raw))["verdict"] == "unknown"
+    raw["vzSubj"][0]["consMatchT"] = "AtleastOne"
+    del raw["parts"]["vzConsSubjLbl"]  # saved before label reads
+    assert _aci_trace(build_snapshot(raw))["verdict"] == "unknown"
+
+
+def _add_aci_bd(data, vrf):
+    bd = sample.TENANT + "/BD-Second"
+    data["fvBD"].append({"dn": bd, "name": "Second", "unicastRoute": "yes"})
+    data["fvRsCtx"].append({"dn": bd + "/rsctx", "tDn": vrf, "state": "formed"})
+    data["fvSubnet"].append({"dn": bd + "/subnet-[203.0.113.1/24]", "ip": "203.0.113.1/24", "ctrl": "nd"})
+    return bd
+
+
+async def test_aci_routing_requires_gateway_controls(apic):
+    data = apic.data
+    bd = _add_aci_bd(data, data["fvCtx"][0]["dn"])
+    data["fvRsBd"][1]["tDn"] = data["fvCEp"][1]["bdDn"] = bd
+    data["fvIp"][1].update(addr="203.0.113.9", dn=data["fvCEp"][1]["dn"] + "/ip-[203.0.113.9]")
+    data["fvSubnet"][1]["ctrl"] = "nd,no-default-gateway"
+    raw = await collect_cisco_aci(apic.client())
+    result = _aci_trace(build_snapshot(raw), destination="203.0.113.9")
+    assert result["verdict"] == "unknown" and "gateway" in result["summary"]
+    by_bd = {row["parent"]: row for row in raw["fvSubnet"]}
+    by_bd[bd]["ctrl"] = "nd"
+    assert _aci_trace(build_snapshot(raw), destination="203.0.113.9")["verdict"] == "allowed"
+    del by_bd[data["fvBD"][0]["dn"]]["ctrl"]
+    assert _aci_trace(build_snapshot(raw), destination="203.0.113.9")["verdict"] == "unknown"
+
+
+async def test_aci_only_an_unrelated_vrf_can_be_ignored_at_exit(apic):
+    red = sample.TENANT + "/ctx-Red"
+    apic.data["fvCtx"].append({"dn": red, "name": "Red", "pcEnfPref": "enforced"})
+    _add_aci_bd(apic.data, red)
+    raw = await collect_cisco_aci(apic.client())
+    result = _aci_trace(build_snapshot(raw), destination="203.0.113.9")
+    assert result["request"]["hops"][-1]["label"] == "L3Out Transit"
+    assert "WebAccess" in str(result["request"]["hops"][1]["items"])
+    relation = next(r for r in raw["fvRsCtx"] if r["tDn"] == red)
+    for vrf in (sample.TENANT + "/ctx-Blue", sample.TENANT + "/ctx-Unseen"):
+        relation["tDn"] = vrf
+        result = _aci_trace(build_snapshot(raw), destination="203.0.113.9")
+        assert result["verdict"] == "unknown" and result["request"]["hops"][-1]["label"] == "border-leaf"
+
+
+def test_aci_external_contract_precedes_unconfirmed_handoff():
+    from netcontrol.integrations.meraki.subnets import subnet_index
+
+    from test_path_trace import _node, _snapshot, _tracer
+
+    fabric = build_snapshot(build_sample_raw())
+    other = _snapshot("Branch", [_node("gateway", "appliance", "branch", "Branch gateway")], [], {"branch": "Branch"})
+    rows = [{"org_ref": 7, **s} for s in subnet_index(fabric)]
+    rows.append({"org_ref": 8, "node_id": "gateway", "cidr": "203.0.113.0/24", "kind": "vlan", "site_id": "branch"})
+    tracer = _tracer({7: fabric, 8: other}, subnets=rows)
+    denied = tracer.trace(sample.WEB_IP, "203.0.113.9", protocol="tcp", port=22)
+    assert denied["verdict"] == "blocked" and "No contract term" in denied["summary"]
+    result = tracer.trace(sample.WEB_IP, "203.0.113.9", protocol="tcp", port=443)
+    assert result["verdict"] == "unknown" and "handoff" in result["summary"]
+    assert [h["label"] for h in result["request"]["hops"]] == ["EPG Web", "border-leaf", "L3Out Transit"]
+
+
+async def test_aci_endpoint_move_uses_the_new_leaf_and_fabric_links(apic, tmp_path):
+    from netcontrol.integrations.meraki.html_export import render_topology_html
+
+    from test_path_trace import _tracer
+    from viewer_harness import run_viewer
+
+    data = apic.data
+    second = POD + "/node-102"
+    access = sample.ACCESS.replace("paths-101", "paths-102")
+    data["fabricNode"].append({**data["fabricNode"][1], "dn": second, "id": "102", "serial": "SAMPLE-L2",
+                               "name": "access-leaf", "address": "192.0.2.12"})
+    data["topSystem"].append({**data["fabricNode"][-1], "dn": second + "/sys", "podId": "1", "state": "in-service"})
+    data["fabricPathEp"].append({"dn": access, "name": "eth1/6"})
+    path = data["fvRsCEpToPathEp"][1]
+    path.update(tDn=access, dn=path["dn"].replace(sample.ACCESS, access))
+    binding = data["fvRsPathAtt"][0]
+    data["fvRsPathAtt"].append({**binding, "dn": binding["dn"].replace(sample.ACCESS, access), "tDn": access})
+    for node, port in ((second, "eth1/6"), (second, "eth1/49"), (SPINE, "eth1/3")):
+        dn = f"{node}/sys/phys-[{port}]"
+        data["l1PhysIf"].append({"dn": dn, "id": port, "adminSt": "up"})
+        data["ethpmPhysIf"].append({"dn": dn + "/phys", "operSt": "up", "operStQual": "none"})
+    data["fabricLink"].append({**data["fabricLink"][0], "n1": "102", "p2": "3",
+                               "dn": POD + "/lnkcnt-102/lnk-102-1-49-to-201-1-3"})
+    raw = await collect_cisco_aci(apic.client())
+    result = _aci_trace(build_snapshot(raw))
+    assert result["verdict"] == "allowed"
+    assert [h["label"] for h in result["request"]["hops"]] == [
+        "EPG Web", "border-leaf", "spine-one", "access-leaf", "EPG Backend",
+    ]
+    raw["fabricLink"].pop()
+    isolated = build_snapshot(raw)
+    assert _aci_trace(isolated)["verdict"] == "unknown"
+    tracer = _tracer({7: isolated})
+    a, b, web, out = (tracer.graph_of[7, dn] for dn in (LEAF, second, sample.EPG, sample.BRIDGED))
+    assert tracer._shortest(a, web) and tracer._shortest(web, b)
+    assert tracer._shortest(a, out) and tracer._shortest(out, b)
+    assert tracer._shortest(a, b) is None
+    shown, = run_viewer(render_topology_html(isolated), tmp_path, [
+        {"device": "border-leaf"}, {"device": "access-leaf", "look": True},
+    ])["seen"]
+    assert "No path over links that are up." in shown["text"]
+
+
+@pytest.mark.parametrize("gap", ["route_only", "missing_node", "wrong_context", "ambiguous_prefix", "no_gateway"])
+async def test_aci_no_unconfirmed_exit(apic, gap):
+    data = apic.data
+    if gap == "route_only":
+        data["l3extSubnet"][0]["scope"] = "import-rtctrl"
+    elif gap == "missing_node":
+        data["l3extRsNodeL3OutAtt"].clear()
+    elif gap == "wrong_context":
+        data["l3extRsEctx"][0]["tDn"] = sample.TENANT + "/ctx-Red"
+    elif gap == "no_gateway":
+        data["fvSubnet"][0]["ctrl"] = "no-default-gateway"
+    else:
+        data["l3extInstP"].append({"dn": ROUTED + "/instP-Other", "name": "Other"})
+        subnet = data["l3extSubnet"][0]
+        data["l3extSubnet"].append({**subnet, "dn": subnet["dn"].replace("Outside", "Other")})
+    result = _aci_trace(build_snapshot(await collect_cisco_aci(apic.client())), destination="203.0.113.9")
+    assert result["verdict"] == "unknown"
+    assert not any(h["label"] == "L3Out Transit" for h in result["request"]["hops"])

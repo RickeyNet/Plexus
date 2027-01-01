@@ -4422,8 +4422,10 @@ def _parse_export_path(raw: str | None) -> dict[str, Any] | None:
         if not isinstance(pick, dict):
             raise _bad_path(f"pick {number} must be an object")
         node = pick.get("node")
-        if isinstance(node, bool) or not (isinstance(node, int) or (isinstance(node, str) and node.strip())):
-            raise _bad_path(f"pick {number} has no node")
+        if node is not None and (isinstance(node, bool) or not (
+            isinstance(node, int) or (isinstance(node, str) and node.strip())
+        )):
+            raise _bad_path(f"pick {number} has an invalid node")
         label = pick.get("label")
         if not isinstance(label, str) or not label.strip():
             raise _bad_path(f"pick {number} has no label")
@@ -4433,12 +4435,17 @@ def _parse_export_path(raw: str | None) -> dict[str, Any] | None:
         address = pick.get("address")
         if address is not None and not isinstance(address, str):
             raise _bad_path(f"pick {number} has an address that is not a string")
+        address = (address or "").strip() or None
+        if node is None and (subnet is not None or not address):
+            raise _bad_path(f"pick {number} has no node or standalone address")
+        if address and subnet is None and net(address) is None:
+            raise _bad_path(f"pick {number} needs an IP address or network")
         parsed.append(
             {
-                "node": _graph_node_id(str(node)),
+                "node": _graph_node_id(str(node)) if node is not None else None,
                 "label": label.strip(),
                 "subnet": subnet if subnet and str(subnet["cidr"]).strip() else None,
-                "address": (address or "").strip() or None,
+                "address": address,
             }
         )
     return {"protocol": protocol, "port": port, "source_user": source_user, "picks": parsed}
@@ -4450,12 +4457,15 @@ def _export_path_picks(path: dict[str, Any], node_ids: set[str]) -> list[dict[st
     picks: list[dict[str, Any]] = []
     seen: set[str] = set()
     for pick in path["picks"]:
-        node = str(pick["node"])
-        if node not in node_ids:
+        node = str(pick["node"]) if pick["node"] is not None else None
+        if node is not None and node not in node_ids:
             continue
         subnet = pick["subnet"]
-        address = pick["address"] if subnet else None
-        key = f"s:{address or str(subnet['cidr']).strip()}:{node}" if subnet else f"n:{node}"
+        address = pick["address"]
+        if subnet:
+            key = f"s:{address or str(subnet['cidr']).strip()}:{node}"
+        else:
+            key = f"i:{address}" if address else f"n:{node}"
         if key in seen:
             continue
         seen.add(key)
@@ -4480,7 +4490,7 @@ def _export_path_data(
     if tracer is not None:
         for i, first in enumerate(picks):
             for second in picks[i + 1 :]:
-                if not first["subnet"] or not second["subnet"]:
+                if not (first["subnet"] or first["address"]) or not (second["subnet"] or second["address"]):
                     continue
                 directions = [
                     offline_trace(
@@ -4591,7 +4601,7 @@ async def export_topology_html_api(
         picks = _export_path_picks(asked_path, {str(n["id"]) for n in graph.get("nodes") or []})
     # Packing the runtime the first time reads and compresses megabytes.
     with_engine = engine and await asyncio.to_thread(pyodide_runtime) is not None
-    traced_legs = sum(1 for pick in picks if pick["subnet"]) >= 2
+    traced_legs = sum(1 for pick in picks if pick["subnet"] or pick["address"]) >= 2
     sources = await _trace_sources(scope) if with_engine or traced_legs else None
     make_tracer = _tracer_of(sources) if sources is not None and traced_legs else None
     # The viewer picks the networks of inventory hosts too.

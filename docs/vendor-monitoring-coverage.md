@@ -13,6 +13,9 @@ or imported data. **No** = not implemented.
 
 [Cisco ACI](cisco-aci.md) in **Sources** reads controller and switch inventory,
 fabric links and external connections from APIC, on demand or on a schedule.
+The [map and path trace](cisco-aci.md#topology-map-and-path-trace) show
+learned attachments and evaluate group contracts. These policy results
+do not contribute to uptime.
 Selected devices can be imported. [Software Versions](cisco-aci.md#software-versions-and-support)
 tracks APIC and ACI switches separately. No release has been qualified
 on a live fabric. There is no APIC fault feed.

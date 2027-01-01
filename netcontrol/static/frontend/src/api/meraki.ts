@@ -491,11 +491,9 @@ export function topologyExportUrl(
   if (groupId != null) params.set("group_id", String(groupId));
   if (download) params.set("download", "1");
   if (!engine) params.set("engine", "0");
-  // An internet application, or an address in no collected subnet, is not on
-  // the exported map: the file carries the picks that are, and the traces
-  // between them.
-  const picks = (path?.picks ?? []).flatMap(({ key, node, label, subnet, address }) =>
-    node === undefined ? [] : [{ key, node, label, subnet, address: subnet && address }],
+  // A typed IP can be traced to a fabric boundary without a map owner.
+  const picks = (path?.picks ?? []).flatMap(({ key, node, label, subnet, address, app }) =>
+    app || (node === undefined && !address) ? [] : [{ key, node, label, subnet, address }],
   );
   if (path && picks.length) {
     const sourceUser = path.sourceUser?.trim();

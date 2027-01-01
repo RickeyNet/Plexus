@@ -2,9 +2,28 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from typing import Any
 
+# Keep the policy reads independent: an empty class and a denied read have
+# different meanings when evaluating the implicit inter-EPG deny.
+POLICY = {
+    "fvTenant": "name", "fvAp": "name", "fvCtx": "name seg pcEnfPref", "fvBD": "name seg unicastRoute",
+    "fvRsCtx": "tDn state", "fvSubnet": "ip scope ctrl",
+    "fvAEPg": "name pcTag pcEnfPref prefGrMemb matchT", "fvRsBd": "tDn state",
+    "fvRsPathAtt": "tDn encap state",
+    "vzBrCP": "name scope", "fvRsProv": "tDn tnVzBrCPName state matchT", "fvRsCons": "tDn tnVzBrCPName state",
+    "vzSubj": "name revFltPorts consMatchT provMatchT", "vzRsSubjFiltAtt": "tDn tnVzFilterName action state",
+    "vzConsLbl": "name", "vzProvLbl": "name", "vzConsCtrctLbl": "name", "vzProvCtrctLbl": "name",
+    "vzConsSubjLbl": "name", "vzProvSubjLbl": "name",
+    "vzFilter": "name",
+    "vzEntry": "name etherT prot sFromPort sToPort dFromPort dToPort tcpRules stateful applyToFrag icmpv4T icmpv6T",
+    # Detect policy trees outside the common bidirectional filter model.
+    "vzRsFiltAtt": "", "vzRsSubjGraphAtt": "", "fvRsConsIf": "", "fvRsSecInherited": "",
+    "fvRsProtBy": "", "vzRsAnyToProv": "", "vzRsAnyToCons": "",
+    "fvCEp": "mac encap bdDn vrfDn", "fvIp": "addr", "fvRsCEpToPathEp": "tDn state",
+}
 FIELDS = {
     "fabricNode": "id role name serial model address fabricSt version",
     "infraCont": "fbDmNm healthy",
@@ -21,7 +40,7 @@ FIELDS = {
     "bgpPeerEntry": "addr localIp operSt",
     "ospfAdjEp": "id peerIp operSt",
     "l3extOut": "name",
-    "l3extInstP": "name",
+    "l3extInstP": "name matchT",
     "l3extRsEctx": "tDn tnFvCtxName state",
     "l3extSubnet": "ip scope",
     "l3extLNodeP": "name",
@@ -36,6 +55,7 @@ FIELDS = {
     "l2extRsPathL2OutAtt": "tDn state",
     "fabricHealthTotal": "cur updTs",
     "healthInst": "cur updTs",
+    **POLICY,
 }
 REQUIRED = ("fabricNode", "infraCont")
 PARTITIONED = {"l1PhysIf", "ethpmPhysIf", "tunnelIf", "bgpPeerEntry", "ospfAdjEp"}
@@ -161,6 +181,23 @@ def project(name: str, item: Any, root: str) -> dict[str, str]:
         endpoints = tuple(row.get(k) for k in ("n1", "s1", "p1", "n2", "s2", "p2"))
         if not match or match.groups()[1:] != endpoints:
             raise ValueError
+    elif name in POLICY:
+        # A class read can include other parents (e.g. management EPGs).
+        # Only direct children of typed objects participate in the projection.
+        if parts[0] != "uni" or len(parts) < 2:
+            raise ValueError
+        row["parent"] = "/".join(parts[:-1])
+        if name == "fvIp":
+            match = re.fullmatch(r"ip-\[([^\[\]]+)\]", parts[-1])
+            if not match or ipaddress.ip_address(match[1]) != ipaddress.ip_address(row.get("addr", "")):
+                raise ValueError
+        if name == "fvCEp" and EPG.fullmatch(row["parent"]):
+            if not row.get("mac") or parts[-1].lower() != "cep-" + row["mac"].lower():
+                raise ValueError
+        if name in ("fvRsCEpToPathEp", "fvRsPathAtt") and row.get("tDn"):
+            relation = "rscEpToPathEp" if name == "fvRsCEpToPathEp" else "rspathAtt"
+            if not _PATH.fullmatch(row["tDn"]) or parts[-1] != f"{relation}-[{row['tDn']}]":
+                raise ValueError
     elif name in ("fabricHealthTotal", "healthInst"):
         # These classes also contain unrelated scores. Only exact parent
         # DNs are used by the health tracker.

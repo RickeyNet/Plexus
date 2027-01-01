@@ -83,6 +83,7 @@ from typing import Any
 from netcontrol.integrations.cato import network_rules as cato_network_rules
 from netcontrol.integrations.meraki.subnets import site_gateways
 from netcontrol.integrations.pathtrace import (
+    aci,
     apps as trace_apps,
     identity,
     policy_routes,
@@ -237,6 +238,7 @@ _PROVIDER_NAMES = {
     "appgate": "Appgate SDP",
     "opnsense": "OPNsense firewall",
     "cisco_sdwan": "Cisco Catalyst SD-WAN",
+    "cisco_aci": "Cisco ACI",
 }
 # Who reports the state of a link, by the provider of the snapshot it is from.
 _REPORTERS = {
@@ -247,6 +249,7 @@ _REPORTERS = {
     "appgate": "Appgate",
     "opnsense": "OPNsense",
     "cisco_sdwan": "Cisco Catalyst SD-WAN Manager",
+    "cisco_aci": "Cisco APIC",
     "aws": "AWS",
     "azure": "Azure",
     "gcp": "Google Cloud",
@@ -1041,6 +1044,7 @@ class Tracer:
     ) -> None:
         self.nodes: dict[Any, dict] = {n["id"]: n for n in graph.get("nodes") or [] if isinstance(n, dict)}
         self.snapshots = snapshots
+        self._aci: dict[int, aci.Fabric] = {}
         self.host_forwarding = host_forwarding
         self.subnets = [s for s in subnets if isinstance(s, dict)]
         # Graph node -> where the device on its local network was placed
@@ -1080,6 +1084,7 @@ class Tracer:
         self.between: dict[frozenset, list[dict]] = {}
         self.linked: dict[Any, list[Any]] = {}  # node -> the nodes those links join it to
         self.adjacency: dict[Any, list[tuple[Any, int, dict]]] = {}
+        self._attachment_ends: set[Any] = set()
         self.tunnels: dict[int, dict[Any, list[tuple[Any, dict]]]] = {}
         for edge in graph.get("edges") or []:
             a, b = edge.get("from"), edge.get("to")
@@ -1089,6 +1094,8 @@ class Tracer:
                 self.linked.setdefault(a, []).append(b)
                 self.linked.setdefault(b, []).append(a)
             self.between.setdefault(_pair(a, b), []).append(edge)
+            if edge.get("protocol") == "aci-attachment":
+                self._attachment_ends.add(a)  # EPG or Out, never a transit switch
             if self._down(edge):
                 continue
             cost = 2 if edge.get("protocol") == "vpn-ipsec" else 1
@@ -1182,7 +1189,7 @@ class Tracer:
             if isinstance(block, dict):
                 found = (block, org_ref)
                 break
-            if provider == "cisco_sdwan":
+            if provider in ("cisco_sdwan", "cisco_aci"):
                 # A system IP on an imported edge is not evidence of a connected network.
                 found = (None, org_ref)
                 break
@@ -2610,6 +2617,11 @@ class Tracer:
                 arrival = self._cloud(arrival, walk, *cloud)
                 continue
             block, org_ref = self.forwarding(arrival.node)
+            if block is not None and block.get("aci") and org_ref is not None:
+                if org_ref not in self._aci:
+                    self._aci[org_ref] = aci.Fabric(self.snapshots[org_ref])
+                self._aci[org_ref].walk(self, arrival, walk, org_ref, block["aci"])
+                return walk
             if block is not None and block.get("sdwan") and org_ref is not None:
                 arrival = self._sdwan(arrival, walk, block, org_ref)
             elif block is not None:
@@ -4450,7 +4462,7 @@ class Tracer:
             cost, _order, at = heapq.heappop(heap)
             if at == goal:
                 break
-            if cost > best.get(at, cost):
+            if cost > best.get(at, cost) or (at != start and at in self._attachment_ends):
                 continue
             for other, step, edge in self.adjacency.get(at, []):
                 total = cost + step

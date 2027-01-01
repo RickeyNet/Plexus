@@ -89,6 +89,20 @@ describe('path mode', () => {
     expect(connectEndpoints(['mx-a', 'mx-b'], edges).legs[0].path).toEqual(['mx-a', 'peer', 'mx-b']);
   });
 
+  it('uses ACI attachments as ends but never as a shortcut between leaves', () => {
+    const attachments = [
+      edge('a', 'web', 'leaf1', 'aci-attachment', 'reachable'),
+      edge('b', 'web', 'leaf2', 'aci-attachment', 'reachable'),
+      edge('c', 'out', 'leaf1', 'aci-attachment', 'unknown'),
+      edge('d', 'out', 'leaf2', 'aci-attachment', 'unknown'),
+    ];
+    expect(connectEndpoints(['web', 'leaf2'], attachments).legs[0].path).toEqual(['web', 'leaf2']);
+    expect(connectEndpoints(['leaf1', 'out'], attachments).legs[0].path).toEqual(['leaf1', 'out']);
+    expect(connectEndpoints(['leaf1', 'leaf2'], attachments).legs[0].path).toBeNull();
+    const links = [...attachments, edge('e', 'leaf1', 'spine', 'fabric'), edge('f', 'leaf2', 'spine', 'fabric')];
+    expect(connectEndpoints(['leaf1', 'leaf2'], links).legs[0].path).toEqual(['leaf1', 'spine', 'leaf2']);
+  });
+
   it('walks and highlights only the outgoing SD-WAN session, including a repeated site pick', () => {
     const forward = { ...edge('ab', 'a', 'b', 'vpn', 'reachable'), provider: 'cisco_sdwan' };
     const reverse = { ...edge('ba', 'b', 'a', 'vpn', 'unreachable'), provider: 'cisco_sdwan' };

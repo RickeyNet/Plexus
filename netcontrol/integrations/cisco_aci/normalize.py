@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from netcontrol.integrations.meraki.normalize import SCHEMA_VERSION, _layout, kv_section
 from netcontrol.integrations.software.versions import aci_version, reported_build
 
-from . import PROVIDER, availability, metrics
+from . import PROVIDER, availability, forwarding, metrics
 from .model import FABRIC_ROUTING_PROFILE, FIELDS, attachment, segments
 from .source import failure
 
@@ -116,12 +116,14 @@ def build_snapshot(raw: dict, inventory=None) -> dict:
             "a_port": _port(row, "1"), "b_port": _port(row, "2"), "sections": [],
         })
     external, routing_subnets = _external(raw)
-    connections = availability.qualify(raw, nodes, links, versions, external)
-    _layout(sites, nodes, links)
+    ports = availability.port_states(raw)
+    connections = availability.qualify(raw, nodes, links, versions, external, ports)
+    forwarding.attach(raw, nodes, links, sites, external, ports[0])
+    _layout(sites, nodes, [{**link, "kind": "lan"} for link in links])
     return {
         "schema": SCHEMA_VERSION, "provider": PROVIDER, "generated_at": datetime.now(UTC).isoformat(),
         "org": {"id": "", "name": raw.get("name") or raw["binding"]["domain"]},
-        "summary": {"sites": len(sites), "devices": len(nodes), "links": len(links), "complete": raw["complete"]},
+        "summary": {"sites": len(sites), "devices": sum(counts.values()), "links": len(links), "complete": raw["complete"]},
         "collection": {
             "parts": raw["parts"], "stats": raw["stats"],
             "errors": [
@@ -132,7 +134,7 @@ def build_snapshot(raw: dict, inventory=None) -> dict:
         "sites": sites, "nodes": list(nodes.values()), "edges": links, "external": external,
         "fabric_routing_subnets": routing_subnets,
         "aci_connections": connections, "aci_health": metrics.entity_values(raw),
-        "fabric": {name: raw[name] for name in FIELDS
+        "fabric": {name: raw.get(name) for name in FIELDS
                    if not name.startswith(("l2ext", "l3ext")) and name not in ("healthInst", "fabricHealthTotal")},
     }
 

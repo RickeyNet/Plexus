@@ -61,6 +61,7 @@ MODULES = (
     "netcontrol/integrations/meraki/subnets.py",
     "netcontrol/integrations/meraki/wireless.py",
     "netcontrol/integrations/pathtrace/__init__.py",
+    "netcontrol/integrations/pathtrace/aci.py",
     "netcontrol/integrations/pathtrace/apps.py",
     "netcontrol/integrations/pathtrace/cloud.py",
     "netcontrol/integrations/pathtrace/engine.py",

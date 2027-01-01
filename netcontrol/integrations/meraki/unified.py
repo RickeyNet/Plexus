@@ -34,6 +34,7 @@ from netcontrol.integrations.meraki.normalize import (
     _worst,
     kv_section,
 )
+from netcontrol.integrations.meraki.subnets import NON_DEVICE_KINDS
 from netcontrol.integrations.opnsense.ha import carp_pairs
 from netcontrol.integrations.opnsense.normalize import PROVIDER as PROVIDER_OPNSENSE
 from netcontrol.integrations.provider_keys import FABRIC_PROVIDERS, provider_key
@@ -50,10 +51,9 @@ _CATEGORY = {
     "switch": "switch",
     "wireless": "wireless",
     "cellularGateway": "router",
+    "epg": "users",
+    "aci_out": "cloud",
 }
-# Snapshot kinds that are not devices: neighbors, WAN stubs, VPN peers and the
-# nodes of a SASE cloud (its PoPs and backbone, and its remote users).
-NON_DEVICE_KINDS = ("external", "wan", "vpn_peer", "cloud", "users", "user")
 _GRAPH_STATUS = {"online": "up", "offline": "down", "alerting": "alerting"}
 # Snapshot edge kind -> Topology edge protocol.
 # ``attach`` is a cloud attachment (VPC to transit gateway, peering...);
@@ -67,6 +67,8 @@ _PROTOCOL = {
     "vpn3p": "vpn-ipsec",
     "attach": "cloud",
     "manage": "management",
+    "fabric": "fabric",
+    "aci-attachment": "aci-attachment",
 }
 _EDGE_KIND = {
     "stack": "stack",
@@ -75,6 +77,8 @@ _EDGE_KIND = {
     "vpn-ipsec": "vpn3p",
     "cloud": "attach",
     "management": "manage",
+    "fabric": "fabric",
+    "aci-attachment": "aci-attachment",
 }
 # Inventory device_category -> viewer node kind (each category is a kind of
 # the same name in the viewer's KIND table).
@@ -532,7 +536,8 @@ def merge_meraki_into_graph(
                     "id": f"meraki:{org_ref}:{edge['id']}",
                     "from": a,
                     "to": b,
-                    "label": edge.get("label") if directed else " -- ".join(p for p in (a_port, b_port) if p),
+                    "label": edge.get("label") if directed or edge["kind"] == "aci-attachment"
+                    else " -- ".join(p for p in (a_port, b_port) if p),
                     **({"encap": edge.get("encap", "")} if directed else {}),
                     "protocol": _PROTOCOL.get(edge["kind"], "lldp"),
                     "source_interface": a_port,
@@ -904,6 +909,8 @@ def graph_to_snapshot(
             if edge["provider"] == "cisco_sdwan" and protocol == "vpn":
                 edge["label"] = g.get("label")
                 edge["directed"] = True
+            if protocol == "aci-attachment":
+                edge["label"] = g.get("label")
         # The Cato Cloud's links to its PoPs: drawn however many tunnels the
         # viewer hides.
         ends = {cato_ids.get(a, ""), cato_ids.get(b, "")}
@@ -918,7 +925,7 @@ def graph_to_snapshot(
                     ("A port", edge["a_port"]),
                     ("B end", nodes[b]["label"]),
                     ("B port", edge["b_port"]),
-                    ("Tunnel direction", edge.get("label")),
+                    ("Attachment" if protocol == "aci-attachment" else "Tunnel direction", edge.get("label")),
                     (
                         "Discovered via",
                         _SOURCE_NAME.get(provider_key(g.get("provider") or g.get("source")), protocol.upper()),
@@ -936,14 +943,17 @@ def graph_to_snapshot(
 
     site_list = list(sites.values())
     for site in site_list:
-        members = [n for n in nodes.values() if n["site"] == site["id"] and n["kind"] not in ("external", "wan")]
+        members = [n for n in nodes.values() if n["site"] == site["id"]
+                   and n["kind"] not in ("external", "wan", "epg", "aci_out")]
         site.setdefault("status", _worst([m["status"] for m in members]) if members else "unknown")
         site["device_count"] = len(members)
 
     # Inside a cloud site, attachments shape the box like cables do, and so
     # do the tunnels inside a Cato PoP's box (its users, under the PoP).
     def shapes_box(e: dict) -> bool:
-        return e["kind"] == "attach" or (e.get("provider") == "cato" and nodes[e["a"]]["site"] == nodes[e["b"]]["site"])
+        return e["kind"] in ("attach", "fabric") or (
+            e.get("provider") == "cato" and nodes[e["a"]]["site"] == nodes[e["b"]]["site"]
+        )
 
     _layout(site_list, nodes, [{**e, "kind": "lan"} if shapes_box(e) else e for e in edges])
     node_list = list(nodes.values())

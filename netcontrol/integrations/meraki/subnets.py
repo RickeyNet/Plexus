@@ -31,7 +31,7 @@ from netcontrol.prefix_index import Network, PrefixIndex
 
 # A VPC's own router owns its subnets even when the VPC holds an appliance.
 _GATEWAY_ORDER = ("vpc", "appliance", "switch", "wireless")
-_NOT_A_GATEWAY = ("wan", "external", "vpn_peer", "cloud", "users", "user")
+NON_DEVICE_KINDS = ("wan", "external", "vpn_peer", "cloud", "users", "user", "epg", "aci_out")
 # The hosts a cloud network lists: (table title, entry label, address column).
 # The AWS FSx endpoints table has a row per address of a file system or SVM;
 # the AWS, Azure and GCP service endpoints table one per address of any service resource,
@@ -158,7 +158,7 @@ def site_gateways(nodes: Iterable[dict]) -> dict[str, str]:
         if not isinstance(node, dict):
             continue
         kind, site = str(node.get("kind") or ""), str(node.get("site") or "")
-        if kind in _NOT_A_GATEWAY or not site:
+        if kind in NON_DEVICE_KINDS or not site:
             continue
         rank = _GATEWAY_ORDER.index(kind) if kind in _GATEWAY_ORDER else len(_GATEWAY_ORDER)
         own = 0 if node.get("site_sections") else 1
@@ -353,6 +353,12 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
 
     # An appliance's own interfaces and routes (an FTD of a Cisco FMC).
     for node in nodes:
+        if node.get("kind") == "epg":
+            # A BD subnet may span many EPGs. Only a learned host belongs
+            # to this group; external security prefixes are not routes.
+            for row in _rows(node.get("sections") or [], "ACI endpoints"):
+                add(_cidr(_cell(row, 0)), node["id"], node["site"], "aci_endpoint", node["label"], None)
+            continue
         # The HTML map draws SD-WAN appliances as routers, including imported ones.
         if not node.get("site") or (node.get("kind") != "appliance" and node.get("provider") != "cisco_sdwan"):
             continue

@@ -9,7 +9,8 @@ It does this for the request and for the replies, says whether routing is
 asymmetric, and lets you reverse the source and the destination.
 
 The trace reads what the sources on the map collected: Meraki
-organizations, Cisco FMCs, [Cisco Catalyst SD-WAN](cisco-sdwan.md#topology-map-and-path-trace),
+organizations, Cisco FMCs, [Cisco ACI](cisco-aci.md#topology-map-and-path-trace),
+[Cisco Catalyst SD-WAN](cisco-sdwan.md#topology-map-and-path-trace),
 Palo Alto Panoramas, Cato accounts, Appgate SDP
 collectives, OPNsense firewalls, [F5 BIG-IP appliances](f5-big-ip.md#topology-map-and-path-trace),
 AWS accounts, Azure subscriptions, GCP projects, the routes Plexus captured from inventory devices
@@ -308,7 +309,7 @@ the legs are traced with what Plexus kept from then; empty it for today.
 | Read from | As of the date |
 |---|---|
 | Inventory devices | The route table and the configuration backup in force then: the newest of each stored by that time |
-| Meraki, Cato, Panorama, FMC, Cisco Catalyst SD-WAN, Appgate, OPNsense, F5 BIG-IP | The newest collection by that time, when it is still kept (the last 10 of each source) |
+| Meraki, Cato, Panorama, FMC, Cisco ACI, Cisco Catalyst SD-WAN, Appgate, OPNsense, F5 BIG-IP | The newest collection by that time, when it is still kept (the last 10 of each source) |
 | The devices, and which are linked | Today's map: past maps are not kept |
 | Cloud accounts | Not traced: cloud discovery keeps no history |
 
@@ -2031,6 +2032,10 @@ one is given (the other direction is a new connection, which that name does
 not apply to). A connected Cato user is traced as that user in the file too.
 The file's subnet box finds a remote user by name, e-mail or device name, as
 Path Mode does, and says when a known user was not connected at the export.
+The file keeps a typed IP address even when no collected subnet contains
+it. To trace to another such address with the offline tracer, type it in
+the subnet box and press Enter. A trace can stop at a known boundary, such
+as a [Cisco ACI external connection](cisco-aci.md#topology-map-and-path-trace).
 
 It also carries the path tracer itself, so the file traces any other two
 subnets or addresses, offline, with no server and no network access: the

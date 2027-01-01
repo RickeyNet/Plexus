@@ -185,7 +185,7 @@ export interface PathResult {
 // A VPC's own router stands for the VPC even when it holds an appliance.
 const GATEWAY_ORDER = ['vpc', 'appliance', 'switch', 'wireless'];
 // Stubs, neighbors, VPN peers and servers, and the nodes of a SASE cloud stand for no site.
-const NOT_A_SITE_DEVICE = new Set(['wan', 'external', 'vpn_peer', 'vpn_server', 'cloud', 'users', 'user']);
+const NOT_A_SITE_DEVICE = new Set(['wan', 'external', 'vpn_peer', 'vpn_server', 'cloud', 'users', 'user', 'epg', 'aci_out']);
 
 /** Meraki sites that can be picked as a path endpoint, by name. */
 export function pathSites(nodes: TopologyNode[]): PathSite[] {
@@ -221,6 +221,7 @@ export function connectEndpoints(endpoints: NodeId[], edges: TopologyEdge[]): Pa
   if (endpoints.length < 2) return result;
 
   const adjacency = new Map<NodeId, { to: NodeId; cost: number }[]>();
+  const attachmentEnds = new Set<NodeId>();
   // Keep the links to highlight in traversal order: opposite BFD sessions
   // can have different states and always have different IDs.
   const between = new Map<string, NodeId[]>();
@@ -239,6 +240,9 @@ export function connectEndpoints(endpoints: NodeId[], edges: TopologyEdge[]): Pa
   };
   for (const edge of edges) {
     if (edge.from === edge.to || isEdgeDown(edge) || NO_TRAFFIC_PROTOCOLS.has(edge.protocol ?? '')) continue;
+    // The APIC projection draws each attachment from the group or Out to
+    // its leaf. That logical end never switches traffic between leaves.
+    if (edge.protocol === 'aci-attachment') attachmentEnds.add(edge.from);
     const directed = edge.provider === 'cisco_sdwan' && edge.protocol === 'vpn';
     if (directed && edge.status !== 'reachable') continue;
     link(edge.from, edge.to, edge);
@@ -254,6 +258,7 @@ export function connectEndpoints(endpoints: NodeId[], edges: TopologyEdge[]): Pa
       for (const [id, via] of buckets[d] ?? []) {
         if (parent.has(id) || dist.get(id) !== d) continue;
         parent.set(id, via);
+        if (id !== source && attachmentEnds.has(id)) continue;
         for (const next of adjacency.get(id) ?? []) {
           const nd = d + next.cost;
           if (parent.has(next.to) || (dist.get(next.to) ?? Infinity) <= nd) continue;
