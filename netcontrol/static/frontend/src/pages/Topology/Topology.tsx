@@ -2954,8 +2954,9 @@ export function Topology() {
     <div style={{ position: 'relative' }}>
       <PageHelp
         pageKey="topology"
+        guide="Meraki-Topology#after-adding-a-source"
         title="Interactive Network Map"
-        text="Visualize your network as an interactive graph. Drag nodes to rearrange, zoom in/out, and click devices to view details. Connections are discovered from device data (CDP/LLDP/OSPF/BGP) and, for Meraki organizations, Cato accounts, Cisco FMCs, Palo Alto Panoramas, Appgate SDP collectives, OPNsense firewalls, AWS accounts, Azure subscriptions and GCP projects, from their APIs. Search finds devices by name or address and Meraki devices by anything collected for them - VLANs, subnets, routes, VPN peers, firewall rules. Sources lists everything that feeds the map and collects it again. Simulate failure shows which saved paths, services and devices the loss of devices, links, a site or a circuit would affect, from collected data and without changing anything. Export HTML saves the whole map as one shareable interactive file."
+        text="Drag nodes to rearrange the map, zoom in or out, and click devices to view details. Sources combines neighbor discovery with Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate SDP, OPNsense, VMware vSphere, F5 BIG-IP, AWS, Azure and GCP. Open Sources to add a source, collect again or view history. For F5 BIG-IP, collect the active appliance and use Path Mode to follow a virtual address and port to a pool member. Search finds devices by name or address and Meraki devices by collected details such as VLANs, subnets, routes, VPN peers and firewall rules. Simulate failure shows which saved paths, services and devices a failure would affect without changing the network. Export HTML saves the whole map as one shareable interactive file."
       />
 
       <div className="stack stack-sm">
@@ -3195,7 +3196,7 @@ export function Topology() {
           />
           <span className="toolbar-spacer" />
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleRefresh}>Refresh</button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => setSourcesOpen(true)} title="Everything that feeds the map - neighbor discovery, Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate SDP, OPNsense, AWS, Azure, GCP: add, collect, history">Sources</button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setSourcesOpen(true)} title="Add a source, collect data or view collection history">Sources</button>
         </div>
 
         {highlightCount > 0 && (
@@ -3526,7 +3527,7 @@ export function Topology() {
 
         {data && !data.nodes.length && (
           <div className="card" style={{ padding: '1.5rem', textAlign: 'center' }}>
-            <p className="text-muted" style={{ marginTop: 0 }}>No topology data. Open Sources to discover the neighbors of your inventory devices, or to add a Meraki organization, a Cato account, a Cisco FMC, a Palo Alto Panorama, an Appgate SDP collective, an OPNsense firewall, an AWS account, an Azure subscription or a GCP project.</p>
+            <p className="text-muted" style={{ marginTop: 0 }}>No topology data. Open Sources to discover inventory neighbors or connect a source such as a Meraki organization, an F5 BIG-IP appliance or a cloud account.</p>
             <button className="btn btn-primary btn-sm" onClick={() => setSourcesOpen(true)}>Sources</button>
           </div>
         )}
@@ -3604,7 +3605,7 @@ export function Topology() {
             <span className="topology-legend-item"><span className="topology-legend-dot topology-legend-dot-dashed" /> External neighbor</span>
             {showIntegrationLegend && (
               <>
-                <span className="topology-legend-item" title="Meraki, Cato, Cisco FMC, Panorama, Appgate, OPNsense, AWS, Azure and GCP devices"><span className="topology-legend-dot" style={{ background: 'var(--success)' }} /> Integration</span>
+                <span className="topology-legend-item" title="Devices reported by connected sources"><span className="topology-legend-dot" style={{ background: 'var(--success)' }} /> Integration</span>
                 <span className="topology-legend-item"><span className="topology-legend-dot" style={{ background: 'var(--text-muted)' }} /> Managed by FMC / Panorama</span>
                 <span className="topology-legend-item"><span className="topology-legend-dot" style={{ background: 'var(--danger)' }} /> Offline / unreachable</span>
               </>

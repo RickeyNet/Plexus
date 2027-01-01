@@ -438,8 +438,9 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
 
       <PageHelp
         pageKey="ipam"
+        guide="IPAM#where-subnets-come-from"
         title="Address Space, Utilization & Conflicts"
-        text="Review the subnets your devices are a gateway of, the networks and subnets of your cloud accounts, the subnets of your Meraki, Cato and Cisco FMC topology collections, duplicate IPs and ranges two sites both claim in one place so addressing issues are visible before they become outages."
+        text="Review subnet holders, duplicate IPs and ranges claimed by multiple sites. With unrestricted inventory access, you can include cloud networks and topology subnets from sources such as Meraki, Cato and Cisco FMC. The Used by column shows F5 BIG-IP for connected subnets of the appliance’s self IPs. Static routes do not count."
       />
 
       {tabBar}

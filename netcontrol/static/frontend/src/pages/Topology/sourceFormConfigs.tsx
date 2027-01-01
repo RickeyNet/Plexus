@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 import type { CloudProvider, MerakiOrg, MerakiOrgInput, OrgBuildOptions } from '@/api/meraki';
+import { GuideLink } from '@/components/GuideLink';
 
 import {
   APPGATE_OPTION_TOGGLES,
@@ -19,6 +20,7 @@ import {
 } from './merakiHelpers';
 import {
   appgateForm,
+  bigipForm,
   catoForm,
   fmcForm,
   merakiForm,
@@ -441,6 +443,60 @@ const OPNSENSE: SourceFormConfig = {
   ],
 };
 
+const CA_FIELD: SourceField = {
+  name: 'ca_pem',
+  label: 'CA certificate (optional)',
+  type: 'textarea',
+  placeholder: '-----BEGIN CERTIFICATE-----',
+  help: 'Only when the server certificate is signed by your own CA: paste that CA certificate in PEM form. Plexus always checks the certificate; the check cannot be turned off. Saving another certificate needs the password again.',
+};
+
+const BIGIP: SourceFormConfig = {
+  noun: 'F5 BIG-IP',
+  addLabel: 'Add F5 BIG-IP',
+  idPrefix: 'bigip',
+  ...bigipForm,
+  blocks: [
+    {
+      kind: 'note',
+      content: (
+        <>
+          Use a read-only account with iControl REST access to the partitions you want to collect.
+          Plexus reads the appliance and its peers and stores the password encrypted.{' '}
+          <GuideLink guide="F5-BIG-IP#where-it-is-and-what-you-need" newTab>Account and permissions (new tab)</GuideLink>
+        </>
+      ),
+    },
+    { kind: 'fields', fields: [{ ...NAME_FIELD, placeholder: 'East load balancer' }] },
+    {
+      kind: 'fields',
+      fields: [{
+        name: 'base_url', label: 'BIG-IP management address', type: 'url', required: true,
+        placeholder: 'https://bigip-a.example.com',
+        help: 'HTTPS host and optional port. Saving another address needs the password again.',
+      }],
+    },
+    {
+      kind: 'fields', columns: 2,
+      fields: [
+        { name: 'username', label: 'Username', required: true, autoComplete: 'off' },
+        { name: 'secret', label: 'Password', type: 'password', required: 'create' },
+      ],
+    },
+    {
+      kind: 'fields',
+      fields: [
+        { name: 'login_provider', label: 'Login provider', placeholder: 'tmos', help: 'Leave as tmos unless your account uses another provider.' },
+        CA_FIELD,
+        {
+          name: 'org_id', label: 'Chassis ID', placeholder: 'Filled in on the first collection', autoComplete: 'off',
+          help: 'Plexus stops collecting if another appliance answers. Clear this value to confirm a replacement.',
+        },
+      ],
+    },
+  ],
+};
+
 const VSPHERE: SourceFormConfig = {
   noun: 'VMware vCenter or ESXi host',
   addLabel: 'Add vSphere source',
@@ -488,13 +544,7 @@ const VSPHERE: SourceFormConfig = {
     {
       kind: 'fields',
       fields: [
-        {
-          name: 'ca_pem',
-          label: 'CA certificate (optional)',
-          type: 'textarea',
-          placeholder: '-----BEGIN CERTIFICATE-----',
-          help: 'Only when the server certificate is signed by your own CA: paste that CA certificate in PEM form. Plexus always checks the certificate; the check cannot be turned off. Saving another certificate needs the password again.',
-        },
+        CA_FIELD,
         {
           name: 'org_id',
           label: 'vCenter instance ID',
@@ -566,6 +616,7 @@ export const SOURCE_FORM_CONFIGS: Record<CloudProvider, SourceFormConfig> = {
   appgate: withSchedule(APPGATE),
   opnsense: withSchedule(OPNSENSE),
   vsphere: withSchedule(VSPHERE),
+  bigip: withSchedule(BIGIP),
 };
 
 /** Every field of a form, for the required-field check. */

@@ -3,11 +3,15 @@ on them and the alert rules that use them.
 
 Run once for each stored collection of a VMware vSphere source, after its
 availability was recorded (``record_vsphere_values``, called by
-``netcontrol.routes.meraki_topology``), and once for each pass over the
+``netcontrol.routes.meraki_topology``), once for each pass over the
 reports of the Microsoft Hyper-V servers (``record_hyperv_values``, called
-by ``netcontrol.routes.hyperv_monitoring``). The values and the built-in
-alert levels come from ``netcontrol.integrations.vsphere.metrics`` and
-``netcontrol.integrations.hyperv.metrics`` (one module per source type,
+by ``netcontrol.routes.hyperv_monitoring``), and once for each stored
+collection of an F5 BIG-IP source (``record_bigip_values``: the health of
+the appliance; its values are already stored by the availability tracker,
+so this only judges them). The values and the built-in
+alert levels come from ``netcontrol.integrations.vsphere.metrics``,
+``netcontrol.integrations.hyperv.metrics`` and
+``netcontrol.integrations.bigip.metrics`` (one module per source type,
 with the same names); this module stores and judges them:
 
 - **History.** Every metric of every host, virtual machine and datastore is
@@ -46,6 +50,7 @@ from typing import Any
 import routes.database as db
 
 from netcontrol import alert_rule_conditions
+from netcontrol.integrations.bigip import metrics as bigip_metrics
 from netcontrol.integrations.hyperv import metrics as hyperv_metrics
 from netcontrol.integrations.traffic import store_time
 from netcontrol.integrations.vsphere import metrics as vsphere_metrics
@@ -58,7 +63,11 @@ LOGGER = configure_logging("plexus.entity_values")
 PROVIDER = vsphere_metrics.PROVIDER
 # The values of each source type that has some: its metrics, how its rows
 # are built and the built-in alerts on them.
-VALUE_SOURCES = {vsphere_metrics.PROVIDER: vsphere_metrics, hyperv_metrics.PROVIDER: hyperv_metrics}
+VALUE_SOURCES = {
+    vsphere_metrics.PROVIDER: vsphere_metrics,
+    hyperv_metrics.PROVIDER: hyperv_metrics,
+    bigip_metrics.PROVIDER: bigip_metrics,
+}
 RULE_GONE_BY = db.RULE_REMOVED_RESOLVED_BY
 ENTITY_GONE_BY = "auto-resolved"
 SOURCE_GONE_BY = "auto-resolved (source deleted)"
@@ -129,12 +138,26 @@ def _judge_rule(
     held = saved[1] if saved else alert_rule_conditions.HoldState()
     values = row["values"]
     compound = alert_rule_conditions.rule_conditions(rule)
+    # A partial sensor table gives a lower bound. It can prove a high
+    # threshold breach, but cannot prove recovery or supply a rate baseline.
+    partial = row.get("partial_metrics", ())
+    value = values.get(rule["metric"])
+    if rule["metric"] in partial and not (
+        alert_rule_conditions.rule_type(rule) == alert_rule_conditions.RULE_TYPE_THRESHOLD
+        and rule.get("operator") in (">", ">=")
+        and alert_rule_conditions.level_for(rule, value) is not None
+    ):
+        # An unknown primary still lets no-data and compound rules decide.
+        value = None
     others = (
-        {metric: values.get(metric) for metric in alert_rule_conditions.condition_metrics(compound)}
+        {
+            metric: None if metric in partial else values.get(metric)
+            for metric in alert_rule_conditions.condition_metrics(compound)
+        }
         if compound is not None
         else None
     )
-    step = alert_rule_conditions.step(rule, held, values.get(rule["metric"]), read_at, others)
+    step = alert_rule_conditions.step(rule, held, value, read_at, others)
     if (waits and held.streak) or held.previous is not None:
         states[key] = (read_at, held)
     else:
@@ -267,19 +290,37 @@ async def record_hyperv_values(org_ref: int, inventory: dict | None, *, now: str
     )
 
 
+async def record_bigip_values(org_ref: int, snapshot: dict | None, *, now: str | None = None) -> dict[str, int]:
+    """Raise and resolve the alerts on the health values of one stored
+    BIG-IP collection (``bigip.metrics.entity_values``: CPU, memory, disks,
+    power supplies, fans, temperatures and interfaces of the appliance that
+    answered). The availability tracker stored the values with the states
+    of the same collection (``EntityState.values``), so ``stored`` is
+    always 0 here. Returns ``raised`` and ``resolved`` too. Never raises."""
+    return await _record(
+        bigip_metrics.PROVIDER, org_ref, lambda _: bigip_metrics.entity_values(snapshot), bigip_metrics, now,
+        already_stored=True,
+    )
+
+
 async def _record(
     provider: str,
     org_ref: int,
     build: Callable[[datetime], list[dict[str, Any]]],
     metrics: Any,
     now: str | None,
+    *,
+    already_stored: bool = False,
 ) -> dict[str, int]:
     counts = {"stored": 0, "raised": 0, "resolved": 0}
     try:
         at = str(now or store_time(datetime.now(UTC)))[:19].replace("T", " ")
         read_at = datetime.strptime(at, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
         rows = build(read_at)
-        counts["stored"] = await db.record_topology_entity_values(provider, int(org_ref), rows, now=at)
+        if not already_stored:
+            counts["stored"] = await db.record_topology_entity_values(provider, int(org_ref), rows, now=at)
+        elif not rows:
+            return counts
     except Exception as exc:  # noqa: BLE001 - the collection is already stored
         LOGGER.warning("entity values: %s source %s not stored: %s", provider, org_ref, type(exc).__name__)
         return counts

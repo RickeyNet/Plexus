@@ -3,7 +3,7 @@ import { Link, NavLink, useLocation } from 'react-router';
 
 import { prefetchRoute } from '@/lib/pageLoaders';
 
-import { useAddSource } from './AddSourceProvider-context';
+import { ADD_SOURCE_TITLE, useAddSource } from './AddSourceProvider-context';
 import { HeaderSearch } from './HeaderSearch';
 import { ic, isRoute, type LegacyItem, type RouteItem } from './navItems';
 import { activeSectionId, navSections, type NavSection } from './navSections';
@@ -130,7 +130,7 @@ export function TopBar({ username, onOpenUserMenu }: TopBarProps) {
           type="button"
           className="btn btn-secondary topbar-action"
           aria-label="Add source"
-          title="Connect Meraki, Cato, a firewall manager or a cloud account"
+          title={ADD_SOURCE_TITLE}
           onClick={addSource.open}
         >
           {ic.addSource}

@@ -31,8 +31,8 @@ Related guides: [SLA monitoring](sla-monitoring.md),
 - You need the `monitoring` feature to see the page and `monitoring.write`
   to change anything on it; OID profiles and REST pollers are changed by admins only (see
   [Who can do what](#who-can-do-what)).
-- Polling is on from a new install. With nothing else set up, each poll
-  pings every inventory host: that gives reachability, response time and
+- Polling is on from a new install. Each poll pings devices in a
+  [polling mode](#monitoring-mode-per-group-and-host): that gives reachability, response time and
   packet loss, and a host that stops answering is reported down. An admin
   adds the rest:
   1. **Inventory > SNMP Profiles**: create an SNMP profile and assign it to
@@ -55,9 +55,9 @@ or unknown readings cannot clear an alert; a complete healthy report clears it.
 
 ## How a host is polled
 
-Each cycle polls every host of every inventory group that is due on its
+Each cycle polls each device in full or ping-only mode that is due on its
 poll interval (see [Poll intervals per group and host](#poll-intervals-per-group-and-host);
-with no group or host interval set, that is every host at every cycle), up
+with no group or host interval set, that is every such device at every cycle), up
 to 16 at a time, with a limit of 90 seconds per host, except a host whose
 address awaits an admin's confirmation (see
 [Rules worth knowing](#rules-worth-knowing)). A poll has three independent
@@ -498,7 +498,7 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
 |------|--------------|
 | **Full** (`full`) | Pinged, read over SNMP when an SNMP profile applies and over SSH when a credential does. The default of every group, and what every host did before modes existed. |
 | **Ping only** (`ping`) | Pinged only, whatever SNMP profile or credential applies: polled as an `icmp_only` device, so a ping with no reply fails the poll. |
-| **From topology source** (`source`) | Not polled. Up / down is the state of the topology source device the host was imported from (Meraki, Cato, FMC, Panorama, Appgate, OPNsense, AWS, Azure, GCP), as the availability tracker stores it after every collection. |
+| **From topology source** (`source`) | Not polled. Up / down comes from the linked device in the topology availability tracker. This is the default for new [F5 BIG-IP](f5-big-ip.md) imports. |
 | **Off** (`off`) | An inventory record only: never polled, never reported down, no alert, not counted on the dashboard or in availability and SLA. |
 
 - **Monitoring** on the group form and the host form, next to **Poll
@@ -2747,7 +2747,7 @@ each new alert, at least as severe as **Run them for**
 ### Down root cause of collected entities
 
 The entities the integrations collect (Meraki, Cato, AWS, Azure, GCP, FMC,
-Panorama, Appgate, OPNsense: see [Availability](#availability)) alert one
+Panorama, Appgate, OPNsense, F5 BIG-IP: see [Availability](#availability)) alert one
 by one when they go down. After each stored collection the server
 classifies the down entities with the same classifier as inventory hosts,
 over each vendor's own hierarchy as the stored snapshot holds it, plus the
@@ -2758,6 +2758,7 @@ inventory hosts reported down:
 | An uplink (WAN link, gateway) behind its device | Every vendor with uplinks (Meraki, Cato, OPNsense, FMC, Panorama, clouds) |
 | A tunnel, VPN connection, circuit, peering or HA / peer link behind either tracked device at its ends (a cloud VPN connection or Direct Connect / ExpressRoute / Interconnect circuit behind its gateway when the gateway is a tracked node) | Every vendor |
 | A service, certificate or CARP group behind the device it runs on | OPNsense, cloud services that name a device |
+| A member behind its down pool; a pool behind its enabled virtual servers when all are down | F5 BIG-IP |
 | A device behind its site; a site behind the inventory hosts of its devices (all down) | Cato, Appgate |
 | The second Socket of an HA pair behind the primary | Cato |
 | A device with links in the stored link layer (LLDP / CDP, stack) behind those neighbors (all down); one without, behind its network's primary appliance; an appliance behind nothing of its network | Meraki |
@@ -2825,7 +2826,7 @@ minutes:
 | AWS | Per region: instance status, VPN connections, transit gateway attachments, VPC peerings, Direct Connect connections and virtual interfaces |
 | Azure | ExpressRoute circuits, and the gateway connections and VNet peerings the discovery found |
 
-GCP, FMC, Panorama, Appgate and OPNsense have none yet (their states
+GCP, FMC, Panorama, Appgate, OPNsense and F5 BIG-IP have none yet (their states
 change with their collection; see
 [the coverage matrix](vendor-monitoring-coverage.md#source-status-reads)).
 
@@ -2970,6 +2971,10 @@ list as **Right now**, so a long list of interfaces down on the Dashboard is
 not missing from Monitoring. **Availability and SLA.** **Devices** and
 **Integrations** are the history of up and down; **SLA** compares the
 measured figures with the targets set under **Configure > SLA Targets**.
+For [F5 BIG-IP](f5-big-ip.md#availability-and-sla), **Integrations** includes
+devices, traffic groups, configuration sync, virtual servers, pools and
+members and certificates. Open a service for its traffic and connection
+history or the reporting device for its [health readings](f5-big-ip.md#appliance-health).
 
 ### From a list to the device and why it is flagged
 
@@ -4537,8 +4542,8 @@ it holds only the column names. Text a spreadsheet could read as a formula is
 prefixed with an apostrophe.
 
 **Integrations** (`/monitoring/availability/integrations`) shows the same
-for what Meraki, Cato, FMC, Panorama, Appgate, OPNsense, AWS, Azure and GCP
-report (sites, devices, uplinks, tunnels, cloud connections, each named by
+for what Meraki, Cato, FMC, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP,
+AWS, Azure and GCP report (sites, devices, uplinks, tunnels, services, cloud connections, each named by
 its type), with **Tracked**, **Up**, **Degraded**, **Down**, **Avg Uptime**
 and **Outages**, filtered by **Source**, **Type**, **State** and a search
 (**Stop monitoring these** opens a
@@ -4555,13 +4560,14 @@ are up. A row for items with no site or status reported has no button, as a
 rule cannot name that. A
 table lists each source's last full collection and last
 [status read](#source-status-reads) (**Failed** with the reason when the
-last one did not work). An
-OPNsense firewall's certificates in use are listed there too (type
+last one did not work). Certificates used by OPNsense firewalls and
+[F5 BIG-IP virtual servers](f5-big-ip.md#virtual-server-certificates) are listed there too (type
 **Certificate**), degraded from 30 days before they expire and alerted per
 expiry tier (warning from 30 days, critical from 7 days and once expired;
 see [Certificates](opnsense-topology.md#certificates)). Its
 **Avg traffic** column gives the mean traffic in and out of the rows
-whose vendor reports it (OPNsense tunnels and OpenVPN servers, see
+whose vendor reports it ([BIG-IP services](f5-big-ip.md#availability-and-sla);
+OPNsense tunnels and OpenVPN servers, see
 [Tunnel traffic](opnsense-topology.md#tunnel-traffic); Cato Socket WAN
 links and IPsec site tunnels, Meraki AutoVPN tunnels, AWS VPN and Direct
 Connect connections, Azure gateway connections and ExpressRoute circuits,
@@ -4726,10 +4732,12 @@ each host presents on its management ports (443 by default, more per group
 and per host), read by a scheduled TLS handshake (daily by default, nothing
 sent after the handshake, self-signed certificates read without
 verification), manual entries for certificates no check reaches, and the
-OPNsense firewalls' own certificates (read only). It is sorted by days
+certificates reported by OPNsense firewalls and
+[BIG-IP virtual servers](f5-big-ip.md#virtual-server-certificates) (read only). It is sorted by days
 left, with filters for expiring, expired, self-signed and weak
-certificates, and each certificate opens with its chain and the
-certificates it replaced. The server alerts `cert_expiry` (warning within 30
+certificates. The read-only source entries use fixed 30- and 7-day expiry
+thresholds. For certificates checked on inventory devices, the server
+alerts `cert_expiry` (warning within 30
 days, critical within 7 and once expired; the thresholds are settings),
 `cert_weak` (an RSA key under 2048 bits, an SHA-1 or MD5 signature; info)
 and, when turned on, `cert_changed`; an expiry alert resolves when the

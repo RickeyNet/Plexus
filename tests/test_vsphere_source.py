@@ -214,7 +214,7 @@ def test_api_adding_keeps_the_password_write_only(api):  # noqa: F811
     assert refused.status_code == 400 and refused.json()["error"]["message"] == topology.VSPHERE_INSTANCE_ID_INVALID
     unknown = api.post("/api/sources", json={"name": "X", "provider": "hypervisor"})
     assert unknown.status_code == 400
-    assert "Provider must be meraki, cato, fmc, panorama, appgate, opnsense or vsphere" in unknown.text
+    assert "Provider must be meraki, cato, fmc, panorama, appgate, opnsense, vsphere or bigip" in unknown.text
 
 
 async def test_the_password_is_encrypted_at_rest():

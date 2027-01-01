@@ -91,6 +91,7 @@ _SOURCE_NAME = {
     "panorama": "Panorama API",
     "appgate": "Appgate SDP API",
     "opnsense": "OPNsense API",
+    "bigip": "F5 BIG-IP API",
 }
 
 

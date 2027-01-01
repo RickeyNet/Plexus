@@ -74,6 +74,7 @@ from netcontrol.integrations.availability import (
     extract_entity_states,
     with_tracked_unplugged,
 )
+from netcontrol.integrations.bigip import metrics as bigip_metrics
 from netcontrol.integrations.hyperv import metrics as hyperv_metrics
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
 from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
@@ -102,6 +103,7 @@ PROVIDER_LABELS = {
     "appgate": "Appgate SDP",
     "opnsense": "OPNsense",
     "vsphere": "VMware vSphere",
+    "bigip": "F5 BIG-IP",
     "hyperv": "Microsoft Hyper-V",
     "aws": "AWS",
     "azure": "Azure",
@@ -156,15 +158,17 @@ def expiry_dedup_key(t: dict, tier: str) -> str:
 def alert_keys(row: dict) -> list[str]:
     """Every dedup key an entity's open alerts may have: its state alert's
     and, for a role-tracked entity, its failover alerts', for a
-    certificate its expiry alerts', for a vSphere or Hyper-V entity the
-    built-in alerts on its measured values."""
+    certificate its expiry alerts', for a vSphere, Hyper-V or BIG-IP entity
+    the built-in alerts on its measured values."""
     keys = [dedup_key(row), flapping_dedup_key(row)]
     if "role" in (row.get("meta") or {}):
         keys += [failover_dedup_key(row, role) for role in FAILOVER_ROLES]
     if row.get("entity_type") == "certificate":
         keys += [expiry_dedup_key(row, tier) for tier in CERTIFICATE_TIER_SEVERITY]
     # The built-in alerts on its measured values (``entity_values``).
-    for metrics in (vsphere_metrics, hyperv_metrics):
+    for metrics in (vsphere_metrics, hyperv_metrics, bigip_metrics):
+        if metrics is bigip_metrics and row.get("entity_type") != "device":
+            continue
         if row.get("provider") == metrics.PROVIDER:
             keys += [vsphere_metrics.alert_dedup_key(dedup_key(row), name) for name in metrics.ALERT_NAMES]
     return keys
@@ -192,7 +196,10 @@ def certificate_changes(entities: list[dict], stored: list[dict]) -> tuple[list[
         change = {**entity, "old_tier": old, "new_tier": new}
         if CERTIFICATE_TIER_RANK[new] > CERTIFICATE_TIER_RANK[old]:
             raised.append(change)
-        elif CERTIFICATE_TIER_RANK[new] < CERTIFICATE_TIER_RANK[old]:
+        elif CERTIFICATE_TIER_RANK[new] < CERTIFICATE_TIER_RANK[old] or (
+            entity.get("provider") == "bigip" and old == "unknown" and new == "valid"
+        ):
+            # A BIG-IP may omit the date between expiry and renewal.
             improved.append(change)
     return raised, improved
 
@@ -683,7 +690,8 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
     ``vendor_alert`` (already raised by a vendor alert feed). An entity with no
     inventory host is stored as an alert about the entity when it has an
     outage cause (``_cause_page``), and when ``folded``: its notice is in a
-    down summary, whose list then has it."""
+    down summary, whose list then has it. BIG-IP state alerts also stay on
+    the entity until recovery when the device has not been imported."""
     if keys := await _meraki_alert_already_raised(t):
         if cause := t.get("outage_cause"):
             await _keep_cause_on_meraki_alerts(keys, cause)
@@ -695,6 +703,7 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
         # only; the key, mutes and notification are those of any state alert.
         t = {**t, "explained": summary_text(meraki_incident_evidence.for_transition(t, t["incident_rows"]))}
     stored: dict[str, Any] = await _cause_page(t, t.get("outage_cause"))
+    stored.update(_bigip_subject(t))
     if folded:
         stored = {
             "subject_kind": ENTITY_SUBJECT_KIND,
@@ -775,6 +784,13 @@ async def _down_summary(
     return {a["dedup_key"] for a in folded}, woken
 
 
+def _bigip_subject(t: dict) -> dict[str, Any]:
+    """Keep BIG-IP state, role and expiry alerts on their entity even before import."""
+    if t.get("provider") != bigip_metrics.PROVIDER:
+        return {}
+    return {"subject_kind": ENTITY_SUBJECT_KIND, "subject_ref": entity_subject_ref(t)}
+
+
 async def _raise_failover(t: dict) -> str:
     """Raise the alert of one failover (``failovers``): a warning, through
     the same path as a state alert. Returns how (see ``deliver_alert``)."""
@@ -786,6 +802,7 @@ async def _raise_failover(t: dict) -> str:
         message=_failover_message(t),
         severity="warning",
         dedup_key=failover_dedup_key(t, t["new_role"]),
+        **_bigip_subject(t),
     )
 
 
@@ -805,6 +822,7 @@ async def _raise_expiry(t: dict) -> str:
     days = (t.get("meta") or {}).get("days_left")
     critical = t["new_tier"] != "expiring"
     return await deliver_alert(
+        **_bigip_subject(t),
         host_id=t.get("host_id"),
         name=t["name"],
         alert_type=ALERT_TYPE,
@@ -904,7 +922,15 @@ async def _record_metrics(provider: str, org_ref: int, entities: list[dict], now
     reported for its entities (``EntityState.metrics``; a rate was put on
     the snapshot when it was stored, ``integrations.traffic``), and the new
     buckets of a vendor's history (``EntityState.metric_samples``, each at
-    its own time). Never raises."""
+    its own time). Named values have their own raw and daily series. Never raises."""
+    values = [e for e in entities if e.get("values")]
+    if values:
+        try:
+            await db.record_topology_entity_values(provider, org_ref, values, now=now)
+        except Exception as exc:  # noqa: BLE001 - still store the traffic rates
+            LOGGER.warning(
+                "topology availability: %s org %s values not recorded: %s", provider, org_ref, type(exc).__name__
+            )
     try:
         samples = [e for e in entities if e.get("metrics")]
         samples += await _history_samples(provider, org_ref, entities)
@@ -929,6 +955,16 @@ async def _tracked_entities(provider: str, org_ref: int, fallback: list[dict]) -
         return fallback
 
 
+async def check_bigip_attachments(org_ref: int, snapshot: dict) -> None:
+    """Finish the profile join before saving a collection or applying it directly."""
+    if "_unmatched_profiles" not in snapshot:
+        return
+    from netcontrol.integrations.bigip.normalize import check_ssl_attachments
+
+    rows = await db.list_topology_entity_states("bigip", org_ref, "certificate") if snapshot["_unmatched_profiles"] else []
+    check_ssl_attachments(snapshot, rows)
+
+
 async def record_snapshot_states(
     provider: str,
     org_ref: int,
@@ -951,7 +987,6 @@ async def record_snapshot_states(
     tracked entity of the source with the dependency graph of
     ``base_snapshot`` (its last collection; ``snapshot`` when not given).
     Alerts, mutes and recoveries work as for a collection."""
-    clean = frozenset() if status_read else clean_entity_types(provider, snapshot)
     # A cloud has no sites behind an ISP.
     has_wan = provider not in CLOUD_PROVIDERS
     read_at = now or store_time(datetime.now(UTC))
@@ -959,6 +994,10 @@ async def record_snapshot_states(
         await site_wan_links.note_read(provider, org_ref, read_at)
     try:
         snapshot = snapshot or {}
+        if provider == "bigip" and not status_read:
+            await check_bigip_attachments(org_ref, snapshot)
+        clean = frozenset() if status_read else clean_entity_types(provider, snapshot)
+        preserve_unseen = provider == "bigip" and not {"device", "certificate"}.issubset(clean)
         # A tracked link that now reads as an empty port is down, not gone.
         # Read here: without the stored rows such a link would be deleted.
         if snapshot.get("unplugged_uplinks") or (base_snapshot or {}).get("unplugged_uplinks"):
@@ -978,6 +1017,7 @@ async def record_snapshot_states(
             now=read_at,
             clean_types=clean,
             status_read=status_read,
+            preserve_unseen=preserve_unseen,
         )
     except Exception as exc:  # noqa: BLE001 - the collection is already stored
         LOGGER.warning("topology availability: %s org %s not recorded: %s", provider, org_ref, type(exc).__name__)
@@ -1004,7 +1044,7 @@ async def record_snapshot_states(
     expiries, renewed = certificate_changes(entities, roles_before)
     # Down root cause: what is down behind another entity or inventory host.
     cause_snapshot, cause_entities = snapshot, entities
-    if status_read:
+    if status_read or preserve_unseen:
         cause_snapshot, cause_entities = base_snapshot or snapshot, await _tracked_entities(provider, org_ref, entities)
     cause = await entity_root_cause.evaluate(
         provider,

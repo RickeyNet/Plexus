@@ -457,6 +457,8 @@ class BigIpClient:
                 detail=detail,
                 stop=True,
             )
+        if status == 403:
+            raise BigIpApiError("BIG-IP refused API access", kind=KIND_FORBIDDEN, status_code=status, stop=True)
         if status >= 400:
             raise BigIpApiError(
                 f"BIG-IP sign-in -> HTTP {status}", kind=KIND_REQUEST, status_code=status, detail=detail, stop=True
@@ -578,9 +580,13 @@ class BigIpClient:
                     entries.update(found)
             else:
                 found = body.get("items")
-                if isinstance(found, list):
-                    items.extend(item for item in found if isinstance(item, dict))
                 page_total = _number(body.get("totalItems"))
+                # An empty collection may have only kind and selfLink.
+                if "items" not in body and (page_total == 0 or str(body.get("kind", "")).endswith("collection")):
+                    found = []
+                if not isinstance(found, list) or any(not isinstance(item, dict) for item in found):
+                    raise BigIpApiError(f"BIG-IP GET {path} returned an incomplete list", kind=KIND_INCOMPLETE)
+                items.extend(found)
                 if page_total is not None:
                     if total is not None and int(page_total) != total:
                         raise _CountChanged
@@ -591,6 +597,10 @@ class BigIpClient:
             if pages >= MAX_PAGES or len(items) > MAX_ITEMS:
                 raise BigIpApiError(f"BIG-IP GET {path} never reached its last page", kind=KIND_INCOMPLETE)
             path_now, query = self._next_page(link)
+            # Some releases omit the field selection on subsequent pages.
+            if "$select" in params:
+                query = [(k, v) for k, v in query if k != "$select"]
+                query.append(("$select", params["$select"]))
             key = (path_now, tuple(query))
             if key in seen:
                 raise BigIpApiError(f"BIG-IP GET {path} named the same page twice", kind=KIND_INCOMPLETE)
@@ -600,6 +610,14 @@ class BigIpClient:
         if total is not None and len(items) != total:
             raise _CountChanged
         return items, pages
+
+    async def check_read(self, path: str, *, select: tuple[str, ...] = ()) -> None:
+        """Check a permission without paging through the entire collection."""
+        async with self._lock:
+            query = [("$top", "1")]
+            if select:
+                query.append(("$select", ",".join(select)))
+            await self._get(path, query)
 
     async def get_collection(
         self, path: str, *, params: dict[str, str] | None = None, page_size: int = DEFAULT_PAGE_SIZE

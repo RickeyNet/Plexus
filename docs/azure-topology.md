@@ -6,7 +6,7 @@ peerings, VPN and ExpressRoute gateways, local network gateways,
 site-to-site VPN connections, ExpressRoute circuits, NAT gateways, Azure
 Firewalls and the virtual machines that forward traffic appear on the same
 map as the devices Plexus discovers itself and any Meraki organizations,
-Cato accounts, Cisco FMCs and AWS accounts. Load balancers, application
+Cato accounts, Cisco FMCs, [F5 BIG-IP appliances](f5-big-ip.md) and AWS accounts. Load balancers, application
 gateways and private endpoints are listed in their VNet's details. They are
 covered by the same search box and Path Mode, and are included in the HTML
 export.
