@@ -510,7 +510,12 @@ def once_refusal(compiled: CompiledRule, zone: zoneinfo.ZoneInfo, after: datetim
     if compiled.once is None:
         return {}
     local = compiled.once
-    instants = _instants(local, zone)
+    past = {"date": "Choose a date and time in the future."}
+    try:
+        instants = _instants(local, zone)
+    except OverflowError:
+        # A positive offset can put the first local day of year 1 before UTC datetime.min.
+        return past
     if not instants:
         return {
             "time": (
@@ -526,5 +531,5 @@ def once_refusal(compiled: CompiledRule, zone: zoneinfo.ZoneInfo, after: datetim
                     "first time it comes round, and that has passed. Choose a later time."
                 )
             }
-        return {"date": "Choose a date and time in the future."}
+        return past
     return {}
