@@ -103,11 +103,54 @@ export interface StateChecks {
   arp_drop_pct: number | null;
 }
 
+/** Whether a change runs the design checks covering its devices before and after it. */
+export interface DesignCheckRule {
+  enabled: boolean;
+  /** A check that newly fails makes the verification fail. */
+  fail_on_new: boolean;
+}
+
+export type DesignCheckOutcome = 'newly_failed' | 'already_failed' | 'fixed' | 'not_read';
+
+export interface DesignCheckChangeRow {
+  check_id: number;
+  check: string;
+  subject_key: string;
+  host_ids: number[];
+  outcome: DesignCheckOutcome;
+  before: string | null;
+  after: string | null;
+  summary: string;
+  before_summary: string;
+}
+
+/** What the design checks covering a change's devices said before and after it. */
+export interface DesignCheckChange {
+  /** False: the checks were not run before the change (`note` says so). */
+  compared: boolean;
+  before_at: string | null;
+  after_at: string | null;
+  fail_on_new: boolean;
+  /** `passed` is null for a caller limited to some inventory groups. */
+  counts: Record<DesignCheckOutcome, number> & { passed: number | null };
+  rows: DesignCheckChangeRow[];
+  truncated: boolean;
+  /** Checks changed, switched off or deleted meanwhile, or not run before. */
+  not_compared: string[];
+  note: string;
+  /** A new failure failed the verification. */
+  failed: boolean;
+  /** False: the caller has no right to the design checks and gets the counts only. */
+  details: boolean;
+}
+
 export interface DeploymentState {
   state_checks: StateChecks;
   before: StateCapture | null;
   after: StateCapture | null;
   hosts: StateHostDiff[];
+  /** `result` null: not compared yet. */
+  design_checks?: { rule: DesignCheckRule; result: DesignCheckChange | null };
 }
 
 export interface StateCaptureBody {

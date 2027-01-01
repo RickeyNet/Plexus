@@ -36,6 +36,13 @@ became. The key is the primary key, so two users accepting one suggestion
 create one check; the row of an accepted one goes with its check, and the
 suggestion may then be offered again.
 
+Around a change (migration 0286): ``change_design_checks`` holds, for one
+deployment or one upgrade campaign device, what the checks that cover its
+devices said before the change (``before_json``) and what the change made of
+each subject (``result_json``; ``netcontrol/design_change.py``). A new run
+before a change replaces the row, so a comparison is never made against the
+run of an earlier try. The row goes with its deployment or device.
+
 Readers for a user take ``group_ids`` (the caller's readable inventory
 groups; ``None``: no limit) and return an exception only when a stored
 result of its subject names devices that are all in those groups.
@@ -73,6 +80,9 @@ __all__ = [
     "reject_design_check_suggestions",
     "list_design_check_alert_rows",
     "ABSENT_SUMMARY",
+    "get_change_design_checks",
+    "store_change_design_before",
+    "store_change_design_result",
     "ACCEPTED",
     "REJECTED",
     "list_design_checks",
@@ -822,3 +832,81 @@ async def accept_design_check_suggestions(
         raise
     finally:
         await db.close()
+
+
+# ── Around a change ──────────────────────────────────────────────────────────
+
+
+def _change_subject(deployment_id: int | None, upgrade_device_id: int | None) -> tuple[str, int]:
+    """The column and id of the one change a row is about."""
+    if (deployment_id is None) == (upgrade_device_id is None):
+        raise ValueError("Name a deployment or an upgrade device, not both")
+    if deployment_id is not None:
+        return "deployment_id", int(deployment_id)
+    assert upgrade_device_id is not None  # nosec B101 - decided above
+    return "upgrade_device_id", int(upgrade_device_id)
+
+
+async def store_change_design_before(
+    before: dict, now: datetime, *, deployment_id: int | None = None, upgrade_device_id: int | None = None
+) -> None:
+    """Keep what the design checks said before a change, in place of the
+    change's earlier row and its comparison (one transaction)."""
+    column, subject_id = _change_subject(deployment_id, upgrade_device_id)
+    db = await _dbcore.get_db()
+    try:
+        await db.execute(f"DELETE FROM change_design_checks WHERE {column} = ?", (subject_id,))  # nosec B608 - fixed column
+        await db.execute(
+            f"INSERT INTO change_design_checks ({column}, before_json, before_at) VALUES (?, ?, ?)",  # nosec B608 - fixed column
+            (subject_id, json.dumps(before), now),
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+async def store_change_design_result(
+    result: dict, now: datetime, *, deployment_id: int | None = None, upgrade_device_id: int | None = None
+) -> None:
+    """Keep what a change made of each subject. A change with no run before
+    it (none was stored, or the server restarted before it was) gets a row
+    that holds the comparison alone."""
+    column, subject_id = _change_subject(deployment_id, upgrade_device_id)
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"UPDATE change_design_checks SET result_json = ?, judged_at = ? WHERE {column} = ? RETURNING id",  # nosec B608 - fixed column
+            (json.dumps(result), now, subject_id),
+        )
+        if not await cursor.fetchall():
+            await db.execute(
+                f"INSERT INTO change_design_checks ({column}, result_json, judged_at) VALUES (?, ?, ?)",  # nosec B608 - fixed column
+                (subject_id, json.dumps(result), now),
+            )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
+async def get_change_design_checks(
+    *, deployment_id: int | None = None, upgrade_device_id: int | None = None
+) -> dict | None:
+    """A change's row: ``before`` and ``result`` decoded (None: not stored),
+    ``before_at`` and ``judged_at``. None when the change has no row."""
+    column, subject_id = _change_subject(deployment_id, upgrade_device_id)
+    rows = await _read(
+        f"SELECT * FROM change_design_checks WHERE {column} = ?",  # nosec B608 - fixed column
+        (subject_id,),
+    )
+    if not rows:
+        return None
+    row = rows[0]
+    row["before"] = json.loads(row.pop("before_json") or "null")
+    row["result"] = json.loads(row.pop("result_json") or "null")
+    return row

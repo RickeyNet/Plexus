@@ -48,6 +48,11 @@ results. A subject's ``differing_since`` is kept while it is not read, so
 an outage does not move the time a device began to differ. Ended rows are
 pruned by the monitoring retention pass (``retention_days``).
 
+Around a change: ``evaluate_covering`` evaluates the checks that cover some
+devices and returns their results without storing one, holding no claim and
+raising no alert; a deployment and an upgrade campaign compare two such runs
+(``netcontrol/routes/change_checks.py``).
+
 Gated where the router is mounted: ``monitoring``, changes
 ``monitoring.write``. A design check sends nothing to a device, so it needs
 no ``jobs`` right.
@@ -822,6 +827,64 @@ async def _keeps_absent(check: dict, hosts: list[dict]) -> Callable[[list[int]],
         return all(host_id in known for host_id in devices) and (any_device or any(d in chosen for d in devices))
 
     return keep
+
+
+async def evaluate_covering(
+    host_ids: set[int], now: datetime, *, keep: dict[int, set[str]] | None = None
+) -> tuple[dict[int, dict[str, Any]], dict[int, str]]:
+    """The results, on the stored data, of the checks that cover
+    ``host_ids``: those switched on whose selections hold one of them, whose
+    stored results name one of them (a traffic check's devices are those of
+    a path) or that ``keep`` names. Nothing is stored and no claim is held:
+    the check's own results, history and alert are left as they are.
+
+    Returns check id -> ``check`` (the row), ``results`` (those that name
+    one of ``host_ids``, or whose subject ``keep`` lists for the check) and
+    ``accepted`` (the subject and difference of each exception that holds),
+    and the names of the inventory devices. A check whose selection names
+    something deleted, or whose evaluation fails, is left out."""
+    hosts = await db.get_all_hosts()
+    names = {int(host["id"]): str(host.get("hostname") or "") for host in hosts}
+    found: dict[int, dict[str, Any]] = {}
+    for check in await db.list_design_checks():
+        check_id = int(check["id"])
+        if not check["enabled"] or check["kind"] not in EVALUATED:
+            continue
+        kept = (keep or {}).get(check_id)
+        try:
+            covered = await _covered(check, UNRESTRICTED, hosts)
+            if covered["deleted"]:
+                continue
+            chosen = {int(host["id"]) for name in ("first", "second", "backup") for host in covered[name] or []}
+            if kept is None and not chosen & host_ids:
+                stored = await db.list_design_check_results(check_id)
+                if not any(host_ids.intersection(row["host_ids"]) for row in stored):
+                    continue
+            evaluated = await _evaluate(check, hosts, now)
+            if evaluated is None:
+                continue
+            exceptions = await db.list_design_check_exceptions(check_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one check never stops the others, nor the change
+            LOGGER.warning(
+                "design check %s: not evaluated around a change: %s", check_id, redact_value(type(exc).__name__)
+            )
+            continue
+        found[check_id] = {
+            "check": check,
+            "results": [
+                result
+                for result in evaluated[0]
+                if host_ids.intersection(result["host_ids"]) or str(result["subject_key"]) in (kept or ())
+            ],
+            "accepted": {
+                (str(row["subject_key"]), str(row["difference_key"]))
+                for row in exceptions
+                if row.get("ended_at") is None and (parse_utc(row.get("ends_at")) or now) > now
+            },
+        }
+    return found, names
 
 
 # ── Alerts ───────────────────────────────────────────────────────────────────

@@ -214,6 +214,52 @@ deployment.
 - A device that only a [remote poller](remote-pollers.md) can reach is not
   read.
 
+## Design checks before and after
+
+A [design check](monitoring.md) compares several devices with each other:
+both ends of a link, the devices that share a gateway address, which traffic
+must pass. A deployment can run the design checks that cover its devices
+just before the commands are sent and again in the verification, and show
+what the change did to them. It is off unless you turn it on under **Design
+checks** when you create the deployment (`design_checks` in the API).
+
+A check covers a device when its selection holds the device, or when one of
+its stored results names it (a traffic check names the devices on a path).
+Only checks that are switched on are run.
+
+| Result | Meaning |
+|---|---|
+| **Newly failed** | Fails after the change and passed before it, or is something the run before did not find. |
+| **Failed before too** | Already failed before the change, or was an accepted exception. It is never blamed on the change. |
+| **Fixed** | Failed before the change and passes after it. |
+| **Not read** | Could not be read after the change, is no longer found, or fails now while it was not read before. Nobody can tell whether the change caused it. |
+
+- **A new failure can fail the verification.** Tick **A check that newly
+  fails makes the verification fail** (`fail_on_new`). Without it, what
+  newly fails is shown only. A check that failed before, one that is not
+  read and a run that could not be made never fail the verification.
+- **Each device is read once more, twice.** A design check reads the data
+  Plexus has collected, so each run first reads the deployment's devices
+  again over SSH with the deployment's credential: the route table, the
+  configuration, the ports, the neighbors and the routing state, as the
+  **All other devices (SSH)** source does. A reading of one of those devices
+  that is older than the run counts as not read, so a value from before the
+  change is never judged as the state after it. Devices the deployment does
+  not change are not read again: their readings are as old as the check
+  accepts.
+- **The checks themselves are left alone.** The two runs store no result of
+  the check, add nothing to its history and raise no alert: those follow the
+  check's own schedule.
+- **Not compared.** A check that was changed, switched off or deleted
+  between the two runs, or that first covered the devices after the change,
+  is named and not compared. When the run before the change could not be
+  made, nothing is compared and the deployment goes on.
+
+The deployment's details list each result under **Design Checks Before and
+After**, with the check and what it found. The checks are listed for users
+who may read Monitoring; others see the counts. The verification keeps one
+`design_checks` checkpoint with the counts.
+
 ## Roll back
 
 1. Open the deployment's **⋯** menu and choose **Rollback**, or click

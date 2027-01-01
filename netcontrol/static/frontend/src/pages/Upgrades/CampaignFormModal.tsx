@@ -39,7 +39,8 @@ interface ImageMapRow {
 }
 
 // The EPLD image map is edited as rows, like the image map.
-type FormOptions = Required<Omit<UpgradeCampaignOptions, 'epld_image_map'>>;
+// The design check choice is two checkboxes of its own.
+type FormOptions = Required<Omit<UpgradeCampaignOptions, 'epld_image_map' | 'design_checks'>>;
 
 const DEFAULT_OPTIONS: FormOptions = {
   skip_backup: false,
@@ -286,6 +287,8 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
   const [options, setOptions] = useState<FormOptions>(
     DEFAULT_OPTIONS,
   );
+  const [designChecks, setDesignChecks] = useState(false);
+  const [designFail, setDesignFail] = useState(false);
   // The numeric options are edited as raw text so the field can be cleared
   // and retyped; they are parsed and clamped on submit.
   const [parallelText, setParallelText] = useState(String(DEFAULT_OPTIONS.parallel));
@@ -365,6 +368,9 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
           parallel,
           retries,
         });
+        const design = parseObject(opts.design_checks);
+        setDesignChecks(design.enabled === true);
+        setDesignFail(design.enabled === true && design.fail_on_new === true);
         setParallelText(String(parallel));
         setRetriesText(String(retries));
         const ids = new Set<number>();
@@ -459,6 +465,7 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
       ad_hoc_ips: ips,
       options: {
         ...options,
+        design_checks: { enabled: designChecks, fail_on_new: designChecks && designFail },
         image_server_url: imageServer,
         epld_image_map: rowsToMap(epldRows),
         parallel: parseBoundedInt(parallelText, 1, 8, DEFAULT_OPTIONS.parallel),
@@ -786,6 +793,38 @@ export function CampaignFormModal({ mode, campaignId, onClose }: Props) {
                   )}
                 </div>
               ))}
+              <div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={designChecks}
+                    aria-describedby={`${formId}-design-checks-help`}
+                    onChange={(e) => setDesignChecks(e.target.checked)}
+                  />
+                  Run design checks before and after
+                </label>
+                <div className="form-help" id={`${formId}-design-checks-help`}>
+                  Runs the design checks that cover each inventory device before Activate and after its
+                  reload, and shows what newly fails. A check that already failed is not blamed on the
+                  upgrade. Each device is read once more for it, before and after.
+                </div>
+              </div>
+              <div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={designChecks && designFail}
+                    disabled={!designChecks}
+                    aria-describedby={`${formId}-design-fail-help`}
+                    onChange={(e) => setDesignFail(e.target.checked)}
+                  />
+                  A new design check failure fails the comparison
+                </label>
+                <div className="form-help" id={`${formId}-design-fail-help`}>
+                  A check that newly fails then counts like a loss in the state after the reload. A check
+                  that could not be read never does.
+                </div>
+              </div>
             </div>
             <div style={{ display: 'flex', gap: '1rem', marginTop: '0.75rem' }}>
               <div className="form-group" style={{ flex: 1 }}>
