@@ -301,7 +301,9 @@ def _block(host: dict[str, Any]) -> dict[str, Any]:
 
 
 def _name_keys(name: str) -> list[str]:
-    """The unknown-neighbor ids discovery may have given a host of this name."""
+    """Neighbor ids a host can claim by name alone. Discovery uses
+    ``ext_<name>@<address>`` when several addresses share a short name;
+    the host name cannot tell us which switch link belongs to it."""
     if not name:
         return []
     if _is_address(name):

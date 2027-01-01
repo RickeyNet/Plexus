@@ -709,11 +709,16 @@ server**, and no record is changed.
 The hosts of every vSphere source and every Hyper-V server that reports are
 on the **Topology** map, in the view of all groups. A host that is an
 inventory device is that device's node. Any other host gets a node of its
-own, shown as a server that is not in the inventory; it takes the place of
-the unknown neighbor a switch saw under the host's name or under the MAC
+own, shown as a server that is not in the inventory. It replaces an unknown
+neighbor when a switch identifies the host by a unique name or by the MAC
 address of one of its adapters. A vSphere host is matched to an inventory
 device by its name or address, as under
 [What a collection puts on this page](#what-a-collection-puts-on-this-page).
+
+If switches report the same short name at several IP addresses, the map
+keeps a separate neighbor and its switch links for each address. The host
+can appear alongside those neighbors because its name alone cannot tell
+Plexus which links belong to it.
 
 Click a host. Its panel has a **Virtualization** section with:
 

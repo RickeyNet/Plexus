@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Docs: The [virtualization guide](docs/virtualization.md#hosts-on-the-topology-map) explains why **Topology** keeps neighbors with the same short name at different IP addresses separate from a host of that name.
 - Docs: The [virtualization guide](docs/virtualization.md#links-to-switch-ports) explains why a switch port with more than 20 MAC address entries can lack a **Not certain** link even when all the addresses belong to one host's virtual machines.
 - Monitoring: [Hyper-V virtual machines](docs/virtualization.md#availability-of-hyper-v-servers) reported as off now count as down instead of unknown. **History** shows when the outage began and ended. Planned shutdowns count against uptime and SLA targets too.
 - Fixed: [Hyper-V virtual machines](docs/virtualization.md#a-cluster-whose-nodes-all-report) now follow their new server when it lists them in a fresh, complete report and the old server has not reported for more than 15 minutes. Previously, the old cluster and status could stay on the record until an administrator revoked the old server's agent.
