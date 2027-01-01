@@ -1,0 +1,114 @@
+# Extreme wireless controllers (ExtremeWireless, formerly IdentiFi and
+# Enterasys / HiPath Wireless): what the monitoring poll reads from one.
+# Format: netcontrol/device_definitions/__init__.py. Every enterprise
+# number is from the HIPATH-WIRELESS modules of the MIB package Extreme
+# Networks publishes; the rest is from standard MIBs. The access points the
+# controller manages are read by netcontrol/wireless_health.py into the
+# wireless views and alerts. The notes list each object and say what the
+# MIB does not document.
+
+schema: 1
+key: extreme_wireless
+revision: 1
+title: Extreme wireless controller
+vendor: Extreme
+device_type: extreme_wireless
+os: extreme-wireless
+category: wlc
+
+match:
+  # hiPathWirelessProducts: "a root OID from which MIB-II sysObjectID
+  # values are assigned"; the controllers are under its control branch.
+  sys_object_id: ["1.3.6.1.4.1.4329.15.1.1"]
+
+identity:
+  name:
+    - oid: "1.3.6.1.2.1.1.5.0"                   # sysName
+  serial:
+    - oid: "1.3.6.1.4.1.4329.15.3.2.1.3.0"       # sysSerialNo
+      prefer: true
+  version:
+    - oid: "1.3.6.1.4.1.4329.15.3.2.1.1.0"       # sysSoftwareVersion
+      prefer: true
+
+# No cpu or memory section: the MIB has neither (see the notes), so the
+# standard HOST-RESOURCES-MIB objects are asked.
+uptime:
+  oid: "1.3.6.1.2.1.1.3"                         # sysUpTime
+health: []
+
+readings:
+  - metric_name: extreme_wireless_aps_active
+    label: Active access points
+    oid: "1.3.6.1.4.1.4329.15.3.5.2.1.0"         # apActiveCount
+    type: gauge
+  - metric_name: extreme_wireless_aps
+    label: Configured access points
+    oid: "1.3.6.1.4.1.4329.15.3.5.1.1.0"         # apCount
+    type: gauge
+  - metric_name: extreme_wireless_clients
+    label: Associated clients
+    oid: "1.3.6.1.4.1.4329.15.3.6.1.0"           # mobileUnitCount
+    type: gauge
+
+notes: |
+  Extreme Networks MIB package ("Download MIBs" on
+  https://www.extremenetworks.com/support/policies), folder
+  third_party/siemens: HIPATH-WIRELESS-SMI (2005-07-21),
+  HIPATH-WIRELESS-PRODUCTS-MIB (2016-08-05) and HIPATH-WIRELESS-HWC-MIB
+  (2016-04-13). The controller's maintenance guide lists these modules
+  with SNMPv2-MIB and IF-MIB as the ones it answers. Object OIDs before
+  the instance or row index:
+  SNMPv2-MIB::sysObjectID 1.3.6.1.2.1.1.2
+  SNMPv2-MIB::sysUpTime 1.3.6.1.2.1.1.3
+  SNMPv2-MIB::sysName 1.3.6.1.2.1.1.5
+  IF-MIB::ifAdminStatus 1.3.6.1.2.1.2.2.1.7
+  IF-MIB::ifOperStatus 1.3.6.1.2.1.2.2.1.8
+  HIPATH-WIRELESS-PRODUCTS-MIB::control 1.3.6.1.4.1.4329.15.1.1
+  HIPATH-WIRELESS-HWC-MIB::sysSoftwareVersion 1.3.6.1.4.1.4329.15.3.2.1.1
+  HIPATH-WIRELESS-HWC-MIB::sysSerialNo 1.3.6.1.4.1.4329.15.3.2.1.3
+  HIPATH-WIRELESS-HWC-MIB::apCount 1.3.6.1.4.1.4329.15.3.5.1.1
+  HIPATH-WIRELESS-HWC-MIB::apActiveCount 1.3.6.1.4.1.4329.15.3.5.2.1
+  HIPATH-WIRELESS-HWC-MIB::mobileUnitCount 1.3.6.1.4.1.4329.15.3.6.1
+  Read by netcontrol/wireless_health.py for the wireless views:
+  HIPATH-WIRELESS-HWC-MIB::apName 1.3.6.1.4.1.4329.15.3.5.1.2.1.2
+  HIPATH-WIRELESS-HWC-MIB::apSerialNumber 1.3.6.1.4.1.4329.15.3.5.1.2.1.4
+  HIPATH-WIRELESS-HWC-MIB::apState 1.3.6.1.4.1.4329.15.3.5.1.2.1.22
+  HIPATH-WIRELESS-HWC-MIB::apLocation 1.3.6.1.4.1.4329.15.3.5.1.2.1.30
+  HIPATH-WIRELESS-HWC-MIB::apRadioFrequency 1.3.6.1.4.1.4329.15.3.5.1.3.1.1
+  HIPATH-WIRELESS-HWC-MIB::apRadioNumber 1.3.6.1.4.1.4329.15.3.5.1.3.1.2
+  HIPATH-WIRELESS-HWC-MIB::apTotalStationsA 1.3.6.1.4.1.4329.15.3.5.2.2.1.16
+  HIPATH-WIRELESS-HWC-MIB::apTotalStationsB 1.3.6.1.4.1.4329.15.3.5.2.2.1.17
+  HIPATH-WIRELESS-HWC-MIB::apTotalStationsG 1.3.6.1.4.1.4329.15.3.5.2.2.1.18
+  HIPATH-WIRELESS-HWC-MIB::apTotalStationsN50 1.3.6.1.4.1.4329.15.3.5.2.2.1.19
+  HIPATH-WIRELESS-HWC-MIB::apTotalStationsN24 1.3.6.1.4.1.4329.15.3.5.2.2.1.20
+  HIPATH-WIRELESS-HWC-MIB::apTotalStationsAC 1.3.6.1.4.1.4329.15.3.5.2.2.1.24
+  HIPATH-WIRELESS-HWC-MIB::apRadioStatusChannel 1.3.6.1.4.1.4329.15.3.5.2.4.1.1
+  HIPATH-WIRELESS-HWC-MIB::apPerfRadioCurrentChannelUtilization 1.3.6.1.4.1.4329.15.3.5.2.5.1.5
+
+  Access points. apState is active(1) "still has active connection with
+  this controller" or inactive(2) "has lost the connection": up and down.
+  An AP's clients are the sum of apTotalStationsA, B, G, N50, N24 and AC
+  ("currently associated ... using" each connection mode). Channel
+  utilization is apPerfRadioCurrentChannelUtilization, "in % from latest
+  statistics from AP". An AP is known by its serial number; the table has
+  no MAC address.
+
+  Gaps, stated and not guessed:
+  Model. No object gives it; the sysObjectID names the platform (C35,
+  V2110 and others) and is kept with the discovery, not stored as a model.
+  CPU and memory. The MIB has sysCPUType (a text) and nothing on use. The
+  standard hrProcessorLoad and hrStorage are asked; the maintenance guide
+  does not list HOST-RESOURCES-MIB, so a controller may show neither.
+  Hardware. No fan, power supply or temperature object.
+  Radios. The MIB does not say that apRadioIndex (utilization) is
+  apRadioNumber (the radio's number in the AP); both count from 1 and are
+  joined on that. No per-radio client count and no radio on/off state that
+  is not deprecated (apRadioType off(0)).
+  Availability pairs. apState "has meaning in the context of the
+  controller" asked: an AP that moved to the partner controller reads
+  inactive, and so down, on its home controller.
+  ExtremeCloud IQ Controller and WiNG controllers. Whether they answer
+  these modules was not reviewed; they are matched only if their
+  sysObjectID is under the controller branch.
+  Not run against a device.

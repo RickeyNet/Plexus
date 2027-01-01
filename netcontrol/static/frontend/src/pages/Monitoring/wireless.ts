@@ -33,6 +33,9 @@ export const AP_STATE_FILTERS: { key: AccessPointState | ''; label: string }[] =
 export const VENDOR_LABELS: Record<string, string> = {
   cisco: 'Cisco',
   aruba: 'Aruba',
+  ruckus: 'Ruckus',
+  extreme: 'Extreme',
+  ubiquiti: 'Ubiquiti',
   meraki: 'Meraki',
 };
 

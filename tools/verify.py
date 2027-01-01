@@ -242,6 +242,8 @@ def build_plan(changed: list[str], args: argparse.Namespace) -> tuple[Plan, list
         if args.full:
             plan.add("npm run build", [npm, "run", "build"], fe_dir)
     plan.add("wiki check", [sys.executable, "tools/build_wiki.py", "--check"])
+    if (ROOT / "tools" / "device_definitions_guide.py").is_file():
+        plan.add("device definitions guide", [sys.executable, "tools/device_definitions_guide.py", "--check"])
     # Git does not track the folder: build this checkout's copy, before check_rules,
     # which checks the docs' links into it.
     plan.add("agent index rebuild", [sys.executable, "tools/build_agent_index.py"])

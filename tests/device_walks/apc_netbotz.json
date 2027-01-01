@@ -1,0 +1,66 @@
+{
+  "walk": {
+    "1.3.6.1.2.1.1.1.0": "APC NetBotz Rack Monitor",
+    "1.3.6.1.2.1.1.2.0": "1.3.6.1.4.1.318.1.3.8.5",
+    "1.3.6.1.2.1.1.3.0": 25920000,
+    "1.3.6.1.2.1.1.5.0": "device-1.example.com",
+    "1.3.6.1.2.1.2.2.1.7.1": 1,
+    "1.3.6.1.2.1.2.2.1.8.1": 1,
+    "1.3.6.1.4.1.318.1.1.10.3.1.2.0": "EXAMPLE-NB",
+    "1.3.6.1.4.1.318.1.1.10.3.1.3.0": "3.2.0",
+    "1.3.6.1.4.1.318.1.1.10.3.1.6.0": "EXAMPLE0001",
+    "1.3.6.1.4.1.318.1.1.10.4.2.1.0": 1,
+    "1.3.6.1.4.1.318.1.1.10.4.2.2.0": 2,
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.3.1.1": "Cold aisle sensor",
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.3.1.2": "Hot aisle sensor",
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.5.1.1": 22,
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.5.1.2": 41,
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.6.1.1": 45,
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.6.1.2": 18,
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.7.1.1": 2,
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.7.1.2": 2,
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.8.1.1": 1,
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.8.1.2": 3,
+    "1.3.6.1.4.1.318.1.1.10.4.3.2.1.3.1.1": "Rack door",
+    "1.3.6.1.4.1.318.1.1.10.4.3.2.1.3.1.2": "Leak rope",
+    "1.3.6.1.4.1.318.1.1.10.4.3.2.1.5.1.1": 1,
+    "1.3.6.1.4.1.318.1.1.10.4.3.2.1.5.1.2": 2,
+    "1.3.6.1.4.1.318.1.1.10.4.3.2.1.7.1.1": 1,
+    "1.3.6.1.4.1.318.1.1.10.4.3.2.1.7.1.2": 3
+  },
+  "identity": {
+    "name": ["device-1.example.com"],
+    "model": ["EXAMPLE-NB"],
+    "serial": ["EXAMPLE0001"],
+    "version": ["3.2.0"]
+  },
+  "expected": {
+    "interfaces": {"1": "up"},
+    "uptime_seconds": 259200,
+    "temperature_health": {
+      "1.1": ["ok", "Temperature sensor 1.1"],
+      "1.2": ["down", "Hot aisle sensor"]
+    },
+    "custom_metrics": {
+      "custom_netbotz_temperature_scale": 1,
+      "custom_netbotz_temperature": 41,
+      "custom_netbotz_humidity": 45,
+      "custom_netbotz_sensor_link": 2,
+      "custom_netbotz_input_state": 2,
+      "custom_netbotz_input_alarm": 3
+    },
+    "custom_values": [
+      ["custom_netbotz_temperature_scale", "", 1, "Celsius"],
+      ["custom_netbotz_temperature", "Cold aisle sensor", 22, null],
+      ["custom_netbotz_temperature", "Hot aisle sensor", 41, null],
+      ["custom_netbotz_humidity", "Cold aisle sensor", 45, null],
+      ["custom_netbotz_humidity", "Hot aisle sensor", 18, null],
+      ["custom_netbotz_sensor_link", "Cold aisle sensor", 2, "connected"],
+      ["custom_netbotz_sensor_link", "Hot aisle sensor", 2, "connected"],
+      ["custom_netbotz_input_state", "Rack door", 1, "closed"],
+      ["custom_netbotz_input_state", "Leak rope", 2, "open"],
+      ["custom_netbotz_input_alarm", "Rack door", 1, "normal"],
+      ["custom_netbotz_input_alarm", "Leak rope", 3, "critical"]
+    ]
+  }
+}

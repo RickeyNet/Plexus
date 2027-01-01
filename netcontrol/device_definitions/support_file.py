@@ -41,6 +41,15 @@ SUBTREES = (
 ENTERPRISE_ROWS = 3000
 _ENTERPRISE = re.compile(r"^(1\.3\.6\.1\.4\.1\.\d+)(?:\.|$)")
 _CHECKPOINT_TUNNEL_ENTRY = "1.3.6.1.4.1.2620.500.9002.1."
+# RUCKUS-CTRL-MIB access point tables (SmartZone): a row's index is the AP's
+# MAC address as a string, its length (6) and then its six octets, with a
+# radio or WLAN index after it in the tables below the AP table.
+_RUCKUS_AP_TABLES = "1.3.6.1.4.1.25053.1.8.1.1.1.2."
+_RUCKUS_COLUMN_ARCS = _RUCKUS_AP_TABLES.count(".") + 3  # table, entry, column
+# PowerNet-MIB memSensorsStatusTable and memInputsStatusTable (APC modular
+# environmental manager): a row's index is the module number and then the
+# sensor or input number.
+_APC_TWO_PART_TABLES = ("1.3.6.1.4.1.318.1.1.10.4.2.3.1.", "1.3.6.1.4.1.318.1.1.10.4.3.2.1.")
 
 # Columns whose whole value is one kind of private text.
 _FIELDS = {
@@ -53,6 +62,33 @@ _FIELDS = {
     "1.3.6.1.4.1.2620.1.6.16.3": "serial",  # svnApplianceSerialNumber
     "1.3.6.1.4.1.8741.2.1.1.2": "serial",  # snwlSysSerialNumber
     "1.3.6.1.4.1.8741.1.3.2.1.1.1.14": "name",  # sonicSAStatUserName (VPN policy)
+    # Wireless controllers and access points: the names, serial numbers and
+    # locations of the access points, and the network names a radio serves.
+    "1.3.6.1.4.1.25053.1.4.1.1.1.15.13": "serial",  # ruckusSZSystemStatsSerialNumber
+    "1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1.5": "location",  # ruckusCtrlApZoneName
+    "1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1.28": "name",  # ruckusCtrlApName
+    "1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1.29": "location",  # ruckusCtrlApDescription
+    "1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1.32": "serial",  # ruckusCtrlApSerialNumber
+    "1.3.6.1.4.1.25053.1.8.1.1.1.2.1.1.34": "location",  # ruckusCtrlApLocation
+    "1.3.6.1.4.1.4329.15.3.2.1.3": "serial",  # sysSerialNo (Extreme controller)
+    "1.3.6.1.4.1.4329.15.3.5.1.2.1.2": "name",  # apName
+    "1.3.6.1.4.1.4329.15.3.5.1.2.1.3": "location",  # apDesc
+    "1.3.6.1.4.1.4329.15.3.5.1.2.1.4": "serial",  # apSerialNumber
+    "1.3.6.1.4.1.4329.15.3.5.1.2.1.29": "name",  # apHostname
+    "1.3.6.1.4.1.4329.15.3.5.1.2.1.30": "location",  # apLocation
+    "1.3.6.1.4.1.41112.1.6.1.2.1.6": "name",  # unifiVapEssId (a network name)
+    # APC environmental monitors (PowerNet-MIB): the unit's and its modules'
+    # serial numbers, and the names and places people give modules, sensors
+    # and contact inputs (a room, a rack, a customer).
+    "1.3.6.1.4.1.318.1.1.10.3.1.1": "name",  # emsIdentEMSName
+    "1.3.6.1.4.1.318.1.1.10.3.1.6": "serial",  # emsIdentSerialNumber
+    "1.3.6.1.4.1.318.1.1.10.4.1.2.1.2": "name",  # memModulesStatusModuleName
+    "1.3.6.1.4.1.318.1.1.10.4.1.2.1.3": "location",  # memModulesStatusModuleLocation
+    "1.3.6.1.4.1.318.1.1.10.4.1.2.1.5": "serial",  # memModulesStatusSerialNumber
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.3": "name",  # memSensorsStatusSensorName
+    "1.3.6.1.4.1.318.1.1.10.4.2.3.1.4": "location",  # memSensorsStatusSensorLocation
+    "1.3.6.1.4.1.318.1.1.10.4.3.2.1.3": "name",  # memInputsStatusInputName
+    "1.3.6.1.4.1.318.1.1.10.4.3.2.1.4": "location",  # memInputsStatusInputLocation
     # ATEN-IPMI-MIB (Supermicro BMC): its user table answers the user names
     # and the passwords; they are replaced as a community string is.
     "1.3.6.1.4.1.21317.1.9.1.2": "community",  # username
@@ -192,6 +228,31 @@ def _address(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
         return None
 
 
+def _field(oid: str) -> str | None:
+    """The kind of private text the whole value of an instance is, by its
+    column: the instance less its last arc, or, in the Ruckus access point
+    tables, less its whole index; in the APC sensor and input tables, less
+    the module and the sensor or input number."""
+    column = oid.rpartition(".")[0]
+    kind = _FIELDS.get(column)
+    if kind is None and oid.startswith(_RUCKUS_AP_TABLES):
+        kind = _FIELDS.get(".".join(oid.split(".")[:_RUCKUS_COLUMN_ARCS]))
+    if kind is None and oid.startswith(_APC_TWO_PART_TABLES):
+        kind = _FIELDS.get(column.rpartition(".")[0])
+    return kind
+
+
+def _ruckus_ap_mac(oid: str) -> str:
+    """The AP MAC address (12 hex digits) in the index of a Ruckus access
+    point table instance; "" for any other instance."""
+    if not oid.startswith(_RUCKUS_AP_TABLES):
+        return ""
+    index = oid.split(".")[_RUCKUS_COLUMN_ARCS:]
+    if len(index) < 7 or index[0] != "6" or not all(arc.isdigit() and int(arc) < 256 for arc in index[1:7]):
+        return ""
+    return bytes(int(arc) for arc in index[1:7]).hex()
+
+
 class _Sanitiser:
     def __init__(self, known: Known) -> None:
         self.invented = _Invented()
@@ -241,7 +302,7 @@ class _Sanitiser:
 
     def text(self, oid: str, value: str) -> str:
         assert self.pattern is not None
-        kind = _FIELDS.get(oid.rpartition(".")[0])
+        kind = _field(oid)
         value = value[:MAX_VALUE]
         stripped = value.strip()
         if kind and stripped and (kind != "serial" or snmp.real_serial(stripped)):
@@ -318,7 +379,11 @@ def sanitise(rows: dict[str, Any], known: Known | None = None) -> tuple[dict[str
             peer = _address(".".join(index[1:5]))
             if peer is not None and peer.version == 4:
                 cleaner.invented.get("ipv4", str(peer))
-        kind = _FIELDS.get(oid.rpartition(".")[0])
+        # RUCKUS-CTRL-MIB: the AP's MAC address is in the index of every
+        # row, also when the walk holds no column that answers it.
+        if mac := _ruckus_ap_mac(oid):
+            cleaner.invented.get("mac", mac)
+        kind = _field(oid)
         if kind and isinstance(value, str) and (kind != "serial" or snmp.real_serial(value)):
             cleaner.learn(kind, value)
             if kind == "name":

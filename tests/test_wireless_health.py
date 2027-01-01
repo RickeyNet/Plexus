@@ -206,6 +206,149 @@ def test_parse_aruba_reads_the_band_from_the_radio_type():
     assert wh.ARUBA_RADIO_TYPE in wh.ARUBA_TABLES.optional
 
 
+def test_parse_ruckus_smartzone():
+    """The AP index is the MAC as a string (its length, six octets); an AP
+    without a status instance is offline; the radio index names the band."""
+    ap, radio = wh.RUCKUS_AP, wh.RUCKUS_RADIO
+    east, west = f"6.{AP1}", f"6.{AP2}"
+    cols = {
+        wh.RUCKUS_AP_NAME: {f"{ap}.28.{east}": "ap-east", f"{ap}.28.{west}": "ap-west"},
+        wh.RUCKUS_AP_STATUS: {f"{ap}.30.{east}": 1},
+        wh.RUCKUS_AP_CLIENTS: {f"{ap}.65.{east}": 9},
+        wh.RUCKUS_AP_SERIAL: {f"{ap}.32.{east}": "EXAMPLE0001"},
+        wh.RUCKUS_RADIO_CHANNEL: {f"{radio}.10.{east}.0": 6, f"{radio}.10.{east}.1": 36, f"{radio}.10.{east}.2": 37},
+        wh.RUCKUS_RADIO_CLIENTS: {f"{radio}.41.{east}.0": 4, f"{radio}.41.{east}.1": 5},
+    }
+    aps = {a.name: a for a in wh.parse_ruckus(by_index(cols))}
+    ap_east, ap_west = aps["ap-east"], aps["ap-west"]
+    assert (ap_east.state, ap_east.raw_status, ap_east.clients) == (wh.UP, "online", 9)
+    identity = (ap_east.key, ap_east.mac, ap_east.serial)
+    assert identity == (mac_key(AP1), "00:11:22:33:44:01", "EXAMPLE0001")
+    assert [(r["slot"], r["band"], r["channel"], r["clients"]) for r in ap_east.radios] == [
+        ("0", "2.4 GHz", 6, 4),
+        ("1", "5 GHz", 36, 5),
+        ("2", "6 GHz", 37, None),
+    ]
+    # The guide gives the airtime objects no unit: no utilization is read.
+    assert ap_east.max_utilization is None and not ap_east.utilization_read
+    assert (ap_west.state, ap_west.raw_status, ap_west.radios) == (wh.DOWN, "offline", [])
+    assert wh.RUCKUS_TABLES.key_of is not None and wh.RUCKUS_TABLES.key_of(east) == mac_key(AP1)
+    # An index that is not a six-octet string is no AP.
+    assert wh.ruckus_mac(AP1) == "" and wh.ruckus_mac(f"5.{AP1}") == ""
+
+
+def test_parse_ruckus_without_any_status_reads_unknown_not_down():
+    ap = wh.RUCKUS_AP
+    cols = {wh.RUCKUS_AP_NAME: {f"{ap}.28.6.{AP1}": "ap-east"}, wh.RUCKUS_AP_STATUS: {}}
+    (ap_east,) = wh.parse_ruckus(by_index(cols))
+    assert ap_east.state == wh.UNKNOWN
+    cols[wh.RUCKUS_AP_STATUS] = {f"{ap}.30.6.{AP1}": 3}
+    (ap_east,) = wh.parse_ruckus(by_index(cols))
+    assert (ap_east.state, ap_east.raw_status) == (wh.UNKNOWN, "state 3")
+
+
+def test_parse_extreme_controller():
+    """An AP is known by its serial number; its clients are the stations of
+    every connection mode; a radio takes its channel from its interface row
+    and its utilization from the row of its number in the AP."""
+    ap = wh.EXTREME_AP
+    mode_a, _b, _g, mode_n50, _n24, mode_ac = wh.EXTREME_STATIONS
+    cols = {
+        wh.EXTREME_AP_NAME: {f"{ap}.2.3": "ap-east", f"{ap}.2.4": "ap-west", f"{ap}.2.5": "ap-new"},
+        wh.EXTREME_AP_SERIAL: {f"{ap}.4.3": "EXAMPLE0001", f"{ap}.4.4": "EXAMPLE0002"},
+        wh.EXTREME_AP_STATE: {f"{ap}.22.3": 1, f"{ap}.22.4": 2, f"{ap}.22.5": 1},
+        wh.EXTREME_AP_LOCATION: {f"{ap}.30.3": "Floor 2"},
+        mode_a: {f"{mode_a}.3": 2},
+        mode_n50: {f"{mode_n50}.3": 5},
+        mode_ac: {f"{mode_ac}.3": 4},
+        wh.EXTREME_RADIO_NUMBER: {
+            f"{wh.EXTREME_RADIO_NUMBER}.3.102": 2,
+            f"{wh.EXTREME_RADIO_NUMBER}.3.101": 1,
+        },
+        wh.EXTREME_RADIO_FREQUENCY: {
+            f"{wh.EXTREME_RADIO_FREQUENCY}.3.101": 2,
+            f"{wh.EXTREME_RADIO_FREQUENCY}.3.102": 1,
+        },
+        wh.EXTREME_RADIO_CHANNEL: {f"{wh.EXTREME_RADIO_CHANNEL}.101": 6, f"{wh.EXTREME_RADIO_CHANNEL}.102": 36},
+        wh.EXTREME_RADIO_UTIL: {f"{wh.EXTREME_RADIO_UTIL}.3.1": 40, f"{wh.EXTREME_RADIO_UTIL}.3.2": 85},
+    }
+    aps = {a.name: a for a in wh.parse_extreme(by_index(cols))}
+    # An AP without a serial number has no key: it is left out.
+    assert sorted(aps) == ["ap-east", "ap-west"]
+    ap_east, ap_west = aps["ap-east"], aps["ap-west"]
+    identity = (ap_east.key, ap_east.serial, ap_east.mac, ap_east.location)
+    assert identity == ("example0001", "EXAMPLE0001", "", "Floor 2")
+    assert (ap_east.state, ap_east.raw_status, ap_east.clients) == (wh.UP, "active", 11)
+    assert [(r["slot"], r["band"], r["channel"], r["utilization"]) for r in ap_east.radios] == [
+        ("1", "2.4 GHz", 6, 40.0),
+        ("2", "5 GHz", 36, 85.0),
+    ]
+    assert ap_east.max_utilization == 85.0 and ap_east.utilization_read
+    assert (ap_west.state, ap_west.raw_status, ap_west.clients, ap_west.radios) == (wh.DOWN, "inactive", None, [])
+
+
+def test_parse_unifi_access_point_as_the_one_ap_of_itself():
+    vap = wh.UNIFI_VAP
+    cols = {
+        wh.UNIFI_MODEL: {f"{wh.UNIFI_MODEL}.0": "EXAMPLE-AP"},
+        wh.UNIFI_RADIO_RADIO: {f"{wh.UNIFI_RADIO_RADIO}.1": "radio-a", f"{wh.UNIFI_RADIO_RADIO}.2": "radio-b"},
+        wh.UNIFI_VAP_RADIO: {f"{vap}.9.1": "radio-a", f"{vap}.9.2": "radio-b", f"{vap}.9.3": "radio-b"},
+        wh.UNIFI_VAP_CHANNEL: {f"{vap}.4.1": 6, f"{vap}.4.2": 36, f"{vap}.4.3": 36},
+        wh.UNIFI_VAP_STATIONS: {f"{vap}.8.1": 7, f"{vap}.8.2": 12, f"{vap}.8.3": 20},
+        # The third BSS is down: its stations are not counted.
+        wh.UNIFI_VAP_UP: {f"{vap}.22.1": 1, f"{vap}.22.2": 1, f"{vap}.22.3": 2},
+    }
+    (itself,) = wh.parse_unifi(by_index(cols))
+    identity = (itself.key, itself.name, itself.state, itself.model)
+    assert identity == (wh.SELF_AP_KEY, "", wh.UP, "EXAMPLE-AP")
+    assert itself.clients == 19
+    assert [(r["slot"], r["band"], r["channel"], r["clients"]) for r in itself.radios] == [
+        ("1", "2.4 GHz", 6, 7),
+        ("2", "5 GHz", 36, 12),
+    ]
+    # The channel use objects have no unit in the module: never a utilization.
+    assert itself.max_utilization is None and not itself.utilization_read
+    assert wh.parse_unifi({}) == []
+
+
+async def test_a_new_kind_is_asked_for_its_own_table_only():
+    """A device type with tables of its own is asked for those alone; any
+    other candidate is asked the Cisco table, then the Aruba one, as before."""
+    for device_type, name_oid in (
+        ("ruckus_smartzone", wh.RUCKUS_AP_NAME),
+        ("extreme_wireless", wh.EXTREME_AP_NAME),
+        ("ubiquiti_unifi_ap", wh.UNIFI_MODEL),
+    ):
+        empty = walker({})
+        found = await wh.read_controller(empty, None, inventory=True, known=set(), device_type=device_type)
+        assert found.vendor == "" and found.aps == []
+        assert empty.calls == [name_oid]
+        assert wh.is_candidate({"device_type": device_type, "device_category": ""}, None)
+    # The vendor a host answered before is asked first, whatever its type now.
+    stored = walker({})
+    await wh.read_controller(stored, {"vendor": "cisco"}, inventory=True, known=set(), device_type="ruckus_smartzone")
+    assert stored.calls == [wh.BSN_AP_NAME]
+
+
+async def test_extreme_inventory_is_walked_at_every_read():
+    """The row index does not give the AP's key (its serial number), so a
+    new AP cannot be told from the index: the location is always walked."""
+    ap = wh.EXTREME_AP
+    cols = {
+        wh.EXTREME_AP_NAME: {f"{ap}.2.3": "ap-east"},
+        wh.EXTREME_AP_SERIAL: {f"{ap}.4.3": "EXAMPLE0001"},
+        wh.EXTREME_AP_STATE: {f"{ap}.22.3": 1},
+    }
+    walk = walker(cols)
+    found = await wh.read_vendor(wh.EXTREME_TABLES, walk, inventory=False, known={"example0001"})
+    assert found.inventory and wh.EXTREME_AP_LOCATION in walk.calls
+    # The serial number column cut short: nothing is known, so nothing is read.
+    cut = await wh.read_vendor(
+        wh.EXTREME_TABLES, walker(cols, cut=frozenset({wh.EXTREME_AP_SERIAL})), inventory=False, known=set()
+    )
+    assert cut.aps is None
+
+
 async def test_read_vendor_stops_at_an_empty_name_column_and_skips_inventory():
     empty = walker({})
     found = await wh.read_controller(empty, None, inventory=True, known=set())
@@ -405,6 +548,44 @@ async def test_poll_read_is_stored_and_the_memory_survives_a_restart(monkeypatch
     assert [new for _at, new in history[ap_b["id"]]["changes"]] == [wh.UP, wh.DOWN]
     samples = await db.list_wireless_ap_samples(ap_b["id"], datetime.now(UTC) - timedelta(hours=1))
     assert samples[0]["clients"] == 6 and samples[0]["radios"][0]["channel"] == 40
+
+
+async def test_unifi_access_point_is_stored_under_its_own_host_name():
+    host = {**(await _controller()), "device_type": "ubiquiti_unifi_ap", "device_category": "wireless"}
+    vap = wh.UNIFI_VAP
+    cols = {
+        wh.UNIFI_MODEL: {f"{wh.UNIFI_MODEL}.0": "EXAMPLE-AP"},
+        wh.UNIFI_RADIO_RADIO: {f"{wh.UNIFI_RADIO_RADIO}.1": "radio-a"},
+        wh.UNIFI_VAP_RADIO: {f"{vap}.9.1": "radio-a"},
+        wh.UNIFI_VAP_CHANNEL: {f"{vap}.4.1": 6},
+        wh.UNIFI_VAP_STATIONS: {f"{vap}.8.1": 7},
+    }
+    read = await _poll(host, cols)
+    assert read is not None and read["checks"] == [] and read["vendor"] == wh.VENDOR_UBIQUITI
+    assert read["metrics"][wh.METRIC_CLIENTS] == 7 and read["aps_joined"] == 1
+    (row,) = await db.list_wireless_aps(f"host:{host['id']}")
+    assert (row["ap_key"], row["name"], row["state"], row["model"]) == (wh.SELF_AP_KEY, "wlc-1", wh.UP, "EXAMPLE-AP")
+    # The next read finds the same one AP, not a second one.
+    wh._APPLYING.clear()
+    assert await _poll(host, cols) is not None
+    assert len(await db.list_wireless_aps(f"host:{host['id']}")) == 1
+
+
+async def test_ruckus_controller_read_raises_and_clears_an_ap_down_alert():
+    host = {**(await _controller()), "device_type": "ruckus_smartzone"}
+    ap = wh.RUCKUS_AP
+    east, west = f"6.{AP1}", f"6.{AP2}"
+    names = {f"{ap}.28.{east}": "ap-east", f"{ap}.28.{west}": "ap-west"}
+    both = {wh.RUCKUS_AP_NAME: names, wh.RUCKUS_AP_STATUS: {f"{ap}.30.{east}": 1, f"{ap}.30.{west}": 1}}
+    first = await _poll(host, both)
+    assert first is not None and first["checks"] == [] and first["vendor"] == wh.VENDOR_RUCKUS
+    # The guide: an offline AP has no status instance.
+    wh._APPLYING.clear()
+    second = await _poll(host, {wh.RUCKUS_AP_NAME: names, wh.RUCKUS_AP_STATUS: {f"{ap}.30.{east}": 1}})
+    assert [c["dedup_key"] for c in second["checks"]] == [f"{host['id']}:wireless_ap_down:{mac_key(AP2)}"]
+    wh._APPLYING.clear()
+    third = await _poll(host, both)
+    assert third is not None and third["checks"] == []
 
 
 async def test_a_host_without_the_tables_is_skipped_after_one_empty_answer():
