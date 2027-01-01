@@ -33,6 +33,7 @@ import { BusyButton } from '@/components/BusyButton';
 import { DefinitionList } from '@/components/DefinitionList';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { EmptyState } from '@/components/EmptyState';
+import { FixOutcome } from '@/components/FixNotice';
 import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { QueryError } from '@/components/QueryError';
@@ -106,7 +107,7 @@ export function AlertDetail() {
       </div>
     );
   }
-  return <AlertDetailBody detail={query.isError ? { ...query.data, fix_proposal: undefined } : query.data} />;
+  return <AlertDetailBody detail={query.isError ? { ...query.data, fix_proposal: undefined, fix_outcome: undefined } : query.data} />;
 }
 
 function AlertNotFound() {
@@ -256,6 +257,7 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
 
       <AlertLifecyclePanel detail={detail} canWrite={canWrite} username={authStatus?.username ?? ''} />
       {detail.fix_proposal && <ProposedFix fix={detail.fix_proposal} />}
+      {detail.fix_outcome && <div className="card card-sm"><FixOutcome fix={detail.fix_outcome} /></div>}
 
       <section className="card">
         <h3 style={SECTION_HEADING}>What raised it</h3>

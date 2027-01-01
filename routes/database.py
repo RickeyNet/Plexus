@@ -18,6 +18,7 @@ Tables:
     saved_jobs        - a job launch kept under a name, with saved_job_access_groups (who it is shared
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
     fix_rules         - versioned suggestions for a saved job, disabled by default (migration 0287)
+    fix_failure_streaks - consecutive failures for one rule revision (migration 0290)
     fix_events, fix_proposals - durable sources and single-device review inbox (migration 0288)
     fix_transitions  - decisions, starts and stops of approved fixes (migration 0289)
     job_schedules     - a saved job run once or on a calendar as its creator (migration 0265)
@@ -693,6 +694,12 @@ CREATE TABLE IF NOT EXISTS fix_rules (
 );
 CREATE INDEX IF NOT EXISTS idx_fix_rules_job ON fix_rules (saved_job_id);
 
+CREATE TABLE IF NOT EXISTS fix_failure_streaks (
+    rule_id INTEGER PRIMARY KEY REFERENCES fix_rules(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    failures INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS fix_events (
     id BIGINT PRIMARY KEY AUTOINCREMENT,
     source_key TEXT NOT NULL UNIQUE,
@@ -724,6 +731,14 @@ CREATE TABLE IF NOT EXISTS fix_proposals (
     runner_token TEXT,
     heartbeat_at TIMESTAMPTZ,
     stop_requested INTEGER NOT NULL DEFAULT 0,
+    check_attempts INTEGER NOT NULL DEFAULT 0,
+    check_due TIMESTAMPTZ,
+    check_poll_id BIGINT,
+    check_read_at TIMESTAMPTZ,
+    check_fault INTEGER,
+    check_result TEXT,
+    check_counter TEXT,
+    rule_disabled INTEGER NOT NULL DEFAULT 0,
     actor TEXT NOT NULL DEFAULT '',
     reason TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL DEFAULT 'pending',
@@ -1634,6 +1649,8 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     dedup_key       TEXT    NOT NULL DEFAULT '',
     occurrence_count INTEGER NOT NULL DEFAULT 1,
     fix_generation  BIGINT NOT NULL DEFAULT 1,
+    fix_occurrence_start BIGINT NOT NULL DEFAULT 1,
+    fix_condition_json TEXT,
     last_seen_at    TEXT    NOT NULL DEFAULT (datetime('now')),
     acknowledged    INTEGER NOT NULL DEFAULT 0,
     acknowledged_by TEXT    DEFAULT '',
@@ -5751,6 +5768,7 @@ from routes.db.export_templates import *  # noqa: E402,F403
 from routes.db.fix_execution import *  # noqa: E402,F403
 from routes.db.fix_proposals import *  # noqa: E402,F403
 from routes.db.fix_rules import *  # noqa: E402,F403
+from routes.db.fix_verification import *  # noqa: E402,F403
 from routes.db.flows import *  # noqa: E402,F403
 from routes.db.geo_aps import *  # noqa: E402,F403
 from routes.db.geolocation import *  # noqa: E402,F403

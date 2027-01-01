@@ -128,6 +128,32 @@ async def match_pass() -> int:
 
 
 async def fix_match_loop() -> None:
+    # Keep slow read-only polls off the proposal/queue path. Both loops
+    # belong to the same lifespan and stop together on shutdown.
+    async with asyncio.TaskGroup() as group:
+        group.create_task(_recovery_loop())
+        await _match_loop()
+
+
+async def verification_pass() -> None:
+    from netcontrol.fix_execution import verify_fix
+
+    claims = await db.claim_fix_checks()
+    for result in await asyncio.gather(*(verify_fix(c) for c in claims), return_exceptions=True):
+        if isinstance(result, Exception):
+            LOGGER.warning("Fix verification deferred: %s", type(result).__name__)
+
+
+async def _recovery_loop() -> None:
+    while True:
+        try:
+            await verification_pass()
+        except Exception as exc:
+            LOGGER.warning("Fix checks deferred: %s", type(exc).__name__)
+        await asyncio.sleep(10)
+
+
+async def _match_loop() -> None:
     wake = FIX_MATCH_WAKE.new()
     while True:
         wake.clear()

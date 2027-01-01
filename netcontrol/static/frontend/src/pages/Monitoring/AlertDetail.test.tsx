@@ -213,6 +213,22 @@ beforeEach(() => {
 });
 
 describe('AlertDetail', () => {
+  it('shows a continuing fault and the disabled rule without offering another fix', () => {
+    state.result = ok({
+      ...DETAIL,
+      fix_outcome: {
+        id: 9, revision: 2, alert_id: 42, job_id: 23, rule_id: 8, state: 'still_failing',
+        interrupted: false, stop_requested: 0, rule_disabled: 1, ended_at: '2027-01-01 00:05:00',
+        check_poll_id: 31, check_attempts: 3,
+      },
+    });
+    const html = render();
+    expect(html).toContain('The fix did not work');
+    expect(html).toContain('Fix rule #8 was switched off');
+    expect(html).toContain('Poll #31');
+    expect(html).not.toContain('Proposed fix');
+  });
+
   it('shows the proposed job and exact inputs without offering to run it', () => {
     state.result = ok({
       ...DETAIL,

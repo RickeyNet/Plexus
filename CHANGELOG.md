@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jobs: After an [approved fix](docs/jobs.md#proposed-fixes), Plexus polls the device and shows the result on the alert and job. The requester and approver hear about failures and uncertain results. Three consecutive confirmed failures switch the rule off. Admins can enable fixes in **Delegator > Approvals** after upgrading all queue servers.
 - Jobs: Added review and queue checks for [proposed fixes](docs/jobs.md#proposed-fixes). Live fixes stay off until recovery checks are available. Admins can inspect interrupted fixes in **Delegator > Approvals** even after the original saved job or device is deleted.
 - Jobs: A new alert or completed [diagnosis](docs/diagnosis-runbooks.md) that matches an enabled fix rule shows the proposed saved job, device and inputs. Eligible reviewers get one in-app notice linking to **Approvals**. [Proposals](docs/jobs.md#proposed-fixes) expire after 15 minutes and disappear when the alert ends. No job runs.
 - Jobs: `GET`, `POST`, `PUT`, `PATCH` and `DELETE` under `/api/fix-rules` let operators define, preview and manage fixes for alerts or diagnosis findings. A rule pins a saved job version, device group, typed inputs, reviewer groups and recovery check. New and edited rules start off. Preview checks the launch without queuing a job or contacting a device.

@@ -6,7 +6,7 @@ import { authStatusQueryOptions, useAuthStatus } from '@/api/auth';
 import { resetSessionExpiryFlag, setSessionExpiredHandler } from '@/api/client';
 import { ChangePasswordModal } from '@/components/ChangePasswordModal';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { FixNotice } from '@/components/FixNotice';
+import { FixNotice, FixResultNotices } from '@/components/FixNotice';
 import { HeaderSearch } from '@/components/HeaderSearch';
 import { PageLoader } from '@/components/PageLoader';
 import { PathRedirect } from '@/components/PathRedirect';
@@ -223,6 +223,7 @@ export function App() {
           {!(newUi && pathname === '/') && <MetricTimeRangeBar />}
         </div>
         <UpdateBanner />
+        {!mustChangePassword && canUseFeature('jobs', auth) && <FixResultNotices />}
         {!mustChangePassword && pathname !== '/approvals' && canUseFeature('jobs', auth) &&
           canUseFeature('jobs.approve', auth) && <FixNotice />}
         <ErrorBoundary resetKey={pathname}>

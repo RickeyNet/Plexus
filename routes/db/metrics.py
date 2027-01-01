@@ -2965,6 +2965,8 @@ async def get_monitoring_alerts_in_range(
     end: str,
 ) -> list[dict]:
     """Return monitoring alerts for the given hosts within a time range."""
+    from routes.db.monitoring import _alert_row
+
     if not host_ids:
         return []
     start, end = _stored_bound(start), _stored_bound(end)
@@ -2980,7 +2982,7 @@ async def get_monitoring_alerts_in_range(
                 ORDER BY a.created_at DESC LIMIT 200""",
             (*host_ids, start, end),
         )
-        return [dict(r) for r in await cursor.fetchall()]
+        return [_alert_row(r) for r in await cursor.fetchall()]
     finally:
         await db.close()
 

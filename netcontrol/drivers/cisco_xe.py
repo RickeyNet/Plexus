@@ -81,6 +81,9 @@ class CiscoXEDriver(CiscoShowInventory, CiscoStyleTables, Driver):
         # command themselves; for now Plexus always uses PLEXUS-EXPORT.
         return "show flow exporter PLEXUS-EXPORT"
 
+    def netflow_statistics_command(self) -> str:
+        return f"{self.netflow_verify_command()} statistics"
+
     def capture_running_config_command(self) -> str:
         return "show running-config"
 

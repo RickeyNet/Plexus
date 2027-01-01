@@ -333,6 +333,18 @@ async def insert_job_row(
     return int(cursor.lastrowid)
 
 
+async def begin_fix_verification(db, job_id: int | None = None) -> None:
+    """Hand completed runner reports to verification in the job's transaction.
+    Reconciliation uses the same eligibility check for older completions."""
+    await db.execute(
+        """UPDATE fix_proposals p SET state = 'verifying', reason = j.status, actor = 'system', ended_at = NULL
+           FROM jobs j WHERE p.state = 'running' AND p.started_at IS NOT NULL AND p.stop_requested = 0
+           AND p.job_id = j.id AND j.fix_proposal_id = p.id AND j.end_reason = ''
+           AND j.status IN ('success','partial','failed') AND (?::bigint IS NULL OR j.id = ?)""",
+        (job_id, job_id),
+    )
+
+
 @tracks_changes("job", "update", id_arg="job_id")
 async def finish_job(
     job_id: int,
@@ -383,9 +395,14 @@ async def finish_job(
     try:
         cursor = await db.execute(
             f"""UPDATE jobs SET status=?, finished_at=?, hosts_ok=?,
-               hosts_failed=?, hosts_skipped=?, outputs_json=?{reason} WHERE id=?{condition}""",  # nosec B608 - placeholders and constants only
+               hosts_failed=?, hosts_skipped=?, outputs_json=?{reason} WHERE id=?{condition}
+               RETURNING fix_proposal_id""",  # nosec B608 - placeholders and constants only
             tuple(params),
         )
+        if await fetch_scalar(cursor) is not None:
+            # A subsequent acknowledgement or clear must see a completed
+            # fix, not stop a runner that has already reported its result.
+            await begin_fix_verification(db, job_id)
         await db.commit()
         return cursor.rowcount == 1
     finally:

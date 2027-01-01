@@ -965,6 +965,7 @@ async def _continue_closed_alert(
     message: str,
     cooldown_minutes: int,
     hold_acknowledged: bool,
+    condition_json: str | None,
 ) -> tuple[int, bool] | None:
     """The id of the newest closed alert of ``dedup_key`` that a new
     occurrence continues (``create_monitoring_alert``), after counting the
@@ -995,15 +996,18 @@ async def _continue_closed_alert(
     if cooldown_minutes > 0 and auto_resolved and row.get("cleared_at") is not None and row.get("recent"):
         # Cleared moments ago: the same alert again, not a new one. Its
         # clear and this return are kept so the chart still shows the gap.
+        # Only this real return starts a new occurrence. An acknowledgement
+        # invalidates approvals but its expiry does not erase a failed fix.
         reopened = await db.execute(
             """UPDATE monitoring_alerts
                SET acknowledged = 0, acknowledged_by = '', acknowledged_at = NULL, cleared_at = NULL,
                    state = 'open', ack_expires_at = NULL, resolved_at = NULL, resolved_by = '',
                    occurrence_count = occurrence_count + 1, last_seen_at = datetime('now'),
-                   value = ?, poll_id = ?, message = ?, auto_clear = ?
+                   value = ?, poll_id = ?, message = ?, auto_clear = ?,
+                   fix_occurrence_start = fix_generation, fix_condition_json = ?
                WHERE id = ? AND acknowledged = 1 AND cleared_at = ?""",
             (value, poll_id, message, 1 if hold_acknowledged else int(row.get("auto_clear") or 0),
-             alert_id, row["cleared_at"]),
+             condition_json, alert_id, row["cleared_at"]),
         )
         if not reopened.rowcount:
             return None  # concurrent reopen: the unique insert retries as a bump
@@ -1025,6 +1029,7 @@ async def _bump_or_continue_alert(
     cooldown_minutes: int,
     hold_acknowledged: bool,
     cause_json: str | None,
+    condition_json: str | None,
 ) -> tuple[int, bool] | None:
     """The id of the alert a new occurrence of ``dedup_key`` counts on (the
     open one, else a closed one it continues, ``_continue_closed_alert``),
@@ -1053,7 +1058,9 @@ async def _bump_or_continue_alert(
             await db.execute("UPDATE monitoring_alerts SET auto_clear = 1 WHERE id = ? AND auto_clear = 0", (eid,))
         return eid, False
     if hold_acknowledged or cooldown_minutes > 0:
-        return await _continue_closed_alert(db, dedup_key, value, poll_id, message, cooldown_minutes, hold_acknowledged)
+        return await _continue_closed_alert(
+            db, dedup_key, value, poll_id, message, cooldown_minutes, hold_acknowledged, condition_json
+        )
     return None
 
 
@@ -1080,8 +1087,12 @@ async def create_monitoring_alert(
     root_host_id: int | None = None,
     own_notice: bool = False,
     outage_cause: dict | None = None,
+    poll_condition: dict | None = None,
 ) -> int:
     """Create or deduplicate a monitoring alert.
+
+    ``poll_condition``: the condition evaluated by the raising poll, saved
+    on insert or cooldown reopen and kept across repeats of that occurrence.
 
     ``outage_cause``: the likely cause of the outage the alert is about
     (``netcontrol.alert_outage_cause``), kept with it (also when it counts on
@@ -1137,6 +1148,7 @@ async def create_monitoring_alert(
         raise ValueError("an alert needs a host or a subject")
     subject_name = str(subject_name or "")[:200]
     cause_json = json.dumps(outage_cause) if outage_cause else None
+    condition_json = json.dumps(poll_condition) if poll_condition else None
     if not dedup_key:
         dedup_key = (
             f"{host_id}:{metric}:{alert_type}"
@@ -1155,10 +1167,31 @@ async def create_monitoring_alert(
             attempt += 1
             try:
                 found = await _bump_or_continue_alert(
-                    db, dedup_key, value, poll_id, message, cooldown_minutes, hold_acknowledged, cause_json
+                    db, dedup_key, value, poll_id, message, cooldown_minutes, hold_acknowledged, cause_json, condition_json
                 )
                 if found is not None:
                     existing_id, reopened = found
+                    if not reopened and poll_condition and "members" in poll_condition:
+                        # A host count can cover different ports/peers on
+                        # repeats. Preserve the whole occurrence, including
+                        # held repeats, without changing its original rule.
+                        cursor = await db.execute(
+                            "SELECT fix_condition_json FROM monitoring_alerts WHERE id = ? FOR UPDATE", (existing_id,),
+                        )
+                        original = json.loads((await cursor.fetchone())["fix_condition_json"] or "{}")
+                        if "members" in original:
+                            members = original["members"]
+                            incoming = poll_condition["members"]
+                            if members is not None and incoming is not None:
+                                incoming = [list(m) for m in sorted({tuple(m) for m in members + incoming})]
+                            else:
+                                incoming = None
+                            if members != incoming:
+                                original["members"] = incoming
+                                await db.execute(
+                                    "UPDATE monitoring_alerts SET fix_condition_json = ? WHERE id = ?",
+                                    (json.dumps(original), existing_id),
+                                )
                     recorded = reopened and await record_fix_event(db, alert_id=existing_id, raised_severity=severity)
                     await db.commit()
                     if recorded:
@@ -1169,8 +1202,8 @@ async def create_monitoring_alert(
                        (host_id, poll_id, rule_id, alert_type, metric, message,
                         severity, original_severity, value, threshold,
                         dedup_key, occurrence_count, last_seen_at, created_at, auto_clear,
-                        subject_kind, subject_ref, subject_name, outage_cause)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'), ?, ?, ?, ?, ?)
+                        subject_kind, subject_ref, subject_name, outage_cause, fix_condition_json)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'), ?, ?, ?, ?, ?, ?)
                        RETURNING id, fix_generation""",
                     (
                         host_id,
@@ -1189,6 +1222,7 @@ async def create_monitoring_alert(
                         str(subject_ref or ""),
                         subject_name,
                         cause_json,
+                        condition_json,
                     ),
                 )
                 new_id, generation = await cursor.fetchone()
@@ -1632,6 +1666,14 @@ async def list_unresolved_entity_alerts(providers: Iterable[str]) -> list[dict]:
         await db.close()
 
 
+def _alert_row(row) -> dict:
+    # Alert readers need not have access to the rule. Its condition snapshot
+    # is private to fix capture, which reads it directly in the transaction.
+    alert = dict(row)
+    alert.pop("fix_condition_json", None)
+    return alert
+
+
 async def get_monitoring_alerts(
     host_id: int | None = None,
     acknowledged: bool | None = None,
@@ -1709,7 +1751,7 @@ async def get_monitoring_alerts(
                 ORDER BY a.created_at DESC, a.id DESC{page_sql}""",
             tuple(params),
         )
-        return rows_to_list(await cursor.fetchall())
+        return [_alert_row(row) for row in await cursor.fetchall()]
     finally:
         await db.close()
 
@@ -1966,7 +2008,7 @@ async def get_monitoring_alert(alert_id: int) -> dict | None:
             (alert_id,),
         )
         row = await cursor.fetchone()
-        return dict(row) if row else None
+        return _alert_row(row) if row else None
     finally:
         await db.close()
 
@@ -3390,7 +3432,7 @@ async def get_alerts_for_escalation(escalate_after_minutes: int) -> list[dict]:
                ORDER BY a.created_at ASC""",  # nosec B608 - placeholders only
             (*NO_ESCALATION_METRICS, str(int(escalate_after_minutes))),
         )
-        return rows_to_list(await cursor.fetchall())
+        return [_alert_row(row) for row in await cursor.fetchall()]
     finally:
         await db.close()
 

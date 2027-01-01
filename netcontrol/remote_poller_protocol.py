@@ -353,6 +353,7 @@ _CORE_KEYS = frozenset(
     {
         "host_id",
         "cpu_percent",
+        "cpu_complete_oid",
         "memory_percent",
         "memory_used_mb",
         "memory_total_mb",
@@ -371,6 +372,9 @@ _CORE_KEYS = frozenset(
         "poll_status",
         "poll_error",
         "read_at",
+        "poll_started_at",
+        "if_table_incomplete",
+        "cli_carried",
         "response_time_ms",
         "packet_loss_pct",
         "icmp_alive",
@@ -426,9 +430,17 @@ def clean_result(host_id: int, raw: Any, extra_keys: frozenset[str] | None = Non
     }
     if raw.get("vpn_source") is not None:
         result["vpn_source"] = _text(raw.get("vpn_source"), 32)
+    if raw.get("cpu_complete_oid") is not None:
+        result["cpu_complete_oid"] = _text(raw.get("cpu_complete_oid"), MAX_TEXT)
     read_at = read_time(raw.get("read_at"))
     if read_at is not None:
         result["read_at"] = read_at
+    started_at = read_time(raw.get("poll_started_at"))
+    if started_at is not None and read_at is not None:
+        result["poll_started_at"] = started_at
+    for flag in ("if_table_incomplete", "cli_carried"):
+        if _bool(raw, flag):
+            result[flag] = True
     try:
         result.update(custom_oids.clean_remote(raw.get("custom_metrics"), raw.get("custom_values")))
     except ValueError as exc:

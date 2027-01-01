@@ -68,7 +68,7 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
   },
   approvals: {
     title: 'Approve Held Jobs',
-    text: 'Approve or deny a proposed fix for one device. Approval queues the saved job once, as the requester. Plexus checks the device, inputs and maintenance window again before it starts.',
+    text: 'Approve or deny a proposed fix for one device. Approval queues the saved job once, as the requester. Plexus checks the device, inputs and maintenance window before it starts and checks recovery after the job.',
     guide: 'Running-Jobs#proposed-fixes',
   },
   commands: {

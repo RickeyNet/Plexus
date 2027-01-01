@@ -426,6 +426,10 @@ class InterfaceRates:
     # When the counters were read: the poll's read time, stored as the
     # counters' ``polled_at`` so the next poll's interval is read to read.
     read_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    # Verification must be able to reject an interval spanning a fix or
+    # a reused index. Keep references to the baselines already read.
+    traffic_previous: dict[str, dict] = field(default_factory=dict)
+    errors_previous: dict[str, dict] = field(default_factory=dict)
 
 
 def _if_index(iface: dict, position: int) -> int:
@@ -463,6 +467,8 @@ async def compute_interface_rates(
         prev_traffic = {str(s["if_index"]): s for s in await db.get_interface_stats_for_host(host_id)}
     if errors:
         prev_errors = {str(s["if_index"]): s for s in await db.get_interface_error_stats_for_host(host_id)}
+    result.traffic_previous = prev_traffic
+    result.errors_previous = prev_errors
 
     for i, iface in enumerate(if_details):
         if_index = _if_index(iface, i)
@@ -481,6 +487,12 @@ async def compute_interface_rates(
     return result
 
 
+def interface_capacities(iface: dict) -> tuple[float, float]:
+    """Inbound and outbound Mbps on the same basis as the utilization reading."""
+    speed = iface.get("speed_mbps") or 0
+    return iface.get("in_bandwidth_mbps") or speed, iface.get("out_bandwidth_mbps") or speed
+
+
 def _traffic_rates(
     iface: dict, prev: dict | None, now: datetime, *, restarted: bool = False
 ) -> dict[str, float | None]:
@@ -494,9 +506,7 @@ def _traffic_rates(
     in_rate_bps = None
     out_rate_bps = None
     utilization_pct = None
-    speed_mbps = iface.get("speed_mbps", 0) or 0
-    in_capacity = iface.get("in_bandwidth_mbps") or speed_mbps
-    out_capacity = iface.get("out_bandwidth_mbps") or speed_mbps
+    in_capacity, out_capacity = interface_capacities(iface)
     cur_in = iface.get("in_octets")
     cur_out = iface.get("out_octets")
     source = poll_counter_source(iface)

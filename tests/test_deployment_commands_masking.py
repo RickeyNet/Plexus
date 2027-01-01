@@ -99,6 +99,19 @@ def test_deployment_detail_masks_commands_and_snapshots_for_its_creator_without_
     assert detail["snapshots"][0]["config_text"].startswith("hostname edge-sw1\n")
 
 
+def test_deployment_correlation_omits_private_alert_condition(env):
+    author = user_client(env["admin"], "deploy-only", features=["deployments", "deployments.write"])
+    dep_id = _deployment(env, "deploy-only")
+    alert_id = env["call"](functools.partial(
+        db_module.create_monitoring_alert, env["host_id"], None, "threshold", "cpu", "High load",
+        poll_condition={"metric": "cpu", "members": [["port", "private-port", 7]]}, notify=False,
+    ))
+    response = author.get(f"/api/deployments/{dep_id}/correlation")
+    assert response.status_code == 200
+    alert = next(a for a in response.json()["alerts"] if a["id"] == alert_id)
+    assert "fix_condition_json" not in alert and "private-port" not in response.text
+
+
 def test_deployment_reads_are_raw_for_callers_with_the_raw_right(env):
     writer = user_client(env["admin"], "deploy-raw", features=["deployments", "deployments.write", *RAW_FEATURES])
     dep_id = _deployment(env, "deploy-raw")

@@ -517,6 +517,31 @@ async def decide_fix(proposal_id: ProposalId, body: FixDecision, request: Reques
         raise HTTPException(409, "The proposal could not be approved in time.") from None
 
 
+async def fix_outcomes(request: Request, *, alert_id: int | None = None) -> list[dict]:
+    """An alert shows its own outcome. Personal notices go only to the
+    requester and the actual reviewer, while they can still read the plan."""
+    session = request_session(request) or {}
+    user_id = session.get("user_id")
+    features = await caller_features(request)
+    if not user_id or (features is not None and "jobs" not in features) or session.get("auth_mode") == "token":
+        return []
+    scope = await request_scope(request)
+    groups = None if scope.unrestricted else list(scope.read_groups)
+    results = []
+    for proposal_id in await db.fix_results(alert_id=alert_id, recipient=user_id, group_ids=groups):
+        try:
+            results.append(await fix_status(proposal_id, request))
+        except HTTPException:
+            continue
+    return results
+
+
+@router.get("/notices")
+@scoped("list")
+async def fix_notices(request: Request):
+    return await fix_outcomes(request)
+
+
 @approvals_router.get("/{proposal_id}")
 @scoped("fix_proposal")
 async def fix_status(proposal_id: ProposalId, request: Request):
@@ -528,7 +553,8 @@ async def fix_status(proposal_id: ProposalId, request: Request):
         raise HTTPException(404, "Fix proposal not found")
     return {k: p[k] for k in (
         "id", "revision", "alert_id", "run_id", "host_id", "state", "job_id", "decided_by",
-        "decided_at", "started_at", "stop_requested", "interrupted", "reason",
+        "decided_at", "started_at", "stop_requested", "interrupted", "reason", "ended_at",
+        "check_attempts", "check_read_at", "check_poll_id", "check_result", "rule_disabled", "rule_id",
     )}
 
 

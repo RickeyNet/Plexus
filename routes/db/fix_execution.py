@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 import routes.database as _dbcore
 from routes.database import row_to_dict, rows_to_list
 from routes.db.fix_proposals import lock_fix_source
-from routes.db.jobs import decide_job_row, insert_job_row
+from routes.db.jobs import begin_fix_verification, decide_job_row, insert_job_row
 from routes.db.scalars import fetch_scalar
 
 __all__ = [
@@ -286,13 +286,15 @@ async def reconcile_fixes() -> None:
             """UPDATE fix_proposals SET state = 'expired', reason = 'deadline', actor = 'system', ended_at = NOW()
                WHERE state = 'approved' AND expires_at <= clock_timestamp()"""
         )
+        await begin_fix_verification(db)
         await db.execute(
-            """UPDATE fix_proposals p SET state = CASE WHEN j.status = 'success' AND p.stop_requested = 0
-                    THEN 'verifying' WHEN p.state = 'approved' THEN 'stale' ELSE 'unknown' END,
-                    reason = CASE WHEN p.stop_requested = 1 THEN 'inspect_device' ELSE j.status END, actor = 'system',
-                    ended_at = CASE WHEN j.status = 'success' AND p.stop_requested = 0 THEN NULL ELSE NOW() END
+            """UPDATE fix_proposals p SET state = CASE WHEN p.state = 'approved' THEN 'stale' ELSE 'unknown' END,
+                     reason = CASE WHEN p.stop_requested = 1 THEN 'inspect_device' ELSE j.status END, actor = 'system',
+                     ended_at = NOW()
                FROM jobs j WHERE p.state IN ('approved','running') AND p.job_id = j.id AND j.fix_proposal_id = p.id
-               AND j.status IN ('cancelled','failed','partial','success')"""
+               AND j.status IN ('cancelled','failed','partial','success')
+               AND (p.state = 'approved' OR p.stop_requested = 1 OR p.started_at IS NULL
+                    OR j.end_reason <> '' OR j.status = 'cancelled')"""
         )
         await db.execute(
             """UPDATE fix_proposals SET stop_requested = 1, reason = 'runner_missing', actor = 'system'
@@ -303,8 +305,11 @@ async def reconcile_fixes() -> None:
         await db.execute(
             """UPDATE fix_proposals p SET state = 'unknown', reason = 'verification_missing',
                    actor = 'system', ended_at = NOW()
-               FROM jobs j WHERE p.job_id = j.id AND p.state = 'verifying'
-               AND j.finished_at::timestamptz <= clock_timestamp() - INTERVAL '5 minutes'"""
+               WHERE p.state = 'verifying' AND NOT EXISTS (
+                   SELECT 1 FROM jobs j WHERE j.id = p.job_id AND j.fix_proposal_id = p.id
+                   AND j.status IN ('success','partial','failed') AND j.end_reason = ''
+                   AND j.finished_at::timestamptz > clock_timestamp() - INTERVAL '5 minutes'
+               )"""
         )
         await db.commit()
     finally:

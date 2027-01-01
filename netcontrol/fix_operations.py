@@ -111,7 +111,7 @@ OPERATIONS: dict[type, FixOperation] = {
 
 # Only implemented post-job recovery checks belong here. A declared rule
 # check, preflight probe or timeout to "unknown" is not a recovery worker.
-RECOVERY_CHECKS: frozenset[tuple[str, str]] = frozenset()
+RECOVERY_CHECKS = frozenset({("netflow_export", "exporting")})
 RECOVERY_UNAVAILABLE = "Live fixes are unavailable until recovery checks are installed."
 
 

@@ -13,7 +13,10 @@ from routes.db.jobs import target_scope_condition
 from routes.db.saved_jobs import saved_job_access_condition
 from routes.db.scalars import fetch_scalar
 
-__all__ = ["delete_expired_fixes", "fix_event_batch", "settle_fix_event", "list_pending_fixes", "withdraw_old_fixes"]
+__all__ = [
+    "delete_expired_fixes", "fix_event_batch", "settle_fix_event", "list_pending_fixes",
+    "withdraw_old_fixes",
+]
 
 
 async def record_fix_event(
@@ -63,7 +66,7 @@ async def _capture(db, alert_id: int | None, raised_severity: str | None, run_id
         alert_id = source["alert_id"]
     if alert_id:
         cursor = await db.execute(
-            """SELECT host_id, fix_generation, metric, alert_type, rule_id, dedup_key, poll_id
+            """SELECT host_id, fix_generation, metric, alert_type, rule_id, dedup_key, poll_id, fix_condition_json
                FROM monitoring_alerts WHERE id = ? AND state = 'open' AND acknowledged = 0
                AND cleared_at IS NULL AND resolved_at IS NULL AND host_id IS NOT NULL""",
             (alert_id,),
@@ -76,7 +79,12 @@ async def _capture(db, alert_id: int | None, raised_severity: str | None, run_id
         parsed = interface_rules.parse_rule_alert_key(alert["dedup_key"])
         if alert["alert_type"] in ("recovery", "summary") or (parsed and parsed.summary):
             return False
+        # A diagnosis can finish after a rule edit. Only the raising poll
+        # knows the condition for this occurrence, even if it predates snapshots.
+        condition_json = alert.pop("fix_condition_json")
         source.update(alert)
+        if condition_json:
+            source["condition"] = json.loads(condition_json)
         if not run_id:
             # A cooldown reopen retains the row's escalation history. Match
             # only the severity of the reading that began this occurrence.
@@ -106,7 +114,11 @@ async def _capture(db, alert_id: int | None, raised_severity: str | None, run_id
             return False
         source["if_name"] = port[1]
         if source.get("poll_id"):
+            # A current binding may not substitute for the raising poll's
+            # identity, which stays in the occurrence's condition on repeats.
             source["interface_index"] = await _port_index(db, source, max_age=None)
+            if "condition" in source and source["condition"].get("if_index") != source["interface_index"]:
+                source["interface_index"] = None
     generation = source.get("fix_generation")
     source_key = f"run:{run_id}" if run_id else f"alert:{alert_id}:{generation}"
     # This short lock is separate from the proposal budget; a slow reviewer
@@ -247,8 +259,10 @@ async def _reserve(db, event: dict, rule: dict, plan: dict, port_age: int | None
     host_id = event["host_id"]
     snapshot = json.dumps(plan, sort_keys=True)
     cursor = await db.execute(
-        """SELECT id, state, plan_json FROM fix_proposals WHERE alert_id = ? AND generation = ? AND host_id = ?
-           ORDER BY id LIMIT 1""",
+        """SELECT p.id, p.state, p.plan_json FROM fix_proposals p JOIN monitoring_alerts a ON a.id = p.alert_id
+           WHERE p.alert_id = ? AND (p.generation = ? OR
+                 (p.state = 'still_failing' AND p.generation >= a.fix_occurrence_start))
+             AND p.host_id = ? ORDER BY p.id LIMIT 1""",
         (event["alert_id"], event["generation"], host_id),
     )
     existing = await cursor.fetchone()
@@ -363,7 +377,9 @@ async def delete_expired_fixes(retention_days: int) -> None:
         "fix_proposals",
         """ended_at < NOW() - make_interval(days => ?::int)
            AND NOT EXISTS (SELECT 1 FROM monitoring_alerts a WHERE a.id = fix_proposals.alert_id
-                           AND a.fix_generation = fix_proposals.generation AND a.state = 'open')""",
+                           AND ((a.fix_generation = fix_proposals.generation AND a.state = 'open')
+                                OR (fix_proposals.state = 'still_failing' AND a.cleared_at IS NULL
+                                    AND fix_proposals.generation >= a.fix_occurrence_start)))""",
         age,
     )
     await _dbcore.chunked_delete(

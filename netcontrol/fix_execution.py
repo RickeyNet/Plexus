@@ -25,6 +25,8 @@ from netcontrol.routes.shared import (
     _session_user_id,
     admin_session,
     caller_features,
+    device_login,
+    require_credential_access,
     supervise_task,
 )
 
@@ -88,8 +90,9 @@ async def _access(request: Request, p: dict | None, action: str):
                 raise HTTPException(404)
             await monitoring._require_alert_row(request, alert)
         trigger = p["rule"]["definition"].get("trigger", {})
-        if trigger.get("alert_rule_id"):
-            await require_row(request, monitoring.MONITORING_RULE.name, await db.get_alert_rule(trigger["alert_rule_id"]))
+        rule_id = trigger.get("alert_rule_id") or p["evidence"].get("rule_id")
+        if rule_id:
+            await require_row(request, monitoring.MONITORING_RULE.name, await db.get_alert_rule(rule_id))
         if any(r["host_id"] != p["host_id"] or r["alert_id"] != p["alert_id"] for r in p["runs"]):
             raise HTTPException(404)
     except HTTPException:
@@ -240,19 +243,148 @@ async def _confirm_fault(p: dict, runner: type, hosts: list[dict], credentials: 
         return True
     if runner is not NetflowEnabler:
         return False
-    host = hosts[0]
-    command = get_driver(host["device_type"]).netflow_verify_command()
+    status, _ = await _read_exporter(plan, hosts[0], credentials)
+    return status == "disabled"
+
+
+def _export_block(output: str, header: str) -> str | None:
+    lines = "\n".join(line.strip() for line in output.splitlines())
+    blocks = re.split(r"(?im)(?=^Flow export(?:er)?\b)", lines)
+    matches = [b for b in blocks if re.match(header + r"(?:\n|$)", b, re.I)]
+    if len(matches) != 1 or re.search(r"(?im)^%|\b(?:disabled|inactive|not configured)\b", matches[0]):
+        return None
+    return matches[0]
+
+
+def _export_status(
+    output: str, inputs: dict, device_type: str, previous: str | None, statistics: str | None = None,
+) -> tuple[str, str | None]:
+    """Compare consecutive post-job samples of one destination. Never keep
+    a device reply, or use a count from another cache or an earlier job."""
+    text = output.strip()
+    ios = device_type == "cisco_ios"
+    if not ios and device_type != "cisco_xe":
+        return "unread", None
+    missing = r"Flow export is (?:disabled|not configured)" if ios else r"% Flow exporter PLEXUS-EXPORT not found"
+    if re.fullmatch(missing + r"\.?", text, re.I):
+        return "disabled", None
+    ip = re.escape(inputs["collector_ip"])
+    port = int(inputs["collector_port"])
+    header = r"Flow export v9 is enabled for main cache" if ios else r"Flow Exporter PLEXUS-EXPORT:"
+    block = _export_block(text, header)
+    if not block:
+        return "unread", None
+    if ios:
+        # IOS totals belong to a cache, not to individual destinations.
+        destinations = re.findall(r"(?im)^Exporting flows to (.*)$", block)
+        counts = re.findall(r"(?im)^([0-9]{1,20}) flows? exported in ([0-9]{1,20}) UDP datagrams?\b", block)
+        if (
+            len(destinations) != 1 or not re.fullmatch(rf"{ip}\s+\({port}\)", destinations[0].strip())
+            or len(counts) != 1 or len(re.findall(r"\([0-9]+\)", block)) != 1
+        ):
+            return "unread", None
+        key, values = "ios", counts[0]
+    else:
+        address = r"(?im)^Destination IP address:[ \t]*(.*)$"
+        destination_port = r"(?im)^Destination Port:[ \t]*(.*)$"
+        counter = r"(?im)^(Successfully sent|Packets sent):[ \t]*([0-9]{1,20})\b"
+        if re.findall(address, block) != [inputs["collector_ip"]] or re.findall(destination_port, block) != [str(port)]:
+            return "unread", None
+        sent = re.findall(counter, block)
+        if not sent:
+            # Some XE releases put only the destination in the first view.
+            # Require the same named exporter in the second, never a global total.
+            if statistics is None:
+                return "needs_statistics", None
+            stats = _export_block(statistics, r"Flow Exporter PLEXUS-EXPORT(?: statistics)?:")
+            if (
+                not stats or re.findall(address, stats) not in ([], [inputs["collector_ip"]])
+                or re.findall(destination_port, stats) not in ([], [str(port)])
+            ):
+                return "unread", None
+            sent = re.findall(counter, stats)
+        if len(sent) != 1:
+            return "unread", None
+        key, values = ("xe" if sent[0][0].lower() == "successfully sent" else "packets"), (sent[0][1],)
+    sample = ":".join((key, *values))
+    prior = (previous or "").split(":")
+    if prior[0] == key and len(prior) == len(values) + 1 and all(
+        int(value) > int(old) for value, old in zip(values, prior[1:], strict=True)
+    ):
+        return "exporting", sample
+    return "unconfirmed", sample
+
+
+async def _read_exporter(
+    plan: dict, host: dict, credentials: dict, previous: str | None = None,
+) -> tuple[str, str | None]:
+    driver = get_driver(host["device_type"])
+    command = driver.netflow_verify_command()
     async with _common.connect_device(
-        runner(), host["ip_address"], host["hostname"], host["device_type"], credentials, trusted_keys=plan["host_keys"]
+        NetflowEnabler(), host["ip_address"], host["hostname"], host["device_type"], credentials,
+        trusted_keys=plan["host_keys"],
     ) as (conn, _):
         if not conn:
-            return False
+            return "unread", None
         output = await asyncio.to_thread(conn.send_command, command, read_timeout=_common.COMMAND_READ_TIMEOUT)
-        # Absence of output, an unrecognized reply or an error is not a fault.
-        return bool(re.fullmatch(
-            r"(?:Flow export is disabled|Flow export is not configured|% Flow exporter PLEXUS-EXPORT not found)\.?",
-            output.strip(), re.I,
-        ))
+        result = _export_status(output, plan["inputs"], host["device_type"], previous)
+        if result[0] != "needs_statistics":
+            return result
+        stats = await asyncio.to_thread(
+            conn.send_command, driver.netflow_statistics_command(), read_timeout=_common.COMMAND_READ_TIMEOUT,
+        )
+        return _export_status(output, plan["inputs"], host["device_type"], previous, stats)
+
+
+async def _recovery_read(p: dict) -> tuple[str, str | None]:
+    plan = p["plan"]
+    host = await db.get_host(p["host_id"])
+    identity = ("ip_address", "device_type", "serial_number")
+    if (
+        not host or host["group_id"] != p["evidence"]["group_id"]
+        or any(host.get(k) != plan[k] for k in identity)
+    ):
+        return "unread", None
+    # The normal poll owns alert resolution, including for remote pollers.
+    summary = await monitoring.poll_host_now(p["host_id"])
+    current = await db.fix_context(p["id"])
+    if (
+        not current or current["state"] != "verifying" or current["check_attempts"] != p["check_attempts"]
+        or not fix_operations.recovery_available(plan["verification"])
+        or plan["verification"] != {"check": "netflow_export", "success": "exporting"}
+        or get_playbook_class(plan["filename"]) is not NetflowEnabler
+        or not plan["host_keys"] or not (await _prepare(current, credential=False))[0]
+    ):
+        return "unread", None
+    cred = await require_credential_access(plan["credential_id"], submitter_username=p["requester"])
+    latest = await db.get_host(p["host_id"])
+    if (
+        cred.get("owner_id") != plan["owner_id"] or not latest
+        or any(latest.get(k) != host.get(k) for k in (*identity, "group_id"))
+    ):
+        return "unread", None
+    result, sample = await _read_exporter(plan, latest, device_login(cred), p["check_counter"])
+    if p["alert_id"] and summary.get("remote") and result != "unread":
+        # A remote re-poll is a request, not a completed read. Give the
+        # remote poller time to report inside this attempt's timeout.
+        for _ in range(12):
+            current = await db.fix_context(p["id"])
+            if not current or current["check_read_at"] != p["check_read_at"]:
+                break
+            await asyncio.sleep(5)
+    return result, sample
+
+
+async def verify_fix(claim: dict) -> None:
+    p = await db.fix_context(claim["id"])
+    if not p or p["state"] != "verifying" or p["check_attempts"] != claim["check_attempts"]:
+        return
+    try:
+        async with asyncio.timeout(85):
+            result, sample = await _recovery_read(p)
+    except Exception:
+        result, sample = "unread", None
+    await db.finish_fix_check(p, claim["check_attempts"], result, sample)
 
 
 @dataclass

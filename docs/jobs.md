@@ -163,14 +163,9 @@ job is launched; a refused launch answers `403`.
 
 ### Proposed fixes
 
-**Live fixes are unavailable in this release.** Plexus blocks activation
-until it can check recovery after a job. Even a previously enabled server
-cannot start a fix or authorize a write without the matching recovery check.
-Admins can still stop fixes and release interrupted reservations in
-**Delegator > Approvals**.
-
-When recovery checks are available, an admin can enable fixes after all
-queue servers have been upgraded. Fixes start off. Each server must already
+Fixes start off. After upgrading every queue server, an admin can choose
+**Enable fixes** in **Delegator > Approvals**. Approval and execution
+require a matching recovery check. Each server must already
 trust the device's SSH key for its management address on port 22 in the
 server account's `~/.ssh/known_hosts`. A missing or changed key stops a fix.
 
@@ -217,7 +212,39 @@ rolling hour. Excess matches are skipped.
 Up to four fixes can run at once, subject to the normal job queue limit.
 The 15-minute deadline includes queue time. A start counts even if the job
 fails: one per device every 30 minutes and 20 overall in a rolling hour.
-Job success alone does not prove recovery.
+Job success alone does not prove recovery. Plexus polls the device again
+after the job runs, even if a later step failed or the job only partly
+succeeded. A stopped or interrupted job needs inspection. Plexus retries
+only the reads, up to three attempts in five minutes. On Cisco IOS and
+IOS XE, the NetFlow check looks for an increase in exports to the saved
+collector and port between two readings after the job.
+
+The job and its linked alert show the result:
+
+- **Recovery verified** means the device check succeeded and a fresh poll
+  shows that the original alert condition is gone. For a count of down
+  interfaces or tunnels, every affected port or peer must be seen up.
+  For a compound rule, every part must read healthy. Acknowledging,
+  closing or silencing an alert does not prove recovery. Only the alert's
+  own rule can resolve it automatically.
+- **The fix did not work** means the condition was still present on the
+  last check. Plexus does not propose another fix until the condition
+  clears, even if an acknowledgement expires.
+  Three consecutive confirmed failures of the same fix rule revision
+  switch it off. Clearing alerts or removing old job history does not
+  reset the count. A verified recovery, an inconclusive result or a new
+  rule revision starts the count over. Review the rule and saved job
+  before enabling it again.
+- **Could not confirm recovery** means evidence was missing, unreadable
+  or contradictory. Examples include a changed threshold or bandwidth
+  setting, a missing or flapping port, a partial processor list or a
+  tunnel whose two endpoints cannot be identified. A route count needs
+  a total from the device's route summary. Older pollers without a poll
+  start time cannot confirm recovery. Inspect the device.
+
+The requester and approver see an in-app notice for failures, uncertain
+results and automatic shutoffs. The notice lists up to 20 recent results
+from the last 24 hours, subject to current access.
 
 **Stop all fixes** cancels pending and queued changes. Running fixes stop
 before their next write. Inspect the device for partial changes: a command
@@ -233,6 +260,7 @@ API (signed-in session and CSRF protection for changes):
 
 ```text
 GET /api/fix-rules/proposals/{id}
+GET /api/fix-rules/notices
 POST /api/fix-rules/proposals/{id}/decision
 GET /api/fix-rules/control
 PUT /api/fix-rules/control

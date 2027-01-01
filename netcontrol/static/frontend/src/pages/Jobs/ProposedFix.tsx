@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { type FixProposal, useFixControl, useFixDecision, useFixInbox, useFixStatus } from '@/api/fixProposals';
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { FixOutcome } from '@/components/FixNotice';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { alertDetailLink } from '@/lib/healthReason';
@@ -130,9 +131,9 @@ export function FixOrigin({ id, canCancel, admin }: { id: number; canCancel: boo
   const inspect = running && data.interrupted;
   return (
     <div>
-      Fix #{id}: {inspect ? 'Runner not responding. Inspect the device.'
-        : running && data.stop_requested ? 'Stop requested. Check for partial changes.'
-        : data.state === 'unknown' ? 'Outcome unknown. Inspect the device.' : data.state}
+      {running ? `Fix #${id}: ${inspect ? 'Runner not responding. Inspect the device.'
+        : data.stop_requested ? 'Stop requested. Check for partial changes.' : 'running'}`
+        : <FixOutcome fix={data} />}
       {data.alert_id && <> · <Link to={alertDetailLink(data.alert_id)}>Alert #{data.alert_id}</Link></>}
       {' '}
       {(inspect ? admin : canCancel && !data.stop_requested && (running || data.state === 'approved')) && (

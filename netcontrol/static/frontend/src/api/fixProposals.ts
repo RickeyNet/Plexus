@@ -46,12 +46,33 @@ export function useFixDecision() {
   });
 }
 
+export interface FixStatus {
+  id: number;
+  revision: number;
+  alert_id: number | null;
+  job_id: number;
+  rule_id: number;
+  state: string;
+  interrupted: boolean;
+  stop_requested: number;
+  rule_disabled: number;
+  ended_at: string | null;
+  check_poll_id: number | null;
+  check_attempts: number;
+}
+
+export function useFixNotices() {
+  return useQuery<FixStatus[]>({
+    queryKey: ['fix-proposals', 'notices'],
+    queryFn: ({ signal }) => apiRequest('/fix-rules/notices', { signal }),
+    refetchInterval: 60_000,
+  });
+}
+
 export function useFixStatus(id: number) {
   return useQuery({
     queryKey: ['fix-proposals', id],
-    queryFn: ({ signal }) => apiRequest<{
-      revision: number; alert_id: number | null; state: string; interrupted: boolean; stop_requested: number;
-    }>(`/fix-rules/proposals/${id}`, { signal }),
+    queryFn: ({ signal }) => apiRequest<FixStatus>(`/fix-rules/proposals/${id}`, { signal }),
     retry: false,
     refetchInterval: 15_000,
   });

@@ -39,6 +39,7 @@ from netcontrol import (
     dhcp_pools,
     down_interfaces,
     escalation_policies,
+    fix_evidence,
     flapping,
     ha_health,
     hardware_components,
@@ -311,6 +312,7 @@ def _carry_cli_result(host_id: int, result: dict) -> None:
     ``vpn_read`` / ``routes_read`` carry whether that read had the part,
     which tells a real 0 from one not read (the alert resolve)."""
     _taken, fields = _CLI_POLL_STATE[host_id]
+    result["cli_carried"] = True
     config = state.MONITORING_CONFIG
     if config.get("collect_vpn", True):
         result["vpn_tunnels_up"] = fields["vpn_tunnels_up"]
@@ -443,12 +445,42 @@ def _blank_poll_result(host_id: int) -> dict:
     }
 
 
+def _apply_cli_readings(result: dict, outputs: dict) -> None:
+    """Keep the original session row and distinguish a measured total from a line count."""
+    vpn_text = outputs.get("vpn") or ""
+    for line in vpn_text.strip().splitlines():
+        parts = line.split()
+        if len(parts) < 3 or line.lower().strip().startswith(("dst", "---", "status")):
+            continue
+        for word in parts:
+            if word.lower() in {"qm_idle", "active", "established"}:
+                status = "up"
+            elif word.lower() in {"mm_no_state", "mm_key_exch", "deleted", "down", "inactive"}:
+                status = "down"
+            else:
+                continue
+            result[f"vpn_tunnels_{status}"] += 1
+            result["vpn_details"].append({"peer": parts[0], "status": status, "raw": line.strip()})
+            break
+    result["vpn_read"] = "vpn" in outputs
+
+    # Preserve monitoring's full-table fallback. It counts non-header lines,
+    # which can include command errors, so it cannot verify a fix.
+    total = outputs.get("route_summary_count")
+    result["route_snapshot"], result["route_count"] = assemble_route_text(
+        str(outputs.get("routes_full") or ""), str(outputs.get("routes_vrf") or ""), total,
+    )
+    result["routes_read"] = "route_summary_count" in outputs
+    result["route_count_measured"] = type(total) is int and total >= 0
+
+
 async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
     """Poll a single host for CPU, memory, interfaces, VPN, and routes via SNMP + SSH."""
     import netmiko
     from routes.crypto import decrypt
 
     result = _blank_poll_result(host["id"])
+    result["poll_started_at"] = datetime.now(UTC).isoformat()
 
     poll_start = time.monotonic()
 
@@ -504,12 +536,13 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                         snmp_errors.append(error)
                     return values
 
+            incomplete_walks: set[str] = set()
+
             async def _walk(oid: str) -> dict:
-                if not one_at_a_time:
-                    return await _snmp_walk(host["ip_address"], 5.0, snmp_cfg, oid, engine=snmp_engine)
-                return await _in_turn(
-                    lambda: _snmp_walk(host["ip_address"], 5.0, snmp_cfg, oid, return_errors=True, engine=snmp_engine)
-                )
+                rows, complete = await _walk_table(oid, 500)
+                if not complete:
+                    incomplete_walks.add(oid)
+                return rows
 
             async def _walk_table(oid: str, cap: int = health_checks.WALK_MAX_ROWS) -> tuple[dict, bool]:
                 """A walk and whether it ran to its end: a table cut short by
@@ -615,6 +648,9 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
             uptime_vals = walk_results[5]
             extra_vals = dict(zip(extra_oids, walk_results[6:], strict=True))
             if_rows = [rows for rows, _complete in if_walks]
+            if not if_walks[0][1]:
+                # The operational status walk may time out before the row cap.
+                result["if_table_incomplete"] = True
             (
                 if_oper,
                 if_admin,
@@ -641,12 +677,16 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 )
 
             # CPU: the mean of the processor rows, each row kept.
+            processor_oid = cpu_oid
             cpu_percent, per_cpu = cpu_memory.read_cpu(cpu_oid, cpu_vals, extra_vals)
             if cpu_percent is None:
+                processor_oid = cpu_old_oid
                 cpu_percent, per_cpu = cpu_memory.read_cpu(cpu_old_oid, cpu_old_vals, extra_vals)
             if cpu_percent is not None:
                 result["cpu_percent"] = cpu_percent
                 result[cpu_memory.PER_CPU_KEY] = per_cpu
+                if not incomplete_walks.intersection((processor_oid, cpu_memory.JNX_OPERATING_DESCR)):
+                    result["cpu_complete_oid"] = processor_oid
             elif cpu_vals or cpu_old_vals:
                 LOGGER.warning(
                     "monitoring: no processor row in the CPU walk of %s (oid %s)", host["ip_address"], cpu_oid
@@ -1025,48 +1065,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
             # the dedicated pool, not the one logins and short calls share.
             ssh_outputs = await run_long_blocking("ssh", _ssh_poll)
 
-            # Parse VPN output
-            vpn_text = ssh_outputs.get("vpn", "")
-            if vpn_text:
-                vpn_details = []
-                for line in vpn_text.strip().splitlines():
-                    line_lower = line.lower().strip()
-                    if not line_lower or line_lower.startswith(("dst", "---", "status")):
-                        continue
-                    parts = line.split()
-                    if len(parts) >= 3:
-                        # Detect ISAKMP SA lines: status field typically has QM_IDLE or MM_*
-                        status_keywords_up = {"qm_idle", "active", "established"}
-                        status_keywords_down = {"mm_no_state", "mm_key_exch", "deleted", "down", "inactive"}
-                        status_found = False
-                        for p in parts:
-                            pl = p.lower()
-                            if pl in status_keywords_up:
-                                result["vpn_tunnels_up"] += 1
-                                vpn_details.append({"peer": parts[0], "status": "up", "raw": line.strip()})
-                                status_found = True
-                                break
-                            elif pl in status_keywords_down:
-                                result["vpn_tunnels_down"] += 1
-                                vpn_details.append({"peer": parts[0], "status": "down", "raw": line.strip()})
-                                status_found = True
-                                break
-                        if not status_found and any(c.isdigit() for c in line):
-                            # ASA summary lines with session counts
-                            pass
-                result["vpn_details"] = vpn_details
-
-            # Parse route output. route_count prefers the summary total so the
-            # metric stays in one domain across lean and full ticks; the
-            # snapshot (and churn hashing downstream) only exists on full ticks.
-            # The VRF tables follow the global one; the count stays the global table's.
-            result["route_snapshot"], result["route_count"] = assemble_route_text(
-                str(ssh_outputs.get("routes_full") or ""),
-                str(ssh_outputs.get("routes_vrf") or ""),
-                ssh_outputs.get("route_summary_count"),
-            )
-            result["vpn_read"] = "vpn" in ssh_outputs
-            result["routes_read"] = "route_summary_count" in ssh_outputs
+            _apply_cli_readings(result, ssh_outputs)
             if "dhcp_pools" in ssh_outputs:
                 # Only on a CLI read: the polls between store and clear nothing.
                 parsed_pools = dhcp_pools.parse_ios_dhcp_pools(str(ssh_outputs["dhcp_pools"] or ""))
@@ -1140,6 +1139,9 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
         result["response_time_ms"] = round(poll_elapsed, 2)
         result["packet_loss_pct"] = 100.0 if result["poll_status"] == "error" else 0.0
 
+    # A CLI-only poll has no SNMP counter timestamp. Stamp it at the
+    # collector, before any queueing, buffering or alert processing.
+    result.setdefault("read_at", datetime.now(UTC).isoformat())
     return result
 
 
@@ -1307,7 +1309,7 @@ _default_cooldown_minutes = state.default_cooldown_minutes
 # waits for that many polls again), since when it held, for
 # ``duration_minutes`` (also kept in ``alert_rule_holds``, read back after a
 # restart), and the previous read of a rate-of-change rule (in memory).
-_RULE_STREAKS: dict[tuple[int, int], alert_rule_conditions.HoldState] = {}
+_RULE_STREAKS: dict[tuple[int, int], fix_evidence.PollHold] = {}
 
 # The same for a rule on a per-interface metric: (host id, rule id) ->
 # interface name -> polls in a row at which the condition held.
@@ -1500,6 +1502,7 @@ async def _evaluate_interface_rule(
     critical: interface_rules.CriticalSet,
     suppressed: Callable[[str], Awaitable[bool]],
     active_keys: Callable[[], Awaitable[set[str]]],
+    evidence: fix_evidence.PollEvidence | None = None,
 ) -> int:
     """A rule on a per-interface metric over one poll: one alert per
     interface it selects whose condition held for ``consecutive`` polls (at
@@ -1557,7 +1560,8 @@ async def _evaluate_interface_rule(
     for key, name, value in raised:
         keep.add(key)
         await db.create_monitoring_alert(
-            **common, message=interface_rules.interface_rule_message(rule, name, value), value=value, dedup_key=key
+            **common, message=interface_rules.interface_rule_message(rule, name, value), value=value, dedup_key=key,
+            poll_condition=evidence.port_condition(rule, name) if evidence else None,
         )
         created += 1
     if raised and result.extra:
@@ -1988,6 +1992,10 @@ async def _evaluate_alerts_for_poll(
     # acknowledgement until it clears, and one cleared less than the default
     # cooldown ago is opened again instead of notified anew.
     default_cooldown = _default_cooldown_minutes()
+    evidence = fix_evidence.PollEvidence(
+        res, _metric_read_from_poll, {"cpu": cpu_thresh, "memory": mem_thresh},
+        critical, flapping_ports, down_scope, set(down_names),
+    )
     for chk in built_in_checks:
         if await _suppressed(chk["metric"]):
             continue
@@ -2008,6 +2016,7 @@ async def _evaluate_alerts_for_poll(
             cooldown_minutes=0 if chk.get("after_flapping") else default_cooldown,
             own_notice=bool(chk.get("after_flapping")),
             hold_acknowledged=True,
+            poll_condition=evidence.builtin_condition(chk),
         )
         alerts_created += 1
     for key in stopped_ports.values():
@@ -2037,8 +2046,9 @@ async def _evaluate_alerts_for_poll(
             if not alert_rule_conditions.schedule_active(rule, read_at):
                 continue  # paused outside its schedule; its alerts stay as they are
             # One alert per interface the rule selects.
+            evidence.rules[rule_id] = rule
             alerts_created += await _evaluate_interface_rule(
-                res, rule, poll_id, hostname, critical, _suppressed, _active_keys
+                res, rule, poll_id, hostname, critical, _suppressed, _active_keys, evidence
             )
             continue
         dedup_key = _rule_alert_key(host_id, rule["metric"], rule_id)
@@ -2049,7 +2059,7 @@ async def _evaluate_alerts_for_poll(
         # tunnels, no interface table), so ``route_count < 10`` stays quiet.
         # A no-data rule fires on exactly that.
         metric_val = _metric_read_from_poll(res, rule["metric"])
-        rule_state = _RULE_STREAKS.get(streak_key) or alert_rule_conditions.HoldState()
+        rule_state = _RULE_STREAKS.get(streak_key) or fix_evidence.PollHold()
         duration = int(rule.get("duration_minutes") or 0)
         if duration > 0 and holds is not None:
             # The stored start wins (a restart, or another server polled the
@@ -2061,6 +2071,10 @@ async def _evaluate_alerts_for_poll(
             if compound is not None
             else None
         )
+        if alert_rule_conditions.schedule_active(rule, read_at):
+            evidence.rules[rule_id] = rule
+        if metric_val is not None and alert_rule_conditions.rule_type(rule) == alert_rule_conditions.RULE_TYPE_RATE:
+            evidence.capture_rate(rule, rule_state)
         step = alert_rule_conditions.step(rule, rule_state, metric_val, read_at, others)
         if rule_state.streak or rule_state.previous is not None:
             _RULE_STREAKS[streak_key] = rule_state
@@ -2097,6 +2111,7 @@ async def _evaluate_alerts_for_poll(
             hostname=hostname,
             cooldown_minutes=max(0, int(rule.get("cooldown_minutes") or 0)),
             hold_acknowledged=True,
+            poll_condition=evidence.rule_condition(rule),
         )
         if was_open and level == alert_rule_conditions.LEVEL_CRITICAL and level != rule.get("severity"):
             # An open alert of the rule's own level that crossed the critical
@@ -2130,6 +2145,12 @@ async def _evaluate_alerts_for_poll(
             ):
                 await db.resolve_monitoring_alerts(key, db.RULE_REMOVED_RESOLVED_BY, notify=False)
 
+    started = _parse_db_time(res.get("poll_started_at"))
+    if poll_id and started and _parse_db_time(res.get("read_at")) and started <= read_at:
+        try:
+            await db.observe_fix_poll(host_id, poll_id, started, read_at, evidence.assess)
+        except Exception as exc:
+            LOGGER.warning("Could not record fix evidence for poll %s: %s", poll_id, type(exc).__name__)
     return alerts_created
 
 
@@ -2907,6 +2928,9 @@ async def _process_poll_result(
     except Exception as exc:
         LOGGER.debug("metrics: interface rates failed for host %s: %s", res["host_id"], redact_value(str(exc)))
     res["if_rates"] = if_rates.rates if if_rates is not None else {}
+    if if_rates is not None:
+        res["traffic_previous"] = if_rates.traffic_previous
+        res["errors_previous"] = if_rates.errors_previous
 
     # Asked here, not when the poll began: the host may be off by now.
     if evaluate and await _close_if_set_off(res["host_id"]):
@@ -4974,9 +4998,10 @@ async def get_alert_detail(alert_id: int, request: Request):
     await _require_alert_row(request, alert)
     host_id = alert.get("host_id")
     if_name = _alert_interface_name(alert)
-    from netcontrol.routes.fix_rules import pending_fixes
+    from netcontrol.routes.fix_rules import fix_outcomes, pending_fixes
 
     fixes = await pending_fixes(request, alert_id=alert_id) if host_id is not None and alert.get("state") == "open" else []
+    outcomes = await fix_outcomes(request, alert_id=alert_id) if host_id is not None and not fixes else []
     notifications = await db.list_alert_notifications(alert_id)
     if not await caller_is_admin(request):
         # A failed delivery's error names the channel's endpoint, which only
@@ -4986,6 +5011,7 @@ async def get_alert_detail(alert_id: int, request: Request):
     return {
         "alert": alert,
         **({"fix_proposal": fixes[0]} if fixes else {}),
+        **({"fix_outcome": outcomes[0]} if outcomes else {}),
         "host": await monitored_hosts.host_context(int(host_id)) if host_id is not None else None,
         "rule": await _alert_rule_summary(request, alert.get("rule_id")),
         "notifications": notifications,
