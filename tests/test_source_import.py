@@ -345,11 +345,19 @@ def test_reimporting_a_socket_in_source_mode_switches_it_to_full(api, cato_snaps
     assert response.status_code == 200, response.text
     assert _hosts_by_ip(api, group_id)["192.0.2.21"]["effective_monitoring_mode"] == "source"
 
-    again = _import(api, org_ref, device_keys=keys, group_id=group_id)
+    # The app can opt this Socket in using just the import list, including
+    # when the host has no mode of its own. It needs no new group or profile.
+    listed = _importable(api, org_ref)["devices"][0]
+    assert listed["device_type"] == "cato_socket"
+    assert listed["existing"]["effective_monitoring_mode"] == "source"
+    again = _import(api, org_ref, device_keys=[listed["key"]], group_id=listed["existing"]["group_id"])
     assert again.status_code == 200, again.text
+    assert again.json()["added"] == []
     assert [(u["host_id"], u["monitoring_mode"], u["previous_monitoring_mode"]) for u in again.json()["updated"]] == [
         (host_id, "full", "source")
     ]
     host = _hosts_by_ip(api, group_id)["192.0.2.21"]
+    assert host["id"] == host_id
     assert host["effective_monitoring_mode"] == "full"
     assert host["device_type"] == "cato_socket"
+    assert _importable(api, org_ref)["devices"][0]["existing"]["effective_monitoring_mode"] == "full"

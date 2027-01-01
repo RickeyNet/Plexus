@@ -70,11 +70,10 @@ from netcontrol.routes.snmp import (
     SYNOLOGY_SERIAL_OID,
     SYNOLOGY_VERSION_OID,
     _snmp_str,
-    oid_sort_key,
     real_serial,
     snmp_int,
 )
-from netcontrol.snmp_health import get_all, rows_by_index
+from netcontrol.snmp_health import get_all, table_rows
 
 # The kind of the vendor status row (``host_vendor_status.kind``) and the
 # key of the poll result that carries the state.
@@ -306,15 +305,6 @@ def _enum(prefix: str, raw: Any, table: dict[int, tuple[str, str]]) -> dict[str,
     return {prefix: code, f"{prefix}_label": label, f"{prefix}_class": kind}
 
 
-def _table_rows(rows: dict[str, Any] | None, entry_oid: str, columns: dict[str, int]) -> dict[str, dict[str, Any]]:
-    """``{row index: {column key: raw value}}`` of a walked table."""
-    out: dict[str, dict[str, Any]] = {}
-    for key, column in columns.items():
-        for index, value in rows_by_index(rows or {}, f"{entry_oid}.{column}").items():
-            out.setdefault(index, {})[key] = value
-    return dict(sorted(out.items(), key=lambda item: oid_sort_key(item[0])))
-
-
 def _disk(index: str, raw: dict[str, Any]) -> dict[str, Any]:
     role = _text(raw.get("role"))
     # A role the guide does not list is shown, not judged.
@@ -397,17 +387,17 @@ def parse_nas_status(
     status["disks"] = (
         None
         if disk_rows is None
-        else [_disk(i, raw) for i, raw in _table_rows(disk_rows, DISK_ENTRY_OID, DISK_COLUMNS).items()]
+        else [_disk(i, raw) for i, raw in table_rows(disk_rows, DISK_ENTRY_OID, DISK_COLUMNS).items()]
     )
     status["volumes"] = (
         None
         if raid_rows is None
-        else [_volume(i, raw) for i, raw in _table_rows(raid_rows, RAID_ENTRY_OID, RAID_COLUMNS).items()]
+        else [_volume(i, raw) for i, raw in table_rows(raid_rows, RAID_ENTRY_OID, RAID_COLUMNS).items()]
     )
     status["expansion_units"] = (
         None
         if ebox_rows is None
-        else [_expansion_unit(i, raw) for i, raw in _table_rows(ebox_rows, EBOX_ENTRY_OID, EBOX_COLUMNS).items()]
+        else [_expansion_unit(i, raw) for i, raw in table_rows(ebox_rows, EBOX_ENTRY_OID, EBOX_COLUMNS).items()]
     )
     return status
 

@@ -725,6 +725,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                     return None
 
             if_details = []
+            socket_interfaces: dict[str, dict[str, str]] = {}
             for oid, val in if_oper.items():
                 idx = oid.rsplit(".", 1)[-1] if "." in oid else ""
                 if not idx:
@@ -747,6 +748,9 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                     out_octets = _column_value("ifOutOctets", idx) if idx in columns.get("ifOutOctets", {}) else None
                     counter_width = 32
 
+                if device_type == cato_snmp.STATUS_KIND:
+                    # Preserve unknown IF-MIB states before the generic up/down grouping.
+                    socket_interfaces[idx] = cato_snmp.interface_reading(admin, oper, in_octets, out_octets)
                 status_str = "up" if oper == 1 else ("admin_down" if admin == 2 else "down")
                 if status_str == "up":
                     result["if_up_count"] += 1
@@ -864,10 +868,11 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
             # the same state, from the standard UPS-MIB or the maker's own MIB.
             elif device_type in power_units.DEVICE_TYPES and (uptime_vals or if_oper):
                 result["ups"] = await power_units.read_status(device_type, _get, _walk_table)
-            # A Cato Socket: its private MIB state (none confirmed yet, so
-            # nothing is asked of it); CPU and memory come from the profile.
+            # Cato's interface extension uses the same ifIndex as IF-MIB.
             elif device_type == cato_snmp.STATUS_KIND and (uptime_vals or if_oper):
-                result[cato_snmp.RESULT_KEY] = await cato_snmp.read_socket_status(_get, _walk_table)
+                result[cato_snmp.RESULT_KEY] = await cato_snmp.read_socket_status(
+                    _get, _walk_table, interfaces=socket_interfaces
+                )
             # A Synology NAS: system, disk, RAID / volume, expansion unit and
             # HA state (Synology MIBs). Not asked of a NAS that answered none
             # of the walks above.
@@ -1144,7 +1149,8 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
 # off or on bypass, overload, battery temperature (its traps use the same
 # keys). An OPNsense firewall read over its API: a nearly full file system, a
 # state table near its limit. A Synology NAS: system, power, fans,
-# temperature, disks, RAID / volumes, expansion units, HA cluster.
+# temperature, disks, RAID / volumes, expansion units, HA cluster. A Cato
+# Socket: enabled WAN interfaces down, keyed individually by ifIndex.
 _VENDOR_ALERTS: tuple[
     tuple[
         str,
@@ -1167,6 +1173,7 @@ _VENDOR_ALERTS: tuple[
         synology_snmp.cleared_alerts,
         synology_snmp.alert_dedup_key,
     ),
+    (cato_snmp.RESULT_KEY, cato_snmp.alert_checks, cato_snmp.cleared_alerts, cato_snmp.alert_dedup_key),
 )
 
 
@@ -1197,6 +1204,8 @@ def _metric_value_from_poll(res: dict, metric: str) -> float | None:
         return power_units.metric_value(res.get("ups"), metric)
     if metric in synology_snmp.METRICS:
         return synology_snmp.metric_value(res.get(synology_snmp.RESULT_KEY), metric)
+    if metric in cato_snmp.METRICS:
+        return cato_snmp.metric_value(res.get(cato_snmp.RESULT_KEY), metric)
     if metric in opnsense_health.FIREWALL_METRICS:
         return opnsense_health.firewall_metric_value(res.get("opnsense_health"), metric)
     if custom_oids.is_custom_metric(metric):
@@ -1226,6 +1235,7 @@ def _is_rule_metric(metric: str) -> bool:
                 dhcp_pools.METRICS,
                 power_units.UPS_METRICS,
                 synology_snmp.METRICS,
+                cato_snmp.METRICS,
                 opnsense_health.FIREWALL_METRICS,
             )
         )
@@ -1580,6 +1590,9 @@ async def _evaluate_interface_flapping(
     down_scope: str,
     critical: interface_rules.CriticalSet,
     suppressed: Callable[[str], Awaitable[bool]],
+    wan_indexes: set[str],
+    *,
+    is_socket: bool,
 ) -> tuple[set[str], dict[str, str]]:
     """Start, keep and end the flapping alerts of a host's interfaces
     (``netcontrol.flapping``), for a poll that read its interface table.
@@ -1618,6 +1631,9 @@ async def _evaluate_interface_flapping(
         await port_verdicts(host_id, names.values()) if down_scope == interface_rules.SCOPE_NETWORK_LINKS else {}
     )
     closed = await db.get_alert_closed_times(candidates)
+    wan_links = (res.get(cato_snmp.RESULT_KEY) or {}).get("wan_links")
+    missing_wan_table = wan_links is None and (is_socket or cato_snmp.RESULT_KEY in res)
+    unread_wan_indexes = {link["index"] for link in wan_links or ()} - wan_indexes
     held: set[str] = set()
     ended: dict[str, str] = {}
     for key in sorted(candidates):
@@ -1635,18 +1651,29 @@ async def _evaluate_interface_flapping(
         counts = (
             down_scope == interface_rules.SCOPE_ALL or is_critical or (name in verdicts and verdicts[name].counts)
         )
+        # A Socket WAN port has its own warning even outside the generic scope.
+        index = str(port.get("if_index"))
+        is_wan = index in wan_indexes
         status = port.get("status")
-        if not counts or status not in ("up", "down"):
+        # A missing WAN reading cannot retire a WAN-only flap. The next
+        # measured poll checks quiet time against the stored IF-MIB changes.
+        wan_unread = missing_wan_table or index in unread_wan_indexes
+        if alert is not None and not counts and wan_unread and status in ("up", "down"):
+            held.add(name)
+            continue
+        if not (counts or is_wan) or status not in ("up", "down"):
             # No longer counted, or shut down by an operator.
             if alert is not None:
                 await db.resolve_monitoring_alerts(key, "auto-resolved (not counted)", notify=False)
             continue
-        down_metrics = [] if down_scope == interface_rules.SCOPE_CRITICAL else ["interface_down"]
+        down_metrics = ["interface_down"] if counts and down_scope != interface_rules.SCOPE_CRITICAL else []
         if is_critical:
             down_metrics.append(interface_rules.CRITICAL_DOWN_METRIC)
+        if is_wan:
+            down_metrics.append(cato_snmp.ALERT_WAN_DOWN)
         muted = await suppressed(flapping.INTERFACE_METRIC) or all([await suppressed(m) for m in down_metrics])
         verdict = flapping.assess(
-            filter(None, map(flapping.parse_time, changes.get(str(port.get("if_index")), []))),
+            filter(None, map(flapping.parse_time, changes.get(index, []))),
             now,
             threshold,
             window,
@@ -1699,6 +1726,9 @@ async def _evaluate_alerts_for_poll(
     rules: list[dict],
     hostname: str = "",
     suppressions: list[dict] | None = None,
+    *,
+    skipped_socket_indexes: set[str] | None = None,
+    is_socket: bool = False,
 ) -> int:
     """Evaluate built-in thresholds and user-defined rules against a poll result.
 
@@ -1728,9 +1758,13 @@ async def _evaluate_alerts_for_poll(
             active_keys = set(await db.list_open_monitoring_alert_keys(host_id, include_held=True))
         return active_keys
 
-    async def _resolve_if_active(dedup_key: str) -> None:
+    async def _resolve_if_active(dedup_key: str, *, silent_reason: str = "") -> None:
         if dedup_key in await _active_keys():
-            await db.resolve_monitoring_alerts(dedup_key)
+            if silent_reason:
+                await db.resolve_monitoring_alerts(dedup_key, silent_reason, notify=False)
+                (await _active_keys()).discard(dedup_key)
+            else:
+                await db.resolve_monitoring_alerts(dedup_key)
 
     # ── Built-in threshold checks (always active as fallbacks) ──
     built_in_checks = []
@@ -1769,11 +1803,12 @@ async def _evaluate_alerts_for_poll(
     critical = _NO_CRITICAL
     flapping_ports: set[str] = set()
     stopped_ports: dict[str, str] = {}
+    wan_indexes = cato_snmp.measured_wan_indexes(res.get(cato_snmp.RESULT_KEY))
     if _interface_table_read(res):
         await port_links.record_members(host_id, res)
         critical = (await _critical_sets()).get(host_id, _NO_CRITICAL)
         flapping_ports, stopped_ports = await _evaluate_interface_flapping(
-            res, hostname, down_scope, critical, _suppressed
+            res, hostname, down_scope, critical, _suppressed, wan_indexes, is_socket=is_socket
         )
     down_names: list[str] = []
     if res["if_down_count"] > 0 and down_scope != interface_rules.SCOPE_CRITICAL:
@@ -1816,8 +1851,7 @@ async def _evaluate_alerts_for_poll(
         for key in replaced:
             if key != count_key and await _suppressed(interface_rules.CRITICAL_DOWN_METRIC):
                 continue
-            await db.resolve_monitoring_alerts(key, flapping.REPLACED_BY, notify=False)
-            (await _active_keys()).discard(key)
+            await _resolve_if_active(key, silent_reason=flapping.REPLACED_BY)
 
     # The CLI read's per-host count; a host whose VPN fields came from the
     # SNMP tunnel read raises one alert per peer instead (below).
@@ -1835,14 +1869,43 @@ async def _evaluate_alerts_for_poll(
             }
         )
 
+    # An explicit exclusion ends a WAN warning silently. A missing reading
+    # is neither an exclusion nor evidence that a port recovered.
+    for index in skipped_socket_indexes or ():
+        await _resolve_if_active(cato_snmp.alert_dedup_key(host_id, index), silent_reason="auto-resolved (not monitored)")
+
+    # Translate the name-based flap verdicts to the Socket's ifIndex keys.
+    # An up sample during flapping must not send a second recovery notice.
+    held_wan: set[str] = set()
+    stopped_wan: set[str] = set()
+    if wan_indexes and (flapping_ports or stopped_ports):
+        for iface in res["if_details"]:
+            index = str(iface.get("if_index"))
+            name = iface.get("name")
+            if index in wan_indexes and (name in flapping_ports or name in stopped_ports):
+                key = cato_snmp.alert_dedup_key(host_id, index)
+                (held_wan if name in flapping_ports else stopped_wan).add(key)
+        if not await _suppressed(cato_snmp.ALERT_WAN_DOWN):
+            for key in held_wan | stopped_wan:
+                await _resolve_if_active(key, silent_reason=flapping.REPLACED_BY)
+
     # Vendor states (_VENDOR_ALERTS): each raises its own built-in alerts and
     # clears its open ones once the device reports the condition gone.
     for result_key, vendor_checks_of, vendor_cleared, vendor_key in _VENDOR_ALERTS:
         vendor_state = res.get(result_key) or {}
         vendor_checks = vendor_checks_of(vendor_state)
-        built_in_checks.extend(vendor_checks)
-        for metric in vendor_cleared(vendor_state, vendor_checks):
-            await _resolve_if_active(vendor_key(host_id, metric))
+        for vendor_check in vendor_checks:
+            if "instance" in vendor_check:
+                key = vendor_key(host_id, vendor_check["instance"])
+                if key in held_wan:
+                    continue
+                vendor_check["dedup_key"] = key
+                vendor_check["after_flapping"] = key in stopped_wan
+            built_in_checks.append(vendor_check)
+        for identifier in vendor_cleared(vendor_state, vendor_checks):
+            key = vendor_key(host_id, identifier)
+            if key not in held_wan:
+                await _resolve_if_active(key)
 
     # State-based health checks (modules, power supplies, fans, temperature,
     # BGP peers, OSPF neighbors, HA units and links, VRRP / HSRP groups): one
@@ -2751,7 +2814,12 @@ async def _process_poll_result(
     # The interfaces not monitored (the skip rules, an operator's choice)
     # leave the result here, before anything stores or alerts on them; the
     # bandwidth overrides go on the rows kept (netcontrol/interface_choices.py).
-    await interface_choices.apply_to_result(res)
+    skipped = await interface_choices.apply_to_result(res)
+    skipped_socket_indexes = set()
+    is_socket = cato_snmp.RESULT_KEY in res or h.get("device_type") == cato_snmp.STATUS_KIND
+    if skipped and is_socket:
+        skipped_socket_indexes = {str(i["if_index"]) for i in skipped}
+        cato_snmp.exclude_interfaces(res.get(cato_snmp.RESULT_KEY) or {}, skipped_socket_indexes)
 
     # A restart told from the uptime, against the host's last stored poll
     # (read before this one is stored); a restart may follow a module swap,
@@ -2801,7 +2869,7 @@ async def _process_poll_result(
         polled_at=stored_at,
     )
 
-    # ── Vendor state: an APC UPS's or a Synology NAS's newest state and identity ──
+    # ── Newest vendor state and identity ──
     for result_key, kind, identity in _VENDOR_STATES:
         if evaluate and res.get(result_key):
             try:
@@ -2870,6 +2938,8 @@ async def _process_poll_result(
             alert_rules_cache,
             hostname=h.get("hostname", ""),
             suppressions=suppressions,
+            skipped_socket_indexes=skipped_socket_indexes,
+            is_socket=is_socket,
         )
 
     # ── Metrics Engine: emit flexible metric samples + interface TS ──
@@ -5080,10 +5150,11 @@ async def monitoring_host_neighbors(request: Request, host_id: int):
 async def monitoring_vendor_status(request: Request, host_id: int):
     """The newest vendor-specific state the poll read from the host (an APC
     UPS's battery, output and identity; a Synology NAS's system, disks and
-    volumes): ``{"kind": "", "status": {}}`` when there is none."""
+    volumes; a Cato Socket's WAN and tunnels): ``{"kind": "", "status": {}}``
+    when there is none."""
     await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
     row = await db.get_host_vendor_status(host_id)
-    if not row:
+    if not row or (row["kind"] == cato_snmp.STATUS_KIND and not cato_snmp.valid_status(row.get("status"))):
         return {"host_id": host_id, "kind": "", "status": {}, "polled_at": ""}
     return row
 

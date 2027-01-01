@@ -56,6 +56,7 @@ import {
   useVendorStatus,
 } from '@/api/deviceDetail';
 
+import { CatoSocketStatusCard } from './CatoSocketStatusCard';
 import { CustomValuesCard } from './CustomValuesCard';
 import { NAS_TYPES, POWER_UNIT_TYPES } from '@/lib/deviceTypes';
 import { deviceCompareLink } from '@/lib/metricCompare';
@@ -191,7 +192,8 @@ function DevicePage() {
   // A Synology NAS, and a storage system read into the same state, keeps
   // the CPU and memory charts and adds its state card.
   const isNas = NAS_TYPES.includes(polls.data?.polls?.[0]?.device_type ?? '');
-  const vendor = useVendorStatus(hostId, isUps || isNas);
+  const isSocket = polls.data?.polls?.[0]?.device_type === 'cato_socket';
+  const vendor = useVendorStatus(hostId, isUps || isNas || isSocket);
   const cpu = useMetricQuery('cpu_percent', hostId, range, loadOverview && !isUps, compare);
   const mem = useMetricQuery('memory_percent', hostId, range, loadOverview && !isUps, compare);
   const battery = useMetricQuery('ups_battery_capacity_pct', hostId, range, loadOverview && isUps, compare);
@@ -277,6 +279,7 @@ function DevicePage() {
         <DeviceInfoBar poll={latestPoll} hostId={hostId} />
         {isUps && <UpsStatusCard vendor={vendor.data} />}
         {isNas && <SynologyStatusCard vendor={vendor.data} />}
+        {isSocket && <CatoSocketStatusCard vendor={vendor.data} />}
         <DeviceDiagnosis key={hostId} hostId={hostId} deviceType={latestPoll?.device_type} />
         {ipamCtx.data && <IpamContext ctx={ipamCtx.data} vrf={vrf} />}
         <HostClusters hostId={hostId} />
