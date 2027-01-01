@@ -302,8 +302,8 @@ class _EventStream:
     thread and only schedules a put on the loop, never waits for it. One
     consumer task translates and delivers the events, so they keep their
     order and the loop is not held. ``finish`` delivers what is queued, then
-    stops; an event the thread emits after that (a run still going after its
-    job was cut off) is dropped."""
+    stops. If delivery fails or the job is cut off, ``stopped`` asks
+    ansible-runner to stop and prevents any more events from queuing."""
 
     _END = object()
 
@@ -311,7 +311,7 @@ class _EventStream:
         self._loop = asyncio.get_running_loop()
         self._callback = event_callback
         self._queue: asyncio.Queue = asyncio.Queue()
-        self._stopped = threading.Event()
+        self.stopped = threading.Event()
         self._ended = False
         # Every event handed over, in order, and the ids of those events.
         self.events: list[dict] = []
@@ -321,12 +321,12 @@ class _EventStream:
     def handler(self, event: dict) -> bool:
         """Called by ansible-runner in the run's thread for every event.
         True keeps the event in the run's artifacts as well."""
-        if not self._stopped.is_set():
+        if not self.stopped.is_set():
             try:
                 self._loop.call_soon_threadsafe(self._queue.put_nowait, event)
             except RuntimeError:
                 # The event loop is closed (the app is shutting down).
-                self._stopped.set()
+                self.stopped.set()
         return True
 
     async def deliver(self, event: dict) -> None:
@@ -339,20 +339,58 @@ class _EventStream:
             await self._callback(log_event)
 
     async def _consume(self) -> None:
-        while True:
-            event = await self._queue.get()
-            if event is self._END:
-                return
-            await self.deliver(event)
+        try:
+            while True:
+                event = await self._queue.get()
+                if event is self._END:
+                    return
+                await self.deliver(event)
+        finally:
+            # A broken log must stop the run even before finish() is called.
+            self.stopped.set()
 
-    async def finish(self) -> None:
-        """Deliver the events queued so far and stop. Raises what the
-        callback raised, if it did. Safe to call twice."""
-        self._stopped.set()
+    async def finish(self, *, cancelled: bool = False) -> None:
+        """Drain the log without letting a callback error replace cancellation."""
+        self.stopped.set()
         if not self._ended:
             self._ended = True
             self._queue.put_nowait(self._END)
-        await self._task
+        try:
+            await self._task
+        except Exception:
+            if not cancelled:
+                raise
+            _LOGGER.warning("Ansible log delivery failed during a cancelled run", exc_info=True)
+
+
+def _run_in_private_dir(
+    stream: _EventStream, playbook_content: str, inventory: dict, extra_vars: dict | None, dry_run: bool
+) -> tuple[str, list[dict]]:
+    """Keep the run files alive until Ansible exits, even if the task awaiting
+    this thread has already been cancelled."""
+    tmpdir = new_run_dir()
+    try:
+        inventory_path = _write_run_files(tmpdir, playbook_content, inventory)
+        # Cancellation may have arrived while preparing the files.
+        if stream.stopped.is_set():
+            raise asyncio.CancelledError
+        runner = ansible_runner.run(
+            private_data_dir=tmpdir,
+            playbook="playbook.yml",
+            inventory=inventory_path,
+            extravars=extra_vars or {},
+            cmdline="--check --diff" if dry_run else None,
+            quiet=True,
+            event_handler=stream.handler,
+            cancel_callback=stream.stopped.is_set,
+        )
+        # runner.events reads one JSON file per event, before cleanup.
+        return runner.status, [] if stream.stopped.is_set() else list(runner.events)
+    finally:
+        try:
+            remove_run_dir(tmpdir)
+        except Exception as exc:
+            _LOGGER.debug("Failed to clean up temp directory %s: %s", tmpdir, exc)
 
 
 async def execute_ansible_playbook(
@@ -380,18 +418,8 @@ async def execute_ansible_playbook(
     Returns:
         PlaybookResult with host counts
     """
-    # Directory sweep, file writes, the artifact read and the removal all
-    # touch disk, so they run in a thread: the event loop is shared with
-    # every poller and request.
-    tmpdir = await asyncio.to_thread(new_run_dir)
     try:
         inventory = build_inventory(hosts, credentials, group_name)
-        inventory_path = await asyncio.to_thread(_write_run_files, tmpdir, playbook_content, inventory)
-
-        # Build cmdline args
-        cmdline = ""
-        if dry_run:
-            cmdline = "--check --diff"
 
         # Emit start event
         if event_callback:
@@ -412,28 +440,21 @@ async def execute_ansible_playbook(
         # Each event is handed to the loop as Ansible emits it, so the log
         # fills while the playbook runs.
         stream = _EventStream(event_callback)
+        cancelled = False
         try:
-            runner = await run_long_blocking(
-                "ansible",
-                ansible_runner.run,
-                private_data_dir=tmpdir,
-                playbook="playbook.yml",
-                inventory=inventory_path,
-                extravars=extra_vars or {},
-                cmdline=cmdline or None,
-                quiet=True,
-                event_handler=stream.handler,
+            runner_status, artifact_events = await run_long_blocking(
+                "ansible", _run_in_private_dir, stream, playbook_content, inventory, extra_vars, dry_run
             )
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
         finally:
             # Also when the run raised or the job was cut off: the lines
             # emitted until then are delivered before anything else is said.
-            await stream.finish()
+            await stream.finish(cancelled=cancelled)
 
         # The run's artifacts hold every event too. Deliver any that did not
         # come through the stream, so none is lost and none is shown twice.
-        # runner.events reads one JSON file per event; a large run has
-        # thousands.
-        artifact_events = await asyncio.to_thread(lambda: list(runner.events))
         for ev in artifact_events:
             if ev.get("uuid") not in stream.seen:
                 await stream.deliver(ev)
@@ -444,7 +465,7 @@ async def execute_ansible_playbook(
         ok, failed, skipped = _extract_stats(all_events)
 
         # Emit summary
-        status = "failed" if runner.status == "failed" or failed > 0 else "success"
+        status = "failed" if runner_status == "failed" or failed > 0 else "success"
         if event_callback:
             await event_callback(
                 LogEvent(
@@ -456,7 +477,7 @@ async def execute_ansible_playbook(
             await event_callback(
                 LogEvent(
                     level=summary_level,
-                    message=f"Playbook finished: {runner.status} (ok={ok} failed={failed} skipped={skipped})",
+                    message=f"Playbook finished: {runner_status} (ok={ok} failed={failed} skipped={skipped})",
                 )
             )
 
@@ -479,10 +500,3 @@ async def execute_ansible_playbook(
                 )
             )
         return PlaybookResult(status="failed", hosts_ok=0, hosts_failed=len(hosts), hosts_skipped=0)
-
-    finally:
-        # Clean up temp directory
-        try:
-            await asyncio.to_thread(remove_run_dir, tmpdir)
-        except Exception as exc:
-            _LOGGER.debug("Failed to clean up temp directory %s: %s", tmpdir, exc)
