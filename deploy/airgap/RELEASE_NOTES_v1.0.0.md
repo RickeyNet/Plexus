@@ -1,6 +1,6 @@
 # Plexus v1.0.0
 
-First public release of Plexus - a Python-first network automation control center inspired by SolarWinds and Ansible Tower/AWX. Designed to simplify network management and actually work. Manage device inventories, run automation playbooks, store config templates, and stream live job output through a REST API with WebSocket support.
+First public release of Plexus - a Python-first network automation control center inspired by network monitoring tools and Ansible playbook controllers. Manage device inventories, run automation playbooks, store config templates, and stream live job output through a REST API with WebSocket support.
 
 This release is the result of a long internal development cycle (see `CHANGELOG.md` for the development history); the 1.0 milestone marks it as ready for production deployment.
 
