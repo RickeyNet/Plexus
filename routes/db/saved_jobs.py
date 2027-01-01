@@ -228,6 +228,7 @@ async def list_saved_jobs(
     user_id: int | None = None,
     access_group_ids: Iterable[int] = (),
     group_ids: Iterable[int] | None = None,
+    saved_job_ids: set[int] | None = None,
 ) -> list[dict]:
     """The saved jobs a caller may see, by name. ``user_id`` and
     ``access_group_ids``: ``saved_job_access_condition`` (``None``: all).
@@ -235,9 +236,15 @@ async def list_saved_jobs(
     permissions; ``None``: unrestricted). Every stored target must be in
     them, as for a job, except that a saved job on a dynamic group passes:
     the group is resolved within the launcher's own scope at launch.
-    ``viewer_id``: whose remembered credential each row carries."""
+    ``viewer_id``: whose remembered credential each row carries.
+    ``saved_job_ids``: restrict the result to these jobs, e.g. for a workflow run."""
     conditions: list[str] = []
     params: list = [int(viewer_id or 0)]
+    if saved_job_ids is not None:
+        if not saved_job_ids:
+            return []
+        conditions.append(f"s.id IN ({','.join('?' * len(saved_job_ids))})")
+        params.extend(sorted(saved_job_ids))
     access_sql, access_params = saved_job_access_condition(user_id, access_group_ids)
     if access_sql:
         conditions.append(access_sql)

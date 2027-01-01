@@ -118,6 +118,13 @@ async def _require_workflow(request: Request, workflow_id: int, *, edit: bool = 
 # ── What each step refers to ─────────────────────────────────────────────────
 
 
+def _saved_job_id(step: dict) -> int | None:
+    value = step.get("saved_job_id")
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_ID:
+        return None
+    return value
+
+
 class _Lookups:
     """Reuse lookups and credential-free launch checks within one request."""
 
@@ -152,8 +159,8 @@ class _Lookups:
         for step in steps if isinstance(steps, list) else []:
             if not isinstance(step, dict) or not isinstance(step.get("key"), str):
                 continue
-            saved_job_id = step.get("saved_job_id")
-            if isinstance(saved_job_id, bool) or not isinstance(saved_job_id, int) or not 1 <= saved_job_id <= MAX_ID:
+            saved_job_id = _saved_job_id(step)
+            if saved_job_id is None:
                 continue
             row = await self.saved_job(saved_job_id)
             if row is not None:
@@ -403,6 +410,19 @@ async def _checked_fields(body: _WorkflowFields, lookups: _Lookups, row: dict | 
 # ── What a reader is given ───────────────────────────────────────────────────
 
 
+def _visible_graph(graph: dict, visible_ids: set[int] | frozenset[int]) -> dict:
+    """Keep steps and links, but name only saved jobs the viewer can use."""
+    return {
+        **graph,
+        "steps": [
+            {**step, "saved_job_id": None}
+            if "saved_job_id" in step and _saved_job_id(step) not in visible_ids
+            else step
+            for step in graph.get("steps") or []
+        ],
+    }
+
+
 async def _describe(rows: list[dict], lookups: _Lookups) -> list[dict]:
     """``rows`` as the API answers them: the stored fields, ``can_edit``,
     ``problems`` (what stops the caller from starting it, per step),
@@ -441,7 +461,7 @@ async def _describe(rows: list[dict], lookups: _Lookups) -> list[dict]:
                 "last_started_at",
             )
         }
-        item["graph"] = row.get("graph") or {}
+        item["graph"] = _visible_graph(row.get("graph") or {}, {job["id"] for job in usable.values()})
         can_edit = lookups.can_write and _may_edit(row, lookups.caller)
         item["can_edit"] = can_edit
         item["problems"] = problems

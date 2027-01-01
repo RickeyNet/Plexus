@@ -78,6 +78,7 @@ from netcontrol.routes.saved_jobs import (
     _launch_credential,
     _may_use,
     _stored_launch,
+    _visible_saved_jobs,
 )
 from netcontrol.routes.shared import (
     _audit,
@@ -94,7 +95,9 @@ from netcontrol.routes.workflows import (
     _lookups,
     _refusal,
     _require_workflow,
+    _saved_job_id,
     _step_error,
+    _visible_graph,
 )
 from netcontrol.schedule_wake import WORKFLOW_ENGINE_WAKE
 from netcontrol.telemetry import configure_logging
@@ -281,7 +284,11 @@ def _may_rerun(run: dict) -> bool:
 
 
 def _describe_run(
-    run: dict, caller: _Caller, steps: list[dict] | None = None, decidable: set[str] | frozenset[str] = frozenset()
+    run: dict,
+    caller: _Caller,
+    steps: list[dict] | None = None,
+    decidable: set[str] | frozenset[str] = frozenset(),
+    visible_ids: set[int] | frozenset[int] = frozenset(),
 ) -> dict:
     """A run as the API answers it; with ``steps``, each step's state, job,
     host counts, outputs, the choices the caller has on it and whether
@@ -312,15 +319,18 @@ def _describe_run(
     if steps is None:
         return item
     item["inputs"] = run.get("inputs") or {}
-    item["graph"] = run.get("graph") or {}
+    graph = _visible_graph(run.get("graph") or {}, visible_ids)
+    item["graph"] = graph
     rows = {row["step_key"]: row for row in steps}
     described: list[dict] = []
     item["steps"] = described
-    for step in (run.get("graph") or {}).get("steps") or []:
+    for step in graph["steps"]:
         row = rows.get(step.get("key"))
         if row is None:
             continue
         spec = row.get("spec") or {}
+        saved_job_id = step.get("saved_job_id")
+        show_saved_job = saved_job_id is not None and saved_job_id == spec.get("saved_job_id")
         described.append(
             {
                 "key": row["step_key"],
@@ -330,7 +340,7 @@ def _describe_run(
                 "reason": row.get("reason") or "",
                 "reason_text": workflow_engine.BLOCK_REASONS.get(str(row.get("reason") or ""), ""),
                 "attempt": row.get("attempt"),
-                "saved_job_name": spec.get("saved_job_name") or "",
+                "saved_job_name": (spec.get("saved_job_name") or "") if show_saved_job else "",
                 "commit": bool(spec.get("commit")),
                 "job_id": row.get("job_id"),
                 "job_status": row.get("job_status") or "",
@@ -359,7 +369,12 @@ async def _view(request: Request, run_id: int, caller: _Caller) -> dict:
     if run is None:
         raise HTTPException(404, _RUN_NOT_FOUND)
     steps = await db.get_workflow_run_steps(run_id)
-    return _describe_run(run, caller, steps, await _decidable(request, run, caller, steps))
+    # The name is frozen at start, but sharing and target scope can change
+    # between page refreshes. Check all referenced jobs together.
+    graph_steps = (run.get("graph") or {}).get("steps") or []
+    saved_job_ids = {job_id for step in graph_steps if (job_id := _saved_job_id(step)) is not None}
+    visible_ids = {job["id"] for job in await _visible_saved_jobs(request, caller, saved_job_ids)}
+    return _describe_run(run, caller, steps, await _decidable(request, run, caller, steps), visible_ids)
 
 
 async def _moved_on(request: Request, run_id: int, caller: _Caller) -> HTTPException:

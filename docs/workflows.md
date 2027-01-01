@@ -214,6 +214,10 @@ schedule's notice see
 
 ## Who can do what
 
+Sharing a workflow does not share its saved jobs. If you cannot use a saved
+job, you can still see the step and its status in a run, but the job's name
+and ID are hidden. This also applies if sharing changes after the run starts.
+
 | Action | Needs |
 |---|---|
 | Read a workflow and its runs | **View** on `jobs`, and being its owner, in an access group it is shared with (or it is shared with everyone), or an admin. A run of a shared workflow also needs every device of the run in your scope |

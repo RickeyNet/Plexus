@@ -528,18 +528,23 @@ async def _from_job(request: Request, body: SavedJobCreate, caller: _Caller) -> 
 # ── Routes ───────────────────────────────────────────────────────────────────
 
 
+async def _visible_saved_jobs(request: Request, caller: _Caller, saved_job_ids: set[int] | None = None) -> list[dict]:
+    scope = await request_scope(request)
+    return await db.list_saved_jobs(
+        viewer_id=caller.user_id,
+        user_id=None if caller.admin else caller.user_id,
+        access_group_ids=caller.access_groups,
+        group_ids=None if scope.unrestricted else scope.read_groups,
+        saved_job_ids=saved_job_ids,
+    )
+
+
 @router.get("")
 @scoped("list")
 async def list_saved_jobs(request: Request):
     """The saved jobs the caller may see and use."""
     caller = await _caller(request)
-    scope = await request_scope(request)
-    rows = await db.list_saved_jobs(
-        viewer_id=caller.user_id,
-        user_id=None if caller.admin else caller.user_id,
-        access_group_ids=caller.access_groups,
-        group_ids=None if scope.unrestricted else scope.read_groups,
-    )
+    rows = await _visible_saved_jobs(request, caller)
     await db.relink_saved_job_playbooks(rows)
     return await _describe(rows, caller)
 

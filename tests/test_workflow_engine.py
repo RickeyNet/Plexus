@@ -786,6 +786,53 @@ def test_only_the_starter_or_an_admin_acts_on_a_run_and_others_see_it_by_the_wor
     assert _stored(run_id)["state"] == "running"
 
 
+def test_a_shared_run_shows_only_saved_jobs_the_viewer_can_still_use(env):
+    run_id = _started(
+        env,
+        [_job(env, "first"), _job(env, "second", "change")],
+        [_link("first", "second")],
+        visibility="everyone",
+    )
+    url = f"{RUNS}/{run_id}"
+    mate, owner = env["mate"], env["owner"]
+    assert _shown(mate.get(url).json(), "second")["saved_job_name"] == "Add VLAN"
+
+    # The run keeps its original copy, but the owner stops sharing one job.
+    saved = f"{SAVED}/{env['change']}"
+    edit = {
+        "version": 1,
+        "name": "Private change",
+        "playbook_id": env["echo"],
+        "inventory_group_id": env["g1"],
+        "inputs": {"vlan": 10},
+        "commit": True,
+        "visibility": "private",
+    }
+    updated = owner.put(saved, json=edit)
+    assert updated.status_code == 200, updated.text
+    assert mate.get(saved).status_code == 404
+    response = mate.get(url)
+    assert response.status_code == 200, response.text
+    view = response.json()
+    assert _shown(view, "second")["state"] == "waiting"
+    assert _shown(view, "second")["saved_job_name"] == ""
+    assert _shown(view, "second").get("saved_job_id") is None
+    assert "Add VLAN" not in response.text and "Private change" not in response.text
+    assert _shown(view["graph"], "second")["saved_job_id"] is None
+    assert _shown(view, "first")["saved_job_name"] == "Check VLAN"
+    assert _shown(view["graph"], "first")["saved_job_id"] == env["check"]
+    workflow = mate.get(f"{API}/{view['workflow_id']}").json()
+    assert _shown(workflow["graph"], "second")["saved_job_id"] is None
+
+    own = owner.get(url).json()
+    assert _shown(own, "second")["saved_job_name"] == "Add VLAN"
+    assert _shown(own["graph"], "second")["saved_job_id"] == env["change"]
+    assert owner.delete(saved).status_code == 200
+    after = owner.get(url).json()
+    assert _shown(after, "second")["saved_job_name"] == ""
+    assert _shown(after["graph"], "second")["saved_job_id"] is None
+
+
 def test_a_job_no_run_made_ends_as_before_and_is_not_held_to_a_run(env):
     """Jobs from before workflows have no run and an empty end reason."""
 
