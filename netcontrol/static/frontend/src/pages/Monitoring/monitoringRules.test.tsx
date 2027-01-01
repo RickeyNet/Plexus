@@ -17,6 +17,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DeviceHealth } from '@/api/dashboard';
+import type { DesignCheck } from '@/api/designChecks';
 import type { InventoryGroupFull } from '@/api/inventory';
 import type { MerakiNodeDetails } from '@/api/meraki';
 import type { HostHealth, MonitoringPoll, TopologyAvailabilityEntity } from '@/api/monitoring';
@@ -49,6 +50,8 @@ import { ProbesTab } from './ProbesTab';
 import { RouteSnapshotsModal } from './RouteSnapshotsModal';
 import { RuleAlertCount } from './RuleAlertCount';
 import { RuleTestResults } from './RuleTestResults';
+import { DesignCheckModal } from './DesignCheckModal';
+import { DesignCheckResultsModal } from './DesignCheckResultsModal';
 import { RunningCheckResultsModal } from './RunningCheckResultsModal';
 import { ScopeLabel } from './ScopeLabel';
 import { SecurityTab } from './SecurityTab';
@@ -760,6 +763,35 @@ vi.mock('@/api/runningChecks', async (importOriginal) => ({
     },
   }),
 }));
+vi.mock('@/api/designChecks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/designChecks')>()),
+  useDesignCheckResults: () =>
+    query({
+      id: 6,
+      evaluated: true,
+      last_run_at: '2026-12-30T10:00:00Z',
+      counts: { fail: 1, not_read: 0, excepted: 0, pass: 0 },
+      results: [
+        {
+          subject_key: 'link:47:te1/0/1|48:te1/0/2', subject_kind: 'link', host_ids: [47, 48], result: 'fail',
+          summary: 'Speed differs: 10000 and 1000 Mb/s', difference_key: 'speed:10000|1000',
+          ends: [
+            { host_id: 47, device: 'dist-sw-47.example.com', port: 'Te1/0/1', value: { speed_mbps: 10000, duplex: 'full' }, read_at: '2026-12-30T09:50:00Z', reason: '' },
+            { host_id: 48, device: 'dist-sw-48.example.com', port: 'Te1/0/2', value: { speed_mbps: 1000, duplex: 'full' }, read_at: '2026-12-30T09:55:00Z', reason: '' },
+          ],
+          path: [], reply_path: [], to_confirm: false, absent_since: null,
+          checked_at: '2026-12-30T10:00:00Z', status_since: '2026-12-29T10:00:00Z', differing_since: '2026-12-29T10:00:00Z',
+        },
+      ],
+    }),
+  useDesignCheckExceptions: () => query([]),
+  useDesignCheckPreview: () =>
+    query({
+      devices: { count: 1, truncated: false, hosts: [{ id: 49, hostname: 'access-sw-49.example.com', ip_address: '192.0.2.49', group_name: 'site-a' }] },
+      second_devices: null,
+      warnings: [],
+    }),
+}));
 vi.mock('@/api/deviceDefinitions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/deviceDefinitions')>()),
   useDeviceDefinitions: () =>
@@ -871,6 +903,11 @@ const ALL_ACCESS: DashboardLinkAccess = { inventory: true, playbooks: true, jobs
 const RUNNING_CHECK = {
   id: 4, name: 'Peers up', read: 'neighbors', params: { protocol: 'bgp' }, operator: '>=', expected: 2,
 } as RunningCheck;
+
+const DESIGN_CHECK = {
+  id: 6, revision: 1, name: 'Core trunks', description: '', enabled: true, kind: 'link_speed_duplex', params: { one_end: false },
+  selection: { all: true }, second_selection: null, max_age_hours: 48, severity: 'warning', interval_minutes: 60, alert_not_read: false,
+} as DesignCheck;
 
 const SURFACES: Surface[] = [
   {
@@ -1183,6 +1220,22 @@ const SURFACES: Surface[] = [
     render: () => at('/monitoring/configure?kind=state', <RunningCheckResultsModal check={RUNNING_CHECK} onClose={() => {}} />),
     devices: [{ id: 41, name: 'core-sw-41.example.com' }],
     reasons: ['1 BGP neighbor up, expected at least 2'],
+  },
+  {
+    name: '/monitoring/configure?kind=design (Results of a check)',
+    files: ['Monitoring/DesignCheckResultsModal.tsx'],
+    render: () => at('/monitoring/configure?kind=design', <DesignCheckResultsModal check={DESIGN_CHECK} canWrite onClose={() => {}} />),
+    devices: [
+      { id: 47, name: 'dist-sw-47.example.com' },
+      { id: 48, name: 'dist-sw-48.example.com' },
+    ],
+    reasons: ['Speed differs: 10000 and 1000 Mb/s'],
+  },
+  {
+    name: '/monitoring/configure?kind=design (Edit a check: the devices covered now)',
+    files: ['Monitoring/DesignCheckModal.tsx'],
+    render: () => at('/monitoring/configure?kind=design', <DesignCheckModal check={DESIGN_CHECK} onClose={() => {}} />),
+    devices: [{ id: 49, name: 'access-sw-49.example.com' }],
   },
   {
     name: '/monitoring/configure/device-definitions',
