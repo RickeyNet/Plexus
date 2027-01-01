@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Performance: Plexus now limits how many combinations of [workflow links](docs/jobs.md#the-workflow-editor) it checks and flags overly complex conditions. Before, checking a workflow on save or when opening the list could delay other requests.
 - Fixed: If the server running a [scheduled job](docs/jobs.md#schedules) stops reporting for 90 seconds, Plexus marks the job **Failed**, notifies the chosen channels and frees the schedule without retrying the job. Before, a crash could leave the schedule busy indefinitely.
 - Fixed: After you close a job opened from a [scheduled run notice](docs/jobs.md#notices-of-a-scheduled-run), reloading **Assignments** no longer reopens the job window.
 - Fixed: Opening a [scheduled run notice](docs/jobs.md#notices-of-a-scheduled-run) now shows the linked job's output even when **Assignments** is already open.

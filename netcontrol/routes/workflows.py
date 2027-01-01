@@ -286,7 +286,17 @@ def _warnings(graph: dict, usable: dict[str, dict]) -> list[dict]:
     commits = [key for key, row in usable.items() if row.get("commit") and not row.get("dynamic_group_id")]
     hosts = {key: set(usable[key]["host_ids"]) for key in commits}
     out: list[dict] = []
-    for first, second in workflow_graph.unordered_pairs(graph, commits):
+    try:
+        pairs = workflow_graph.unordered_pairs(graph, commits)
+    except workflow_graph.ConditionsTooComplex:
+        return [
+            {
+                "step": None,
+                "code": "too_complex",
+                "message": "Link conditions are too complex to check whether steps can change the same devices at once.",
+            }
+        ]
+    for first, second in pairs:
         a, b = usable[first], usable[second]
         same_group = a.get("inventory_group_id") is not None and a.get("inventory_group_id") == b.get(
             "inventory_group_id"

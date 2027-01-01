@@ -691,6 +691,11 @@ launch. Nothing is saved while a step has a problem. A warning, such as two
 steps that can change the same devices at the same time, is shown at its step
 and asks you to confirm the save.
 
+If Plexus says a step's link conditions are too complex to check, simplify
+the success and failure branches that lead to it. If only the check for
+simultaneous changes is too complex, Plexus warns you instead. Review which
+steps can change the same devices before saving.
+
 **Keyboard.** Every step in the drawing is a button. Tab or the arrow keys
 move between the steps in order, Enter or Space selects one, and Escape ends
 **Pick in Drawing**. Every other part of the editor is an ordinary field.
