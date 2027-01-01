@@ -180,6 +180,11 @@ jitter, respect retry guidance, reduce page/batch size and defer optional
 performance first. Stop on certificate or credential failures. No overlapping
 or catch-up scans. Surface sustained budget overruns, not a partial success.
 
+For one vCenter, a full scan has a 15-minute budget at the defaults. It
+replaces the coincident state read. Skip minute reads while it runs and
+resume at the next scheduled tick. The scan does not pause the three-minute
+expiry clock for host, cluster or VM state (see [Availability and SLA](#availability-and-sla)).
+
 ## One identity, two views of the data
 
 Use the existing [Virtualization model](../../virtualization.md), validators in
@@ -303,10 +308,12 @@ intentional shutdown policy affects alerts separately from observed time.
    bypass the missing-entity sweep for all other reporters. For fast
    updates use `status_read=True` with the last full base, updating
    only tracked entities. Queue newly seen identities for full reconciliation.
-   Make freshness explicit: after three missed periods per section, including
-   during a server restart, emit one `unknown` at expiry and report collection
-   failure. Never advance freshness for cached peers. Preserve open incidents
-   through unknown; recover only on positive evidence.
+   Measure freshness from the last observation of each entity in that section.
+   After three periods without a replacement, including during a server
+   restart, emit one `unknown` at expiry and report a collection failure
+   for that section even if inventory succeeds. Never advance freshness
+   for cached peers. Preserve open incidents through unknown; recover only
+   on positive evidence.
 3. Reuse `topology_entity_state`, `topology_availability_transitions`,
    outage history and `topology_uptime`. For any window through 365 days,
    clip intervals using the state at the left boundary. Uptime is
@@ -327,6 +334,26 @@ intentional shutdown policy affects alerts separately from observed time.
    packet-loss series in these reads. Return `no_data`, never zero. API
    duration, disk latency and dropped-packet counters are not substitutes.
    Separate inventory or synthetic measurements keep their own identities.
+
+### Five-minute vCenter inventory scan
+
+Timestamp each state when Plexus receives its page. Accept it for live
+monitoring only when the complete scan commits and the state is still fresh.
+Coverage resumes at acceptance, never retroactively. Neither commit nor
+replay after a restart resets the observation time.
+
+| Time | What happens to a tracked VM |
+|---|---|
+| 11:59 | A minute read observes `up` and is accepted. It expires at 12:02. |
+| 12:00 | A full scan starts in place of the minute read. |
+| 12:01 | The VM's page arrives with `up`, but is only staged. Skip this minute read and each one while the scan is busy. |
+| 12:02 | The last accepted state expires. Record `unknown` once, not `down`. |
+| 12:05 | The scan is still busy at the tick, then commits successfully. The staged state expired at 12:04, so the VM stays `unknown`. A different VM read at 12:04 can be accepted now, with expiry still at 12:07. |
+| 12:06 | The next scheduled read confirms `up` for the first VM. Coverage resumes; this observation expires at 12:09 unless replaced. |
+
+For the first VM, the scan window `[12:00, 12:05)` has **2 minutes known
+(40% coverage)** and **3 minutes unknown**. Uptime is **100% of known time**
+(2 of 2 minutes up). The gap `[12:02, 12:06)` alone returns `no_data`.
 
 ## Performance values
 

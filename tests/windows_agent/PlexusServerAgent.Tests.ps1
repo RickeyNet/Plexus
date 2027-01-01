@@ -1374,6 +1374,52 @@ Describe 'Windows server agent' {
         }
     }
 
+    It 'creates the empty rotation file for SYSTEM and Administrators only before writing the token' {
+        # Like installation, assigning the real Administrators owner requires elevation.
+        $folder = Join-Path $TestDrive 'rotation'
+        $null = New-Item -ItemType Directory -Path $folder
+        $global:PlexusTestTokenInput = $Token
+        Mock -ModuleName PlexusServerAgent Read-PlexusTokenInput { $global:PlexusTestTokenInput }
+        Set-PlexusServerAgentToken -ConfigDirectory $folder
+
+        # Inspect the real exclusive handle before the writer receives it.
+        $global:PlexusTestOpenToken = & (Get-Module PlexusServerAgent) { ${function:New-PlexusTokenStream} }
+        $global:PlexusTestPending = $null
+        Mock -ModuleName PlexusServerAgent New-PlexusTokenStream {
+            $stream = & $global:PlexusTestOpenToken -Path $Path
+            try {
+                $global:PlexusTestPending = [pscustomobject]@{
+                    Name = $stream.Name
+                    Length = $stream.Length
+                    Acl = $stream.GetAccessControl()
+                }
+                return $stream
+            } catch {
+                $stream.Dispose()
+                throw
+            }
+        }
+        $global:PlexusTestTokenInput = 'plx_srv_' + ('b' * 43)
+        Set-PlexusServerAgentToken -ConfigDirectory $folder
+
+        $pending = $global:PlexusTestPending
+        (Split-Path -Leaf $pending.Name) | Should -Match '^token\.bin\.[0-9a-f]{32}\.new$'
+        $pending.Length | Should -Be 0
+        $sid = [Security.Principal.SecurityIdentifier]
+        $pending.Acl.AreAccessRulesProtected | Should -BeTrue
+        $pending.Acl.GetOwner($sid).Value | Should -Be 'S-1-5-32-544'
+        $rules = $pending.Acl.GetAccessRules($true, $true, $sid)
+        $rules.Count | Should -Be 2
+        foreach ($account in 'S-1-5-18', 'S-1-5-32-544') {
+            $rule = @($rules | Where-Object { $_.IdentityReference.Value -eq $account })
+            $rule.Count | Should -Be 1
+            $rule[0].AccessControlType | Should -Be 'Allow'
+            $rule[0].FileSystemRights | Should -Be 'FullControl'
+            $rule[0].IsInherited | Should -BeFalse
+        }
+        Read-PlexusAgentToken -Path (Join-Path $folder 'token.bin') | Should -BeExactly $global:PlexusTestTokenInput
+    }
+
     Context 'Token' {
         BeforeEach {
             $Folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
@@ -1381,7 +1427,10 @@ Describe 'Windows server agent' {
             $TokenPath = Join-Path $Folder 'token.bin'
             $global:PlexusTestTokenInput = $Token
             Mock -ModuleName PlexusServerAgent Read-PlexusTokenInput { $global:PlexusTestTokenInput }
-            # The real one makes Administrators the owner, which needs an elevated session.
+            # Keep these round trips independent of permission to set the owner.
+            Mock -ModuleName PlexusServerAgent New-PlexusTokenStream {
+                [IO.File]::Open($Path, 'CreateNew', 'Write', 'None')
+            }
             Mock -ModuleName PlexusServerAgent Protect-PlexusAgentFile {}
             Mock -ModuleName PlexusServerAgent Get-PlexusFileSecurity {
                 [pscustomobject]@{ Owner = 'S-1-5-32-544'; Entries = @() }
@@ -1394,7 +1443,7 @@ Describe 'Windows server agent' {
             $stored = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($TokenPath))
             $stored | Should -Not -BeLike '*plx_srv_*'
             Read-PlexusAgentToken -Path $TokenPath | Should -BeExactly $Token
-            Test-Path -LiteralPath ($TokenPath + '.new') | Should -BeFalse
+            Test-Path -Path ($TokenPath + '.*.new') | Should -BeFalse
         }
 
         It 'is replaced whole by a rotation' {
@@ -1402,7 +1451,7 @@ Describe 'Windows server agent' {
             $global:PlexusTestTokenInput = 'plx_srv_' + ('b' * 43)
             Set-PlexusServerAgentToken -ConfigDirectory $Folder
             Read-PlexusAgentToken -Path $TokenPath | Should -BeExactly $global:PlexusTestTokenInput
-            Test-Path -LiteralPath ($TokenPath + '.new') | Should -BeFalse
+            Test-Path -Path ($TokenPath + '.*.new') | Should -BeFalse
         }
 
         It 'keeps the old token when the new one is not a server agent token' {
@@ -1418,7 +1467,7 @@ Describe 'Windows server agent' {
             Mock -ModuleName PlexusServerAgent Protect-PlexusAgentFile { throw (New-Object System.UnauthorizedAccessException) }
             { Set-PlexusServerAgentToken -ConfigDirectory $Folder } | Should -Throw
             Read-PlexusAgentToken -Path $TokenPath | Should -BeExactly $Token
-            Test-Path -LiteralPath ($TokenPath + '.new') | Should -BeFalse
+            Test-Path -Path ($TokenPath + '.*.new') | Should -BeFalse
         }
 
         It 'is not read from a file another account can read' {
