@@ -13,8 +13,40 @@ and after it is saved, and grants, changes and ends exceptions.
 (``netcontrol.design_redundancy``) or says which traffic must pass and which
 must never pass (``netcontrol.design_traffic``, judged by the path trace over
 the whole map) on the stored data, with no session to any device, and stores
-its results in one transaction; ``GET .../{id}/results`` reads them. The other kinds are not evaluated yet, and nothing runs on a
-schedule or raises an alert yet.
+its results in one transaction; ``GET .../{id}/results`` reads them. The
+other kinds are not evaluated yet.
+
+Alerts: a check has one alert, with no inventory host, that names the check
+and the devices that differ (``raise_alerts``, from the stored results:
+after **Run now** and at every look of the schedule, so a restart between
+storing and alerting, a suppression that ended and a maintenance window
+that closed are all caught up with). Its text follows the devices as they
+change, with no second notice; it is resolved when no subject fails any
+more. A device under a suppression of the check's metric or in a
+maintenance window that silences alerts is left out, and raises nothing
+alone. A subject that is not read raises nothing unless the check has
+``alert_not_read``, and one that failed when it was last read, or that no
+run finds any more (kept as *No longer reported* for ``ABSENT_DAYS``),
+keeps the alert open: missing data is not agreement.
+
+Runs: ``design_check_loop`` evaluates the checks whose interval has passed,
+one after the other, while monitoring is on, and **Run now** one of them.
+Both go through ``_claimed_run``: an evaluation holds the check's claim in
+the database and renews it while it goes on, so two servers on one database
+run a check once per interval and never together, and a second **Run now**
+is answered with the stored results. A server that stops partway stored
+nothing (the results are one transaction, and only they move
+``last_run_at``): its claim is no longer renewed and the check is run again
+by whichever server looks next. A run opens no session to a device, so it
+adds no load to one and needs no limit of its own; a reading older than the
+check accepts (a device that stopped answering its collection) is *not
+read*.
+
+History: every change of a subject's result or difference is one row of
+``design_check_history`` (``GET .../{id}/history``), written with the
+results. A subject's ``differing_since`` is kept while it is not read, so
+an outage does not move the time a device began to differ. Ended rows are
+pruned by the monitoring retention pass (``retention_days``).
 
 Gated where the router is mounted: ``monitoring``, changes
 ``monitoring.write``. A design check sends nothing to a device, so it needs
@@ -44,13 +76,18 @@ and is refused with 409 and their number until it is sent again with
 from __future__ import annotations
 
 import asyncio
+import random
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 import routes.database as db
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+import netcontrol.routes.state as state
 from netcontrol import (
     design_checks as dc,
     design_links as dl,
@@ -65,9 +102,15 @@ from netcontrol.dynamic_groups import (
     resolve_hosts,
     validate_filter,
 )
+from netcontrol.maintenance_schedule import suppression_matches
 from netcontrol.object_scope import UNRESTRICTED, ObjectScope, group_filter, refuse_scoped, request_scope, scoped
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
+from netcontrol.routes.topology_availability import deliver_alert
 from netcontrol.service_status import iso_z, parse_utc
+from netcontrol.task_supervision import supervise_task
+from netcontrol.telemetry import configure_logging, redact_value
+
+LOGGER = configure_logging("plexus.design_checks")
 
 router = APIRouter(prefix="/api/monitoring/design-checks")
 
@@ -79,6 +122,17 @@ MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES = 15, 10_080
 EXCEPTION_MAX_DAYS = 365
 EXCEPTION_KEPT_DAYS = 365
 ENDS_SOON_DAYS = 14
+# The schedule is looked at this often.
+TICK_SECONDS = 60.0
+# An evaluation renews its claim this often; one not renewed for
+# CLAIM_SECONDS (its server stopped) is another evaluation's to take.
+RENEW_SECONDS = 60.0
+CLAIM_SECONDS = 300
+# A check whose evaluation failed here is left alone this long.
+RETRY_SECONDS = 900.0
+HISTORY_MAX = 1000
+# A subject that differed and that no run finds any more is kept this long.
+ABSENT_DAYS = 7
 
 NOTHING_TO_COMPARE = "Nothing to compare: the selection holds fewer than two devices now"
 NO_DEVICE = "No device is covered now: {what} match none"
@@ -101,6 +155,8 @@ class DesignCheckBody(BaseModel):
     max_age_hours: int = Field(default=48, ge=1, le=720)
     severity: str = Field(default="warning", pattern=r"^(info|warning|critical)$")
     interval_minutes: int = Field(default=60, ge=0, le=MAX_INTERVAL_MINUTES)
+    # Devices that could not be read raise the check's alert too.
+    alert_not_read: bool = False
 
 
 class PreviewBody(BaseModel):
@@ -535,8 +591,12 @@ def _result_payload(row: dict) -> dict[str, Any]:
         "path": values.get("path") or [],
         "reply_path": values.get("reply_path") or [],
         "to_confirm": bool(row.get("to_confirm")),
+        # Since when no run finds the subject any more (kept as not read); None: it is found.
+        "absent_since": iso_z(row.get("absent_since")),
         "checked_at": iso_z(row["checked_at"]),
         "status_since": iso_z(row["status_since"]),
+        # Since when the subject differs, also through the time it was not read.
+        "differing_since": iso_z(row.get("differing_since")),
     }
 
 
@@ -716,33 +776,292 @@ async def _run_traffic(
     return await asyncio.to_thread(evaluate)
 
 
+# ── Runs ─────────────────────────────────────────────────────────────────────
+
+RUNNING = "A run of this check is under way: these are the results stored before it"
+STORED, CHANGED, DELETED = "stored", "changed", "deleted"
+
+# Kept so that shutdown does not collect a task that renews a claim.
+_tasks: set[asyncio.Future[Any]] = set()
+# Checks whose evaluation failed in this process, and when (monotonic).
+_failed: dict[int, float] = {}
+
+
+async def _evaluate(check: dict, hosts: list[dict], now: datetime) -> tuple[list[dict], bool] | None:
+    """The results of a check on the stored data and whether some were left
+    out as beyond the limit. None: its selection names something deleted."""
+    covered = await _covered(check, UNRESTRICTED, hosts)
+    if covered["deleted"]:
+        return None
+    if check["kind"] in dr.KINDS:
+        return await _run_routing(check, covered, hosts, now)
+    if check["kind"] in dn.KINDS:
+        return await _run_redundancy(check, covered, hosts, now)
+    if check["kind"] in dt.KINDS:
+        return await _run_traffic(check, covered, hosts, now)
+    return await _run_links(check, [int(host["id"]) for host in covered["first"]], hosts, now)
+
+
+async def _keeps_absent(check: dict, hosts: list[dict]) -> Callable[[list[int]], bool] | None:
+    """Which subjects that differed stay, as not read, when a run no longer
+    finds them (``db.store_design_check_results``): those whose devices are
+    all still in the inventory and, but for a traffic check (its devices are
+    those of a path, not of the selection), one of which the check still
+    covers. None, every such subject is dropped, at the first run after the
+    selection or the oldest reading accepted was changed (``last_run_at`` is
+    empty then): that run asks about other devices."""
+    if check.get("last_run_at") is None:
+        return None
+    known = {int(host["id"]) for host in hosts}
+    covered = await _covered(check, UNRESTRICTED, hosts)
+    chosen = {int(host["id"]) for name in ("first", "second") for host in covered[name] or []}
+    any_device = check["kind"] in dt.KINDS
+
+    def keep(host_ids: list[int]) -> bool:
+        devices = [host_id for host_id in host_ids if host_id > 0]
+        return all(host_id in known for host_id in devices) and (any_device or any(d in chosen for d in devices))
+
+    return keep
+
+
+# ── Alerts ───────────────────────────────────────────────────────────────────
+
+RESOLVED = "auto-resolved"
+# Not a recovery: what differed is no longer compared, or is accepted.
+RESOLVED_QUIETLY = "auto-resolved (no longer compared)"
+RESOLVED_GONE = "auto-resolved (check switched off or deleted)"
+
+
+async def raise_alerts(check_id: int | None = None) -> dict[str, int]:
+    """One alert pass, from the stored results: of every check, or of
+    ``check_id`` only. A check that is switched on has one alert
+    (``dc.alert_key``), with no inventory host:
+
+    - raised, with the check's severity, when a subject fails, or is not
+      read and the check asks for that; it names the check and the devices
+      (``dc.alert_message``). A device under a suppression of the check's
+      metric, or in a maintenance window that silences alerts, is left out,
+      and raises nothing alone;
+    - brought up to date, with no notice, when the devices change;
+    - resolved when nothing fails any more: with a recovery notice when a
+      subject was read and agrees, without one when what differed is no
+      longer compared or is accepted by an exception;
+    - left as it is while a subject that failed is not read, is no longer
+      reported or is silenced.
+
+    An open alert of a check that is switched off or gone is resolved with
+    no notice (a server that stopped between the change and the resolve).
+    Nothing is kept in memory, so a restart between storing results and
+    alerting is repaired by the next pass, and two servers that pass
+    together raise one alert (one open alert per key). One check that fails
+    does not stop the others. Returns how many alerts were ``raised``,
+    ``updated`` and ``resolved``."""
+    counts = {"raised": 0, "updated": 0, "resolved": 0}
+    if check_id is None:
+        checks = {int(check["id"]): check for check in await db.list_design_checks()}
+    else:
+        one = await db.get_design_check(int(check_id))
+        checks = {int(one["id"]): one} if one else {}
+    open_keys = set(await db.list_open_monitoring_alert_keys(None, alert_type=dc.ALERT_TYPE, include_held=True))
+    by_check: dict[int, list[dict]] = {}
+    for row in await db.list_design_check_alert_rows(check_id):
+        by_check.setdefault(int(row["check_id"]), []).append(row)
+    switched_on = {dc.alert_key(known): check for known, check in checks.items() if check["enabled"]}
+    if check_id is None:
+        for key in open_keys - set(switched_on):
+            counts["resolved"] += bool(await db.resolve_monitoring_alerts(key, RESOLVED_GONE, notify=False))
+    suppressions: list[dict] = []
+    hosts: dict[int, dict] = {}
+    if by_check:
+        suppressions = await db.get_active_alert_suppressions()
+        hosts = {int(host["id"]): host for host in await db.get_all_hosts()}
+    names = {host_id: str(host.get("hostname") or "") for host_id, host in hosts.items()}
+    for key, check in switched_on.items():
+        metric = dc.alert_metric(check["id"])
+
+        def quiet(host_id: int, metric: str = metric) -> bool:
+            group_id = (hosts.get(host_id) or {}).get("group_id")
+            return suppression_matches(suppressions, host_id, metric, group_id)
+
+        try:
+            decision = dc.alert_decision(
+                by_check.get(int(check["id"]), []), alert_not_read=bool(check.get("alert_not_read")), quiet=quiet
+            )
+            if decision["raise"]:
+                message = dc.alert_message(check["name"], decision, names)
+                value = float(len(decision["differing"]) + len(decision["unread"]))
+                if key in open_keys:
+                    counts["updated"] += bool(await db.update_open_alert_text(key, message, value))
+                    continue
+                await deliver_alert(
+                    host_id=None,
+                    name=check["name"],
+                    alert_type=dc.ALERT_TYPE,
+                    metric=metric,
+                    message=message,
+                    severity=check["severity"],
+                    dedup_key=key,
+                    value=value,
+                    hold_acknowledged=True,
+                    subject_kind=dc.ALERT_SUBJECT_KIND,
+                    subject_ref=str(check["id"]),
+                    subject_name=check["name"],
+                )
+                counts["raised"] += 1
+            elif key in open_keys and not decision["hold"]:
+                if decision["agree"]:
+                    closed = await db.resolve_monitoring_alerts(key, RESOLVED)
+                else:
+                    closed = await db.resolve_monitoring_alerts(key, RESOLVED_QUIETLY, notify=False)
+                counts["resolved"] += bool(closed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one check never stops the others
+            LOGGER.warning("design check %s: alert pass failed: %s", check["id"], redact_value(type(exc).__name__))
+    return counts
+
+
+async def _alerts_after_run(check_id: int) -> None:
+    """The alert pass of one check after its results were stored. A failure
+    is logged, never the run's: the schedule's next look passes again."""
+    try:
+        await raise_alerts(check_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - the results are stored; the next pass alerts
+        LOGGER.warning("design check %s: alert pass failed: %s", check_id, redact_value(type(exc).__name__))
+
+
+async def _renew(check_id: int, claim: str) -> None:
+    """Say every ``RENEW_SECONDS`` that the evaluation still goes on."""
+    while True:
+        await asyncio.sleep(RENEW_SECONDS)
+        try:
+            await db.renew_design_check_claim(check_id, claim, datetime.now(UTC))
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - tried again at the next turn
+            LOGGER.warning("design check %s: claim not renewed: %s", check_id, redact_value(type(exc).__name__))
+
+
+async def _claimed_run(check: dict, claim: str) -> tuple[str, list[dict], bool]:
+    """Evaluate a check whose ``claim`` the caller took, store its results
+    and give the claim up, also when the evaluation fails. Returns
+    ``STORED``, ``CHANGED`` (the check was changed, switched off or deleted
+    meanwhile: nothing stored) or ``DELETED`` (its selection names something
+    deleted: nothing evaluated), with the results and whether some were left
+    out."""
+    renewal = supervise_task(
+        asyncio.ensure_future(_renew(check["id"], claim)), f"design check {check['id']} claim", group=_tasks
+    )
+    try:
+        now = datetime.now(UTC)
+        hosts = await db.get_all_hosts()
+        evaluated = await _evaluate(check, hosts, now)
+        if evaluated is None:
+            return DELETED, [], False
+        results, cut = evaluated
+        stored = await db.store_design_check_results(
+            check["id"],
+            results,
+            revision=check["revision"],
+            now=now,
+            keep_absent=await _keeps_absent(check, hosts),
+            forget_before=now - timedelta(days=ABSENT_DAYS),
+        )
+        if stored is None:
+            return CHANGED, results, cut
+        return STORED, results, cut
+    finally:
+        renewal.cancel()
+        await db.release_design_check_claim(check["id"], claim)
+
+
+def _stale_before(now: datetime) -> datetime:
+    return now - timedelta(seconds=CLAIM_SECONDS)
+
+
+async def run_due_checks() -> list[int]:
+    """One pass of the schedule: claim the checks whose interval has passed,
+    one at a time, and evaluate each on the stored data. Returns the ids of
+    those whose results were stored. A check another server holds is left to
+    it; one that fails is logged, left alone for ``RETRY_SECONDS`` here and
+    does not stop the others; one whose selection names something deleted
+    keeps its results and is looked at again after its interval."""
+    started = time.monotonic()
+    for known in [check_id for check_id, at in _failed.items() if started - at >= RETRY_SECONDS]:
+        del _failed[known]
+    stored: list[int] = []
+    handled: set[int] = set()
+    while True:
+        now, claim = datetime.now(UTC), uuid4().hex
+        due = await db.claim_due_design_checks(
+            now,
+            claim=claim,
+            stale_before=_stale_before(now),
+            kinds=EVALUATED,
+            exclude_ids=handled | set(_failed),
+            limit=1,
+        )
+        if not due:
+            return stored
+        check = due[0]
+        handled.add(int(check["id"]))
+        try:
+            outcome, _results_of, _cut = await _claimed_run(check, claim)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one check never stops the others
+            _failed[int(check["id"])] = time.monotonic()
+            LOGGER.warning("design check %s: scheduled run failed: %s", check["id"], redact_value(type(exc).__name__))
+            continue
+        if outcome == STORED:
+            stored.append(int(check["id"]))
+        elif outcome == DELETED:
+            await db.skip_design_check_run(check["id"], revision=check["revision"], now=now)
+
+
+async def design_check_loop() -> None:
+    """Background loop: evaluate the due design checks while monitoring is enabled."""
+    while True:
+        try:
+            await asyncio.sleep(TICK_SECONDS + random.uniform(0, 1))  # nosec B311 - spreads the servers, no secret
+            if state.MONITORING_CONFIG.get("enabled"):
+                await run_due_checks()
+                # Also for the checks not due: a suppression or a window may have ended.
+                await raise_alerts()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the loop never dies
+            LOGGER.warning("design check scheduler failure: %s", redact_value(type(exc).__name__))
+            await asyncio.sleep(30)
+
+
 @router.post("/{check_id}/run")
 @scoped("refused")
 async def run_check(check_id: int, request: Request) -> dict:
     """Evaluate the check now on the stored data and store its results. It
     collects nothing: every value is as old as its ``read_at``. A check
-    changed while it was evaluated stores nothing and answers 409."""
+    changed while it was evaluated stores nothing and answers 409. While
+    another run of the check is under way, here or on another server, this
+    one evaluates nothing and answers the stored results with ``running``."""
     await refuse_scoped(request)
     check = await _found(check_id)
     if check["kind"] not in EVALUATED:
         raise HTTPException(409, NOT_EVALUATED)
     if not check["enabled"]:
         raise HTTPException(409, SWITCHED_OFF)
-    hosts = await db.get_all_hosts()
-    covered = await _covered(check, UNRESTRICTED, hosts)
-    if covered["deleted"]:
+    now, claim = datetime.now(UTC), uuid4().hex
+    if not await db.claim_design_check(check_id, claim=claim, now=now, stale_before=_stale_before(now)):
+        shown = await _results(await _found(check_id), request)
+        return {**shown, "cut_short": False, "running": True, "warnings": [RUNNING]}
+    outcome, results, cut = await _claimed_run(check, claim)
+    if outcome == DELETED:
         raise HTTPException(409, SELECTION_DELETED)
-    now = datetime.now(UTC)
-    if check["kind"] in dr.KINDS:
-        results, cut = await _run_routing(check, covered, hosts, now)
-    elif check["kind"] in dn.KINDS:
-        results, cut = await _run_redundancy(check, covered, hosts, now)
-    elif check["kind"] in dt.KINDS:
-        results, cut = await _run_traffic(check, covered, hosts, now)
-    else:
-        results, cut = await _run_links(check, [int(host["id"]) for host in covered["first"]], hosts, now)
-    if await db.store_design_check_results(check["id"], results, revision=check["revision"], now=now) is None:
+    if outcome == CHANGED:
         raise await _conflict(check_id, request)
+    _failed.pop(int(check_id), None)
+    await _alerts_after_run(int(check_id))
     await _audit(
         "monitoring",
         "design_check.run",
@@ -761,7 +1080,83 @@ async def run_check(check_id: int, request: Request) -> dict:
         else NO_LINK
     )
     warnings = [] if results else [nothing]
-    return {**shown, "cut_short": cut, "warnings": warnings}
+    return {**shown, "cut_short": cut, "running": False, "warnings": warnings}
+
+
+# ── History ──────────────────────────────────────────────────────────────────
+
+_DIFFERS = (dl.FAIL, dl.EXCEPTED)
+
+
+def _history_payload(row: dict) -> dict[str, Any]:
+    return {
+        "subject_key": row["subject_key"],
+        "subject_kind": row["subject_kind"],
+        "host_ids": row["host_ids"],
+        "result": row["result"],
+        "summary": row["summary"],
+        "difference_key": row["difference_key"],
+        "began_at": iso_z(row["began_at"]),
+        # None: the subject still has this result.
+        "ended_at": iso_z(row.get("ended_at")),
+        "differing_since": iso_z(row.get("differing_since")),
+    }
+
+
+def differing_devices(results: list[dict], names: dict[int, str]) -> list[dict[str, Any]]:
+    """Per device, since when it differs: the earliest ``differing_since``
+    of the stored results that involve it and differ, or differed when they
+    were last read (``not_read`` is True when none of them can be read
+    now). ``results`` as ``_result_payload`` gives them; the device that
+    began to differ first comes first."""
+    devices: dict[int, dict[str, Any]] = {}
+    for row in results:
+        since = row.get("differing_since")
+        if not since:
+            continue
+        for host_id in row["host_ids"]:
+            device = devices.setdefault(
+                int(host_id),
+                {"host_id": int(host_id), "device": names.get(int(host_id), ""), "since": since, "subjects": 0},
+            )
+            device["since"] = min(device["since"], since)
+            device["subjects"] += 1
+            device["not_read"] = device.get("not_read", True) and row["result"] not in _DIFFERS
+    return sorted(devices.values(), key=lambda device: (device["since"], device["host_id"]))
+
+
+@router.get("/{check_id}/history")
+@scoped("list")
+async def list_history(
+    check_id: int,
+    request: Request,
+    host_id: int | None = Query(None, ge=1),
+    limit: int = Query(200, ge=1, le=HISTORY_MAX),
+) -> dict:
+    """What each subject's result was and when: one row per stretch of time
+    a subject held one result with one difference, the newest first
+    (``host_id``: the subjects that involve that device), and ``devices``:
+    since when each device differs now. A caller limited to some inventory
+    groups gets only the rows and devices of subjects whose devices are all
+    theirs to read."""
+    check = await _found(check_id)
+    group_ids = (await group_filter(request)).get("group_ids")
+    rows = await db.list_design_check_history(check["id"], group_ids=group_ids, host_id=host_id, limit=limit)
+    results = [_result_payload(row) for row in await db.list_design_check_results(check["id"], group_ids=group_ids)]
+    if host_id is not None:
+        results = [row for row in results if host_id in row["host_ids"]]
+    involved = {int(i) for row in results if row["differing_since"] for i in row["host_ids"]}
+    names = {
+        int(host["id"]): str(host.get("hostname") or "")
+        for host in (await db.get_all_hosts() if involved else [])
+        if int(host["id"]) in involved
+    }
+    return {
+        "id": check["id"],
+        "last_run_at": iso_z(check.get("last_run_at")),
+        "devices": differing_devices(results, names),
+        "history": [_history_payload(row) for row in rows],
+    }
 
 
 # ── Exceptions ───────────────────────────────────────────────────────────────

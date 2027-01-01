@@ -94,6 +94,8 @@ Tables:
     single_point_runs      - runs of the single point of failure check, with their list (migration 0268)
     single_point_states    - what that check last decided for each device, link and circuit, its open
                              alert and who accepted it as known (migration 0269)
+    design_check_history   - each stretch of time a design check's subject held one result
+    design_check_suggestions - the suggested design checks someone accepted or rejected (migration 0285)
     design_checks          - checks that compare several devices, with design_check_results (the newest
                              result per subject) and design_check_exceptions (a failure accepted
                              until a date; migration 0273)
@@ -2287,6 +2289,13 @@ CREATE TABLE IF NOT EXISTS design_checks (
     -- it was read at, and a run that started before one stores nothing.
     revision        INTEGER NOT NULL DEFAULT 1,
     last_run_at     TIMESTAMPTZ,
+    -- 0283: the evaluation under way: who holds it and since when (renewed
+    -- while it goes on). '' and NULL: none. One that stopped being renewed
+    -- is another server's to take.
+    run_claim       TEXT    NOT NULL DEFAULT '',
+    run_claimed_at  TIMESTAMPTZ,
+    -- 0284: 1: devices that could not be read raise the check's alert too.
+    alert_not_read  INTEGER NOT NULL DEFAULT 0,
     created_by      TEXT    NOT NULL DEFAULT '',
     updated_by      TEXT    NOT NULL DEFAULT '',
     created_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
@@ -2307,8 +2316,36 @@ CREATE TABLE IF NOT EXISTS design_check_results (
     checked_at      TIMESTAMPTZ NOT NULL,
     status_since    TIMESTAMPTZ NOT NULL,
     absent_since    TIMESTAMPTZ,
+    -- 0283: since when the subject differs (fail or excepted). Kept while
+    -- it is not read, so an outage does not move it; NULL once it passes.
+    differing_since TIMESTAMPTZ,
+    -- 0284: the result when the subject was last read (pass, fail or
+    -- excepted), kept while it is not read; '' when it never was read.
+    last_read       TEXT    NOT NULL DEFAULT '',
     PRIMARY KEY (check_id, subject_key)
 );
+
+-- 0283: the history of a check's results: one row per stretch of time a
+-- subject held one result with one difference. ended_at is NULL for the
+-- stretch that still holds (one per check and subject). Ended stretches are
+-- pruned by the monitoring retention pass.
+CREATE TABLE IF NOT EXISTS design_check_history (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    check_id        INTEGER NOT NULL REFERENCES design_checks(id) ON DELETE CASCADE,
+    subject_key     TEXT    NOT NULL,
+    subject_kind    TEXT    NOT NULL DEFAULT '',
+    host_ids_json   TEXT    NOT NULL DEFAULT '[]',
+    result          TEXT    NOT NULL,
+    difference_key  TEXT    NOT NULL DEFAULT '',
+    summary         TEXT    NOT NULL DEFAULT '',
+    began_at        TIMESTAMPTZ NOT NULL,
+    differing_since TIMESTAMPTZ,
+    ended_at        TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_design_check_history_open
+    ON design_check_history (check_id, subject_key) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_design_check_history_check ON design_check_history (check_id, began_at);
+CREATE INDEX IF NOT EXISTS idx_design_check_history_ended ON design_check_history (ended_at);
 
 -- A failure accepted until ends_at. ended_at is set when it is ended early
 -- or found to have run out; one open exception per subject and difference.
@@ -2327,6 +2364,21 @@ CREATE TABLE IF NOT EXISTS design_check_exceptions (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_design_check_exceptions_open
     ON design_check_exceptions (check_id, subject_key, difference_key) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_design_check_exceptions_check ON design_check_exceptions (check_id, ends_at);
+
+-- 0285: the suggested design checks someone decided on, by the key of what
+-- each asks of which devices (netcontrol/design_suggestions.py): 'rejected',
+-- so that it is not offered again, or 'accepted', with the check it became.
+CREATE TABLE IF NOT EXISTS design_check_suggestions (
+    suggestion_key  TEXT    PRIMARY KEY,
+    decision        TEXT    NOT NULL,
+    check_id        INTEGER REFERENCES design_checks(id) ON DELETE CASCADE,
+    name            TEXT    NOT NULL DEFAULT '',
+    kind            TEXT    NOT NULL DEFAULT '',
+    question_json   TEXT    NOT NULL DEFAULT '{}',
+    decided_by      TEXT    NOT NULL DEFAULT '',
+    decided_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_design_check_suggestions_check ON design_check_suggestions (check_id);
 
 -- 0221: endpoint tracking: every MAC address ever seen per place, the watch
 -- list, the new-address rules and the last use of each switch port

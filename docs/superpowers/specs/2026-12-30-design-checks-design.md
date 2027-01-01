@@ -7,8 +7,11 @@ grants, changes and ends exceptions; and running by hand the kinds that
 compare the two ends of a link, the kinds that say what routing should
 look like, the kinds that say what redundancy should look like and the kinds
 that say which traffic must pass and which must never pass, with their
-results (see "Built so far", "Routing", "Redundancy" and "Traffic").
-Not built: the schedule, alerts, the confirmation round, and the evaluation
+results (see "Built so far", "Routing", "Redundancy" and "Traffic"); the
+schedule with its claim, the history of results, the alert of a failed
+check (see "The alert" under "Built so far"), and the checks suggested from
+the network as it is read now (see "Suggestions").
+Not built: the confirmation round, and the evaluation
 of `link_subnet`, `gateway_group` and `same_value`. The decisions
 below were made by the assistant from the code as it stands and have not
 been reviewed by the owner. "Today" marks what the code does now;
@@ -22,8 +25,10 @@ links, the readings and the comparison of two link ends),
 `netcontrol/design_redundancy.py` (pure: the redundancy kinds, see
 "Redundancy"), `netcontrol/design_traffic.py` (pure: the traffic kinds, see
 "Traffic"),
-`netcontrol/routes/design_checks.py`, `routes/db/design_checks.py`,
-migrations 0273, 0274 and 0282. Where the build settles something this document
+`netcontrol/design_suggestions.py` (pure: what is suggested, see
+"Suggestions"), `netcontrol/routes/design_checks.py`,
+`netcontrol/routes/design_suggestions.py`, `routes/db/design_checks.py`,
+migrations 0273, 0274, 0282, 0283, 0284 and 0285. Where the build settles something this document
 left open:
 
 - **Link ends are compared by a run by hand.** `POST .../{id}/run`
@@ -51,14 +56,85 @@ left open:
 - **A port with two stored rows** (one by SNMP, one by SSH, spelled
   differently) gives each value from the newest row that holds it.
 - **Left for the next steps:** a run stores no *to be confirmed* mark, so
-  the confirmation round is still to come with the alerts; a link that
-  left the neighbor table loses its result at the next run instead of
-  being kept 7 days as *No longer reported*; two runs of one check at once
-  both evaluate and write one after the other, the same results; with
+  the confirmation round is still to come: a failure alerts at the run
+  that finds it; a subject that passed or was never read and is no longer
+  reported loses its result at the next run (one that differed is kept,
+  see "The alert"); with
   **Also require the VLAN to be defined**, the age of the VLAN table is
   not judged. The network audit report still has its own comparison of
   speed, duplex and trunk VLANs (`netcontrol/routes/audit.py`): moving it
   onto `netcontrol/design_links.py` is not done.
+- **The schedule.** `design_check_loop` looks every minute, while
+  monitoring is on, for the checks whose `interval_minutes` have passed
+  since `last_run_at`, and evaluates them one after the other on the stored
+  data. A run opens no session to a device: it adds no load to one, so the
+  limits of the collections are the only ones that apply, and a reading is
+  used as long as it is not older than **Oldest reading accepted**. A
+  device that stopped answering its collection has a reading that grows
+  old: its subjects become *not read*.
+- **One evaluation of a check at a time.** An evaluation, scheduled or by
+  hand, first takes the check's claim (`run_claim`, `run_claimed_at`,
+  migration 0283) in one statement with the due test, and renews it every
+  minute while it goes on. Two servers on one database therefore run a
+  check once per interval and never together; **Run now** during a run
+  answers the stored results with `running` and a warning. A claim not
+  renewed for 5 minutes (its server stopped) is anyone's to take. Only
+  stored results move `last_run_at`, so a server that stops partway leaves
+  the check due and no half result. An evaluation that fails stores
+  nothing, gives the claim up and is tried again by that server after 15
+  minutes. A scheduled check whose selection names something deleted
+  keeps its results and is looked at again after its interval.
+- **The history.** `design_check_history` (migration 0283) holds one row
+  per stretch of time a subject held one result with one difference,
+  written in the transaction that stores the results; `GET
+  .../{id}/history` lists them, the newest first, for one device with
+  `host_id`. A result also holds `differing_since`: since when its subject
+  differs (*fail* or *excepted*). It is kept while the subject is *not
+  read* and cleared by a pass, so an outage of a collection does not move
+  the time a device began to differ; the history answer lists that time
+  per device (`devices`). A limited user gets only the rows and devices
+  of subjects whose devices are all theirs to read. Switching a check off
+  or changing what it asks ends its open stretches; the rows stay. Ended
+  stretches are deleted by the monitoring retention pass once they ended
+  longer ago than `retention_days` (default 30); the stretch a subject is
+  in now is kept, and the history goes with its check.
+- **The alert.** A check has **one** alert, not one per subject as first
+  proposed: metric `design_check_<id>`, dedup key `design_check:<id>`,
+  subject kind `design_check`, no inventory host, the check's severity. Its
+  text names the check and the devices of the subjects that fail ("Design
+  check "Core trunks" failed on 3 devices: ..."; ten names, the others
+  counted). `raise_alerts` decides it from the stored results after **Run
+  now** and at every look of the schedule, so a restart between storing and
+  alerting is repaired, and the end of a suppression or of a maintenance
+  window is caught up with without a run. Nothing about it is kept in
+  memory; one open alert per key makes two servers raise one.
+  - *Updated:* when the devices change, the open alert's text and count
+    follow, with no notice.
+  - *Resolved:* when no subject fails any more. With the recovery notice
+    when a subject was read and passes; with none when what differed is
+    accepted by an exception, is no longer compared (the selection
+    changed, the device was deleted) or was forgotten. Switching off,
+    changing the question and deleting resolve with none, as before; an
+    alert such a change left open is resolved by the next pass.
+  - *Suppressions and maintenance windows:* a subject one of whose devices
+    is under a suppression of the check's metric (its own, its group's or a
+    global one) or in a window that silences alerts is left out of the
+    alert and raises none alone. While the alert is open such a subject
+    does not resolve it: it still differs.
+  - *Acknowledged:* held until the check agrees; not raised again.
+  - *An exception* takes effect at the next run, which stores the result
+    as *excepted*.
+  - *Missing data:* a subject that is *not read* raises nothing, unless the
+    check has `alert_not_read` (**Also alert on missing data**, off by
+    default; changing it keeps results and exceptions): then its devices
+    are named after "Not read:". A result keeps in `last_read` what it was
+    when last read; one that failed and is not read now keeps the alert
+    open. A subject that differed when last read and that a run no longer
+    finds is kept as *not read*, "No longer reported", with `absent_since`,
+    while its devices are all in the inventory and the check still covers
+    one of them (a traffic check: while they are in the inventory), and
+    dropped after 7 days or at the first run after the selection or the
+    oldest reading accepted was changed.
 - **Routes.** As under "Where it lives", with `GET .../{id}`, `GET .../{id}/devices` (the devices
   covered now) and `POST .../{id}/copy` (a copy, switched off, without
   results or exceptions). An exception is changed and ended at
@@ -80,7 +156,7 @@ left open:
   hold answers 409 with their number, and is made when sent again with
   `end_exceptions`. The answer says how many were ended.
 - **Switching a check off or on** drops its results and resolves its
-  alerts; its exceptions stay.
+  alert; its exceptions stay.
 - **A changed selection** makes the check due at once; the run drops the
   subjects no longer covered.
 - **A limited user sees an exception** only when a stored result of its
@@ -413,8 +489,9 @@ must be chosen in so many words.
 
 ## Results
 
-One row per check and subject holds the newest result; alerts are the
-history, as for running state checks.
+One row per check and subject holds the newest result. Proposed: alerts
+are the history, as for running state checks. Today: a history of results
+is kept as well ("Built so far").
 
 | Result | Meaning | Alert |
 |---|---|---|
@@ -523,6 +600,72 @@ The network audit report has overrides with an expiry of its own
 (`netcontrol/routes/audit.py`). They are per rule and device and are not
 reused: an exception here is per subject and difference.
 
+## Suggestions
+
+Built. Plexus proposes checks from what the network shows now, so that a
+person starts from the patterns already there instead of an empty form.
+`GET /api/monitoring/design-suggestions` works them out anew at every call
+from the stored data, with no session to any device and nothing kept
+between calls.
+
+- **The sets.** Devices are taken as already sorted into sets: each device
+  role and each inventory group (its own devices, without sub-groups) that
+  holds a device, at most 40, the largest first. Two sets of the same
+  devices are one. A suggestion names a set by the selection that covers it,
+  so it follows the set as a check does. No set is invented from names.
+- **The majority decides.** A suggestion never holds an expected value for
+  one device, and no number is typed: a set is asked for what more than half
+  of its devices already do, so the devices that do not are shown at once.
+
+| Family | Suggested when | The check |
+|---|---|---|
+| Roots | The devices of a set are the spanning tree root of more than half of the VLANs whose root is an inventory device | `root_in_set`: that set as the intended roots, read from every device |
+| Pairs | More than half of the devices of a set report a partner; and always, for the pairs the check finds itself | `pair_health` on that set; `pair_alike` on every device |
+| Link settings | Always, for each kind that compares two link ends and is evaluated | The kind, on every device |
+| Neighbors | More than half of the devices of a set (of two or more) have links to at least N devices of a set, or hold settled OSPF neighbors or BGP sessions with N of them | `linked_to` or `routing_neighbors` with that N, the largest more than half reach |
+
+- **Only what holds somewhere is offered.** Every proposal is evaluated as
+  the check it would be, by the evaluation a saved check runs through, with
+  48 hours as the oldest reading accepted. One with no subject that passes
+  is dropped: nothing shows the network is meant to be so. At most 60 are
+  evaluated in one call; more is said (`truncated`), never cut silently.
+- **Where the network disagrees with itself.** Each suggestion holds how
+  many subjects pass, fail and were not read, a sentence that says so, and
+  the first 20 failing subjects with their devices and what differs
+  (`differs`; `consistent` is false, and the list counts such suggestions
+  as `inconsistent`). A difference is shown, not judged: the person decides
+  whether the majority or the odd device is the design.
+- **Nothing is active until accepted.** A suggestion is not a check: it is
+  not stored, not run on the schedule and raises no alert. `POST .../accept`
+  with the keys of one or several suggestions creates their checks in one
+  transaction, every one or none, as ordinary checks (switched on, warning,
+  every 60 minutes) named after the suggestion; they are changed and deleted
+  like any other. A check accepted while subjects differ fails at its first
+  run, as it would have if typed by hand.
+- **The key.** A suggestion is named by a hash of its kind, settings and
+  selections, with the counted number (`min_links`, `min_neighbors`) left
+  out. A suggestion whose key a saved check already has, however it was
+  made, is not offered.
+- **Rejected.** `POST .../reject` records the keys sent in
+  `design_check_suggestions`; a rejected suggestion is not offered again,
+  also when the counted number changes, until `DELETE .../rejected/{key}`.
+  `GET .../rejected` lists them with who rejected each. The rows are few
+  and are kept until then.
+- **Two users.** The key is the primary key of the decisions, so two users
+  accepting one suggestion create one check and the second is answered
+  that it was decided meanwhile; the same for one accepting and one
+  rejecting. A key that is no longer suggested when it is sent (the network
+  changed) is answered as skipped with the reason and creates nothing. The
+  decision of an accepted suggestion goes with its check, so deleting the
+  check lets the suggestion be offered again.
+- **Who may.** Reading needs `monitoring`, accepting and rejecting
+  **Modify** on it. A user limited to some inventory groups is refused on
+  every route: a suggestion is worked out over every device.
+- **Not suggested:** the traffic kinds, paths and default routes (they need
+  a network or a zone a person names), `gateway_active` (which device is
+  meant to be active is an intention the state does not show), and sets by
+  tag, site or platform.
+
 ## Staying apart from the features beside it
 
 | Feature | Its question | What a design check never does |
@@ -551,8 +694,9 @@ readers of collected data and the dynamic group resolver, and nothing from
   and says so.
 - **Schedule:** every N minutes (default 60, at least 15, 0 for only by
   hand). Evaluating more often than the data is collected gives nothing new.
-- **Alerts:** one per check and subject, metric `design_check_<id>`, dedup
-  key `design_check:<id>:<subject key>`, with the check's severity. An
+- **Alerts:** proposed: one per check and subject, metric
+  `design_check_<id>`, dedup key `design_check:<id>:<subject key>`, with
+  the check's severity. Today: one per check ("The alert"). An
   alert about a link or a pair is attached to the device with the lower id
   and names the others; an alert about a set has the subject kind
   `design_check` and no device, as a single point alert has its own subject
@@ -561,7 +705,9 @@ readers of collected data and the dynamic group resolver, and nothing from
 - **API:** `GET/POST /api/monitoring/design-checks`,
   `PUT/DELETE /api/monitoring/design-checks/{id}`, `GET .../{id}/results`,
   `POST .../{id}/run`, `POST .../preview` (a selection and kind not yet
-  saved), and `GET/POST/PUT/DELETE .../{id}/exceptions`.
+  saved), and `GET/POST/PUT/DELETE .../{id}/exceptions`; the suggestions
+  are `GET /api/monitoring/design-suggestions`, `POST .../accept`,
+  `POST .../reject`, `GET .../rejected` and `DELETE .../rejected/{key}`.
 - **Code:** `netcontrol/design_checks.py` (pure: subjects, comparison,
   verdict), `netcontrol/routes/design_checks.py` (API, loop),
   `routes/db/design_checks.py`.
@@ -635,7 +781,8 @@ readers of collected data and the dynamic group resolver, and nothing from
   inventory hosts.
 - Links from cabling records (`cables`): only links the devices report.
 - Fixing what a check finds.
-- A history of results other than the alerts.
+- A history of results other than the alerts (built since: "Built so
+  far").
 - Design checks over MCP, GraphQL or ChatOps.
 
 ## Steps

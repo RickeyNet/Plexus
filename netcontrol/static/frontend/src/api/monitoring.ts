@@ -1147,6 +1147,7 @@ export type AlertSubjectKind =
   | 'saved_path'
   | 'endpoint'
   | 'single_point'
+  | 'design_check'
   | 'source';
 
 export interface MonitoringAlertsPage {
