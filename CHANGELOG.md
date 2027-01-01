@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Escape now cancels **Pick in Drawing** from anywhere in the [workflow editor](docs/jobs.md#the-workflow-editor). Before, pressing it in **Workflow name** could close the editor or ask you to discard changes.
 - Fixed: [Workflow steps](docs/workflows.md) that target failed devices now skip a successful device even when it shares a hostname with one that failed in the same Ansible job.
 - Jobs: [Approvals](docs/jobs.md#approvals) now lists waiting workflow steps alongside jobs. Review the note, deadline and what follows each choice, then approve or deny the step without opening the run.
 - Fixed: The [workflow run list](docs/workflows.md) now counts only runs you can see toward its limit. Before, newer runs you could not see could leave the list short or empty.

@@ -1,4 +1,4 @@
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useId, useState } from 'react';
 
 import { useIsAdmin } from '@/api/auth';
 import { CustomDataError } from '@/api/customData';
@@ -195,14 +195,6 @@ function WorkflowForm({
     setLinkNotice(null);
   }
 
-  function cancelPicking(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key !== 'Escape' || !picking) return;
-    // Escape ends the link being drawn, not the whole editor.
-    e.preventDefault();
-    e.stopPropagation();
-    setPicking(null);
-  }
-
   async function close() {
     if (busy) return;
     if (dirty && !readOnly && !(await confirm({
@@ -326,6 +318,7 @@ function WorkflowForm({
     <Modal
       isOpen
       onClose={() => void close()}
+      onEscape={picking ? () => setPicking(null) : undefined}
       title={TITLES[mode]}
       size="large"
       footer={readOnly ? (
@@ -418,8 +411,7 @@ function WorkflowForm({
             In the drawing, choose the step that follows {pickingFrom?.name.trim() || 'this step'} {LINK_ON_LABELS[picking.on]}. Escape cancels.
           </Callout>
         )}
-        {/* The wrapper only catches Escape from the controls inside it. */}
-        <div onKeyDown={cancelPicking} style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <div style={{ flex: '3 1 20rem', minWidth: 0 }}>
             <WorkflowCanvas
               draft={draft}
