@@ -81,8 +81,15 @@ async def test_a_new_database_has_interface_ts_partitioned_by_day():
     names = {p["name"] for p in await db_module.list_interface_ts_partitions()}
     today = datetime.now(UTC).date()
     assert db_module.INTERFACE_TS_DEFAULT_PARTITION in names
-    for offset in (-34, 0, 3):
-        assert db_module.interface_ts_partition_name(today + timedelta(days=offset)) in names
+    # The test database is made when the test session starts, which may be
+    # the UTC day before this test runs: its partitions count from that day.
+    made_on = [
+        day
+        for day in (today, today - timedelta(days=1))
+        if all(db_module.interface_ts_partition_name(day + timedelta(days=offset)) in names for offset in (-34, 0, 3))
+    ]
+    assert made_on, sorted(names)
+    assert db_module.interface_ts_partition_name(today) in names
     indexes = {
         r["indexname"] for r in await pg_raw.fetch("SELECT indexname FROM pg_indexes WHERE tablename = 'interface_ts'")
     }
@@ -114,6 +121,10 @@ async def test_retention_drops_whole_days_and_deletes_only_the_rest():
     host = await _host()
     now = datetime.now(UTC)
     old_day = (now - timedelta(days=40)).date()
+    # A test database made on the UTC day before this test runs has a day
+    # partition that is past the retention already: it goes first, so that
+    # the cleanup below has the one of ``old_day`` to drop and no other.
+    await db_module.drop_old_interface_ts_partitions(interface_history.detail_retention_days(), now=now)
     assert await db_module.ensure_interface_ts_partitions(old_day, old_day) == 1
     await _sample(host, datetime(old_day.year, old_day.month, old_day.day, 6, tzinfo=UTC), 1.0)
     await _sample(host, now - timedelta(days=60), 2.0)  # older than every day partition: default
