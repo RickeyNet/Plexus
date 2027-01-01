@@ -22,7 +22,9 @@ pipeline's, for every provider that reports device entities: Meraki, Cato,
 FMC, Panorama, Appgate, OPNsense, AWS, Azure and GCP alike) and `off`
 (inventory only: no poll, no availability, no alert). The source import links
 the hosts it adds to their source device; older hosts are linked best effort
-by address or name. Devices of AWS, Azure and GCP accounts are not offered by
+by address or name. In **Map Sources > Import devices**, selecting an existing
+Cato Socket monitored from its source switches that host to `full` in its
+current group. Devices of AWS, Azure and GCP accounts are not offered by
 **Import devices** today, so their hosts get the link from that best-effort
 match only.
 

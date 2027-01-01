@@ -546,8 +546,9 @@ own (`netcontrol/monitoring_mode.py`, migration 0167):
   set to `full` when its effective mode is `source`, its own or its group's;
   `off` and `ping` are kept. The result's `updated` entries carry the
   `monitoring_mode` it has now and, when switched, `previous_monitoring_mode`.
-  **Import devices** in the app does not let you select a device already in
-  the inventory: switch such a Socket to `full` there. With an SNMP profile,
+  Under **Map Sources**, choose **Import devices** on the Cato account and
+  select the Sockets to switch to **Full**. They stay in their current groups
+  and are left unchecked by **Select all new**. With an SNMP profile,
   the device page shows [Socket status and WAN warnings](cato-topology.md#polling-sockets-over-snmp).
   Hosts imported
   before links existed are linked best effort to a device of the stored

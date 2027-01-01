@@ -737,16 +737,17 @@ Import the Sockets with **Import devices** after the account is added (see
 imported automatically. The **SNMP profile** choice of that step (for the
 group the Sockets go into) is what makes the poller read them over SNMP.
 
-A Socket already in the inventory that an import includes gets the Cato Socket
-device type. If it is in mode `source`, its own or its group's (a Socket
-imported before Sockets were polled), it is set to **Full** and the import
-result names it. **Off** and **Ping only** are kept. **Import devices** does
-not let you select a device that is already in the inventory, so switch an
-earlier imported Socket to **Full** in the inventory; the automatic switch
-applies to an import request that names it
-(`POST /api/sources/{org_ref}/import-devices`). An SNMP profile chosen in
-that request goes to the request's group, so check the profile of a Socket
-that sits in another group.
+For Sockets imported before Plexus could poll them, open **Map Sources** and
+choose **Import devices** on the Cato account. Choose **Select none** to leave
+out new devices, tick the Sockets you want to switch and click **Import**.
+Only Sockets monitored **From topology source** (set on the host or inherited
+from its group) can be selected again. **Select all new** leaves them out.
+
+The result names the Sockets switched to **Full**. Each keeps its address
+and group and gets the Cato Socket device type. Check that its group has an
+SNMP profile. When you import only existing Sockets, Plexus does not create
+a group or assign a profile. When you also add new devices, the profile
+choice applies to the group you select for those devices.
 
 **Requirements (set by Cato):**
 
