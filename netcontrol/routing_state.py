@@ -1178,6 +1178,8 @@ def _parse_gateway(device_type: str | None, profile: str, commands: list[str], o
     groups: list[dict[str, Any]] = []
     if profile == "ios":
         for protocol, command in (("hsrp", _IOS_HSRP), ("vrrp", _IOS_VRRP)):
+            if _refused(outputs, command):
+                return _unknown(REFUSED.format(command=command))
             found = _groups_detail(protocol, _text(outputs, command))
             if found is None:
                 return _unknown(NOT_RECOGNISED.format(command=command))
@@ -1208,6 +1210,10 @@ def _parse_port_channel(device_type: str | None, profile: str, commands: list[st
 
 
 def _parse_spanning_tree(device_type: str | None, commands: list[str], outputs: Outputs) -> Record:
+    required = (_IOS_STP_DETAIL, _IOS_STP_INCONSISTENT)
+    for command in required:
+        if _refused(outputs, command):
+            return _unknown(REFUSED.format(command=command))
     detail = _stp_detail(_text(outputs, _IOS_STP_DETAIL))
     if detail is None:
         return _unknown(NOT_RECOGNISED.format(command=_IOS_STP_DETAIL))
@@ -1219,7 +1225,7 @@ def _parse_spanning_tree(device_type: str | None, commands: list[str], outputs: 
         return _unknown(NOT_RECOGNISED.format(command=_IOS_STP_INCONSISTENT))
     # None: the platform has no table of err-disabled ports to read.
     err_disabled: dict[str, str] | None = None
-    extra = [command for command in commands if command not in (_IOS_STP_DETAIL, _IOS_STP_INCONSISTENT)]
+    extra = [command for command in commands if command not in required]
     if extra:
         err_disabled, failed = _state_area(device_type, "err_disabled", extra, outputs)
         if failed is not None:

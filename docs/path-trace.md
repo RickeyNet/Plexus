@@ -1972,9 +1972,16 @@ paths or spanning tree ports, or 2,000,000 characters). A device that does
 not answer in time changes nothing: its last capture stays, with the time
 it was last confirmed. OSPF or BGP is recorded as not running only when the
 device prints nothing or says so itself (*BGP not active*); any other
-answer with nothing to read in it is *unknown*. For gateway groups, port
-channels and spanning tree, a device that refuses the command is recorded
-as having none: a router without switch ports refuses them.
+answer with nothing to read in it is *unknown*.
+
+On Cisco IOS and IOS-XE, if the device rejects `show standby` or `show vrrp`,
+the gateway groups are *unknown* even if the other command succeeds. The
+same applies to spanning tree if the device rejects
+`show spanning-tree detail` or `show spanning-tree inconsistentports`.
+*Invalid input* alone cannot tell Plexus whether the feature is missing
+or the account lacks access. An empty reply still means there are no
+groups or instances to report. Plexus skips unsupported tables when
+reading port channels on any platform or gateway groups on other platforms.
 
 A capture is stored only when it differs from the device's last one of the
 same kind; ages, timers and counters are left out so that an unchanged

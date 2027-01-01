@@ -710,6 +710,23 @@ def test_a_refused_or_unreadable_answer_is_unknown_not_empty():
 
 
 @pytest.mark.parametrize(
+    ("kind", "command"),
+    [
+        ("gateway", "show standby"),
+        ("gateway", "show vrrp"),
+        ("spanning_tree", "show spanning-tree detail"),
+        ("spanning_tree", "show spanning-tree inconsistentports"),
+    ],
+)
+@pytest.mark.parametrize("answer", ["% Invalid input detected at '^' marker.\n", "Command authorization failed.\n"])
+def test_ios_denied_command_makes_the_whole_kind_unknown(kind, command, answer):
+    # A valid answer to the companion command does not make the capture complete.
+    state, _sent = _read("cisco_xe", {**IOS_ANSWERS, command: answer})
+    assert (state[kind]["status"], state[kind]["data"]) == ("unknown", {})
+    assert command in state[kind]["reason"]
+
+
+@pytest.mark.parametrize(
     ("kind", "command", "answer", "word"),
     [
         ("ospf", "show ip ospf interface brief", "% Invalid input detected at '^' marker.\n", "refused"),
