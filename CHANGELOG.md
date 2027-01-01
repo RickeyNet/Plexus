@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Plexus now saves the [vSphere inventory](docs/virtualization.md) even if an unexpected error interrupts disk latency and network traffic collection. The source shows a warning and missing readings appear as gaps.
 - Virtualization: **Virtual machines** shows each [vSphere](docs/virtualization.md) machine's last reported host under **Cluster**. The next sync updates the host even when the machine moves within the same cluster.
 - Fixed: [vSphere sync](docs/virtualization.md) now lists all machines in a cluster that share a name and the first eight characters of their instance UUID. Previously, it skipped the third and later machines.
 - Docs: The [monitoring coverage guide](docs/vendor-monitoring-coverage.md) now explains where to find vSphere hosts and virtual machines in **Assets > Virtualization** and on the **Topology** map.

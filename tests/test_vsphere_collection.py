@@ -23,18 +23,22 @@ from __future__ import annotations
 import copy
 import inspect
 import ssl
+import time
 import xml.etree.ElementTree as ElementTree
 from collections import Counter
 from typing import Any
 from xml.sax.saxutils import escape
 
 import httpx
+import netcontrol.routes.meraki_topology as topology
 import pytest
+import routes.database as db
 from netcontrol.integrations.vsphere import (
     client as client_module,
     collector as collector_module,
     perf as perf_module,
     sample,
+    source,
 )
 from netcontrol.integrations.vsphere.client import (
     READ_METHODS,
@@ -152,6 +156,7 @@ class _FakeVsphere:
         self.perf_supported = True  # whether it keeps current values
         self.perf_refused: set[str] = set()  # objects a query that names them fails for
         self.perf_fault = ""  # the fault of every query
+        self.perf_error_on: int | None = None  # query that raises outside the SOAP fault path
         self.perf_batches: list[list[str]] = []  # the objects of each query
 
     # ── answers ────────────────────────────────────────────────────────────
@@ -317,6 +322,8 @@ class _FakeVsphere:
             specs = _children(call, "querySpec")
             keys = [f"{_child(spec, 'entity').get('type')}:{_child_text(spec, 'entity')}" for spec in specs]
             self.perf_batches.append(keys)
+            if len(self.perf_batches) == self.perf_error_on:
+                raise TypeError("unexpected sample structure")
             if self.perf_fault:
                 return self._fault(self.perf_fault, "The operation could not be completed.")
             if self.perf_refused & set(keys):
@@ -1173,6 +1180,39 @@ async def test_a_performance_manager_that_refuses_every_query_fails_nothing():
     assert status["read"] == 0 and len(status["not_read"]) == 6 and status["complete"] is False
     assert all(vm["disk_latency_ms"] is None for vm in raw["virtual_machines"])
     assert raw["complete"] is True and len(raw["hosts"]) == 3
+
+
+@pytest.mark.parametrize("failed_query", [1, 2])
+async def test_unexpected_performance_error_stores_inventory_with_a_warning(monkeypatch, failed_query):
+    fake = _FakeVsphere()
+    fake.perf_error_on = failed_query
+    monkeypatch.setattr(topology, "_vsphere_client", lambda *_: _client(fake))
+    org = await db.create_meraki_org("Lab vCenter", provider="vsphere", base_url=sample.VCENTER_URL)
+    assert org is not None
+    started = time.monotonic()
+    raw = await topology._collect_vsphere(org, sample.SAMPLE_PASSWORD, {}, lambda _: None)
+    result = await topology._store_snapshot(org, source.build_snapshot(raw), user="reader", started=started)
+
+    stored = await db.get_meraki_org(org["id"])
+    assert stored is not None and stored["last_build_status"] == "partial"
+    assert result["warning_count"] == 1 and len(fake.perf_batches) == failed_query
+    snapshot = await topology.read_snapshot(result["snapshot_id"])
+    assert snapshot is not None
+    (warning,) = snapshot["collection"]["errors"]
+    assert warning["scope"] == org["name"] and warning["path"] == "disk latency and network traffic"
+    assert warning["measurement"] is True
+    assert warning["message"] and "unexpected sample structure" not in warning["message"]
+
+    inventory = snapshot["inventory"]
+    assert inventory["complete"] is True and inventory["performance"]["complete"] is False
+    hosts, machines = inventory["hosts"], inventory["virtual_machines"]
+    assert len(hosts) == 3 and len(machines) == 4
+    # Hosts are queried first. A failure on the second query leaves their readings intact.
+    if failed_query == 2:
+        assert _by_name(hosts)["esx-prod-01.example.com"]["disk_latency_ms"] == 4.0
+    unread = hosts + machines if failed_query == 1 else machines
+    for row in unread:
+        assert (row["disk_latency_ms"], row["net_in_bps"], row["net_out_bps"]) == (None, None, None)
 
 
 async def test_a_session_that_expires_while_reading_values_logs_in_again():
