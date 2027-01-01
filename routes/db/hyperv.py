@@ -104,16 +104,21 @@ async def pending() -> list[int]:
         return [int(row["host_id"]) for row in await cursor.fetchall()]
 
 
-async def mark_synced(host_id: int, received_at: Any, summary: dict[str, int]) -> None:
-    """Remember what the sync of the report that arrived at ``received_at``
-    did. A report that arrived since keeps waiting."""
+async def mark_synced(host_id: int, received_at: str, summary: dict[str, int]) -> bool:
+    """Claim this exact report for measurement when its sync succeeds.
+
+    Only one collector can advance synced_at. A replacement report that
+    arrived during the sync keeps waiting for its own pass.
+    """
     async with connection() as db:
-        await db.execute(
-            """UPDATE hyperv_reports SET sync_json = ?, synced_at = CAST(CAST(? AS TEXT) AS TIMESTAMPTZ)
-               WHERE host_id = ?""",
-            (_text(summary), received_at, int(host_id)),
+        cursor = await db.execute(
+            """UPDATE hyperv_reports SET sync_json = ?, synced_at = received_at
+               WHERE host_id = ? AND received_at = CAST(CAST(? AS TEXT) AS TIMESTAMPTZ)
+                 AND (synced_at IS NULL OR synced_at < received_at)""",
+            (_text(summary), int(host_id), received_at),
         )
         await db.commit()
+        return cursor.rowcount == 1
 
 
 async def summary(host_id: int) -> dict | None:
@@ -141,7 +146,7 @@ async def domain_reports() -> list[dict]:
     ``None`` when it sent none). Ordered by host."""
     async with connection(read_only=True) as db:
         cursor = await db.execute(
-            """SELECT r.host_id, r.report_json, r.cluster_uid, r.cluster_id,
+            """SELECT r.host_id, r.received_at, r.report_json, r.cluster_uid, r.cluster_id,
                       EXTRACT(EPOCH FROM (NOW() - r.received_at)) AS age_seconds,
                       h.hostname, h.ip_address, c.name AS cluster_name,
                       a.health_json, a.posture_json,

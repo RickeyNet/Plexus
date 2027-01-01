@@ -267,6 +267,36 @@ def test_api_a_test_signs_in_reads_the_names_and_pins_the_vcenter(api, monkeypat
     assert fake.counts["Login"] == logins
 
 
+@pytest.mark.parametrize("change", ["move", "delete"])
+def test_api_validation_does_not_pin_a_moved_or_deleted_source(api, monkeypatch, change):  # noqa: F811
+    fake = _FakeVsphere()
+    opened = _serve(monkeypatch, fake)
+    org = _add(api)
+    assert org["org_id"] == ""
+    new_url = "https://vcenter-2.example.com"
+    check_access = topology.check_vsphere_access
+
+    async def change_after_sign_in(client):
+        # Another operator saves a change while validation reads the old server.
+        assert fake.logins == 1 and opened[0]["base_url"] == sample.VCENTER_URL
+        if change == "move":
+            await db_module.update_meraki_org(org["id"], base_url=new_url)
+        else:
+            assert await db_module.delete_meraki_org(org["id"])
+        return await check_access(client)
+
+    monkeypatch.setattr(topology, "check_vsphere_access", change_after_sign_in)
+    checked = api.post(f"/api/sources/{org['id']}/validate").json()
+    assert checked["ok"] is True
+    assert checked["organizations"][0]["id"] == sample.VCENTER_INSTANCE_UUID
+    if change == "move":
+        stored = _stored(api, org["id"])
+        assert stored["base_url"] == new_url and stored["org_id"] == ""
+    else:
+        sources = api.get("/api/sources").json()["orgs"]
+        assert not any(o["id"] == org["id"] or o["name"] == org["name"] for o in sources)
+
+
 def test_api_a_test_of_an_esxi_host_pins_nothing(api, monkeypatch):  # noqa: F811
     fake = _FakeVsphere("esxi")
     _serve(monkeypatch, fake)
@@ -447,6 +477,47 @@ def test_api_collect_now_stores_the_inventory(api, monkeypatch):  # noqa: F811
     assert listed["detail"] == f"{summary['hosts']} hosts, {summary['virtual_machines']} virtual machines"
     # The map is served with the source on it.
     assert api.get("/api/topology").status_code == 200
+
+
+def test_api_sample_hosts_and_machines_reach_virtualization_availability_and_the_map(api):  # noqa: F811
+    built = api.post("/api/sources/sample?provider=vsphere")
+    assert built.status_code == 201, built.text
+    org_ref = built.json()["org_ref"]
+    raw = sample.build_sample_raw()
+
+    # The Virtualization page reads hosts from tracked states and joins VM
+    # health to the discovered records by record id, even without inventory hosts.
+    response = api.get("/api/virtualization/health")
+    assert response.status_code == 200, response.text
+    health = response.json()
+    hosts = {host["name"]: host for host in health["hosts"]}
+    assert set(hosts) == {host["name"] for host in raw["hosts"]}
+    first = hosts["esx-prod-01.example.com"]
+    assert first["entity"] == f"vsphere:{org_ref}:device:{sample.HOST_A.key}"
+    assert first["state"] == "up"
+    assert hosts["esx-prod-02.example.com"]["state"] == "unknown"
+
+    machines = api.get("/api/virtualization/virtual-machines").json()["virtual_machines"]
+    assert {vm["name"] for vm in machines} == {vm["name"] for vm in raw["virtual_machines"]}
+    vm_health = health["virtual_machines"]
+    assert {vm["name"]: vm_health[str(vm["id"])]["state"] for vm in machines} == {
+        "web-01": "up",
+        "db-01": "up",
+        "batch-01": "unknown",
+        "lab-01": "up",
+    }
+
+    availability = api.get(f"/api/availability/topology/summary?provider=vsphere&org_ref={org_ref}&days=1")
+    assert availability.status_code == 200, availability.text
+    tracked = next(row for row in availability.json()["entities"] if row["entity_id"] == sample.HOST_A.key)
+    assert tracked["current_state"] == first["state"]
+
+    # The all-groups map draws hosts from the inventory, with VMs on their host.
+    nodes = api.get("/api/topology").json()["nodes"]
+    blocks = [node["virtualization"] for node in nodes if node.get("virtualization")]
+    assert {block["host"] for block in blocks} == set(hosts)
+    web_host = next(block for block in blocks if block["host"] == first["name"])
+    assert [vm["name"] for vm in web_host["machines"]] == ["web-01"]
 
 
 def test_api_a_part_the_account_may_not_read_is_a_warning(api, monkeypatch):  # noqa: F811

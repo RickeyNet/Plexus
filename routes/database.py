@@ -85,6 +85,7 @@ Tables:
     route_changes          - per-prefix route table changes between two reads, with route_watches (migration 0169)
     alert_rules            - user-defined threshold/anomaly alert rules
     alert_rule_holds       - since when a rule's condition has held on a host (migration 0202)
+    topology_rule_holds    - progress of alert rules on collected entity values (migration 0288)
     alert_suppressions     - time-windowed alert suppression entries
     rest_pollers           - user-defined polls of a JSON endpoint whose values are custom metrics,
                              secret header encrypted (netcontrol/rest_pollers.py; migration 0214)
@@ -1910,6 +1911,19 @@ CREATE TABLE IF NOT EXISTS alert_rule_holds (
     rule_id         INTEGER NOT NULL REFERENCES alert_rules(id) ON DELETE CASCADE,
     since           TEXT    NOT NULL,
     PRIMARY KEY (host_id, rule_id)
+);
+
+CREATE TABLE IF NOT EXISTS topology_rule_holds (
+    provider        TEXT    NOT NULL,
+    org_ref         INTEGER NOT NULL,
+    entity_key      TEXT    NOT NULL,
+    rule_id         INTEGER NOT NULL REFERENCES alert_rules(id) ON DELETE CASCADE,
+    sampled_at      TEXT    NOT NULL,
+    streak          INTEGER NOT NULL,
+    since           TEXT,
+    previous_value  DOUBLE PRECISION,
+    previous_at     TEXT,
+    PRIMARY KEY (provider, org_ref, entity_key, rule_id)
 );
 
 CREATE TABLE IF NOT EXISTS alert_suppressions (

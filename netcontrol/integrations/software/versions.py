@@ -497,10 +497,8 @@ _MANAGER_PLATFORMS = ("fmc", "panorama")
 # node id of a vCenter's own tracked device.
 VSPHERE_PROVIDER = "vsphere"
 VSPHERE_SERVER_NODE = "server"
-# ``inventory.source.kind`` of a vCenter, and the key of a collected host
-# that holds the inventory host it is (``vsphere.availability``).
+# ``inventory.source.kind`` of a vCenter.
 _VSPHERE_VCENTER = "vcenter"
-_VSPHERE_INVENTORY_HOST = "inventory_host_id"
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -544,6 +542,9 @@ def vsphere_devices(snapshot: dict) -> list[dict[str, Any]]:
     host's; the one host of an ESXi source takes what the server says about
     itself, which is that host. Virtual machines are not tracked: the guest
     name vSphere holds is not a patch level."""
+    # The offline path tracer imports version helpers but carries no vSphere modules.
+    from netcontrol.integrations.vsphere import availability as vsphere_availability
+
     inventory = _dict(snapshot.get("inventory"))
     source = _dict(inventory.get("source"))
     is_vcenter = str(source.get("kind") or "") == _VSPHERE_VCENTER
@@ -563,7 +564,6 @@ def vsphere_devices(snapshot: dict) -> list[dict[str, Any]]:
             version, raw = about, about_raw
         if not version:
             continue
-        linked = host.get(_VSPHERE_INVENTORY_HOST)
         devices.append(
             _vsphere_device(
                 str(host["ref"]).strip(),
@@ -572,7 +572,7 @@ def vsphere_devices(snapshot: dict) -> list[dict[str, Any]]:
                 version,
                 raw,
                 site=datacenters.get(str(host.get("datacenter") or ""), ""),
-                host_id=linked if isinstance(linked, int) and not isinstance(linked, bool) and linked > 0 else None,
+                host_id=vsphere_availability.linked_host_id(host),
             )
         )
     return devices
