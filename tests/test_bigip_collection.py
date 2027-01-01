@@ -794,5 +794,5 @@ def test_the_sample_holds_only_documentation_addresses_and_example_names():
     for address in found - allowed:
         assert any(ipaddress.ip_address(address) in net for net in documentation), address
     for host in set(re.findall(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org)\b", text)):
-        assert host.endswith("example.com"), host
+        assert host == "example.com" or host.endswith(".example.com"), host
     assert collector_module.MIN_VERSION == (13, 1)
