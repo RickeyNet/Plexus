@@ -40,6 +40,7 @@ SUBTREES = (
 )
 ENTERPRISE_ROWS = 3000
 _ENTERPRISE = re.compile(r"^(1\.3\.6\.1\.4\.1\.\d+)(?:\.|$)")
+_CHECKPOINT_TUNNEL_ENTRY = "1.3.6.1.4.1.2620.500.9002.1."
 
 # Columns whose whole value is one kind of private text.
 _FIELDS = {
@@ -49,6 +50,40 @@ _FIELDS = {
     "1.3.6.1.2.1.47.1.1.1.1.11": "serial",
     "1.3.6.1.2.1.47.1.1.1.1.14": "name",
     "1.3.6.1.2.1.47.1.1.1.1.15": "serial",
+    "1.3.6.1.4.1.2620.1.6.16.3": "serial",  # svnApplianceSerialNumber
+    "1.3.6.1.4.1.8741.2.1.1.2": "serial",  # snwlSysSerialNumber
+    "1.3.6.1.4.1.8741.1.3.2.1.1.1.14": "name",  # sonicSAStatUserName (VPN policy)
+    # ATEN-IPMI-MIB (Supermicro BMC): its user table answers the user names
+    # and the passwords; they are replaced as a community string is.
+    "1.3.6.1.4.1.21317.1.9.1.2": "community",  # username
+    "1.3.6.1.4.1.21317.1.9.1.3": "community",  # password
+    "1.3.6.1.4.1.21317.1.22.4": "community",  # smtpUsername
+    "1.3.6.1.4.1.21317.1.5.6": "name",  # hostName
+    "1.3.6.1.4.1.21317.1.21.6": "name",  # hostname
+    "1.3.6.1.4.1.21317.1.6.1": "serial",  # serialNumber (motherboard)
+    "1.3.6.1.4.1.21317.1.6.3.1.6": "serial",  # dimmSerialNo
+    "1.3.6.1.4.1.21317.1.7.1.1.3": "serial",  # serial (RAID controller)
+    "1.3.6.1.4.1.21317.1.7.2.1.10": "serial",  # sn (disk)
+    "1.3.6.1.4.1.21317.1.14.2.1.13": "serial",  # psuSerialNumber
+    "1.3.6.1.4.1.21317.1.16.1.3": "serial",  # chassisSerialNumber
+    "1.3.6.1.4.1.21317.1.16.2.4": "serial",  # boardSerialNumber
+    "1.3.6.1.4.1.21317.1.16.3.6": "serial",  # productSerialNumber
+    "1.3.6.1.4.1.21317.1.19.2.1.10": "serial",  # serialNum (NVMe drive)
+    "1.3.6.1.4.1.21317.1.16.3.7": "serial",  # productAssetTag
+    "1.3.6.1.4.1.21317.1.21.4": "serial",  # ipv6DUID (holds a hardware address)
+    # A server may be named by one word, which no pattern below finds.
+    "1.3.6.1.4.1.21317.1.20.1.8": "name",  # nicFqdn
+    "1.3.6.1.4.1.21317.1.17.3": "name",  # primaryNTPServer
+    "1.3.6.1.4.1.21317.1.17.4": "name",  # secondaryNTPServer
+    "1.3.6.1.4.1.21317.1.22.2": "name",  # smtpServer
+    "1.3.6.1.4.1.21317.1.22.5": "contact",  # smtpSenderEmail
+    "1.3.6.1.4.1.21317.1.11.1.3": "contact",  # destinationAddress (alert receiver)
+    # A storage system's pools, datasets and volumes are named after people
+    # and projects (TRUENAS-MIB; the df table of NetApp's custom MIB).
+    "1.3.6.1.4.1.50536.1.1.1.1.2": "name",  # zpoolName
+    "1.3.6.1.4.1.50536.1.2.1.1.2": "name",  # zvolDescr
+    "1.3.6.1.4.1.50536.1.6.1.1.2": "name",  # datasetDescr
+    "1.3.6.1.4.1.789.1.5.4.1.2": "name",  # dfFileSys
 }
 # What each kind of invented value is counted as for the administrator.
 _LABELS = {
@@ -243,8 +278,10 @@ class _Sanitiser:
 
 def _index(oid: str, four: dict[str, str], six: dict[str, str], texts: list[tuple[str, str]]) -> str:
     arcs = oid.split(".")
-    out = arcs[:7]  # never the object's own number
-    position = 7
+    # Start at the peer, so an overlapping inventory address cannot consume
+    # part of the column and the first arcs of the peer before it is masked.
+    position = _CHECKPOINT_TUNNEL_ENTRY.count(".") + 1 if oid.startswith(_CHECKPOINT_TUNNEL_ENTRY) else 7
+    out = arcs[:position]  # never the object's own number
     while position < len(arcs):
         for width, table in ((6, six), (4, four)):
             new = table.get(".".join(arcs[position : position + width]))
@@ -273,6 +310,14 @@ def sanitise(rows: dict[str, Any], known: Known | None = None) -> tuple[dict[str
             plain[oid] = converted
     cleaner = _Sanitiser(known or Known())
     for oid, value in plain.items():
+        # CHECKPOINT-MIB tunnelEntry: the four arcs after the column are
+        # the peer even if its address column is hidden. sk185047 and
+        # sk130633 show an extra .0 after them; leave that suffix intact.
+        if oid.startswith(_CHECKPOINT_TUNNEL_ENTRY):
+            index = oid.removeprefix(_CHECKPOINT_TUNNEL_ENTRY).split(".", 5)
+            peer = _address(".".join(index[1:5]))
+            if peer is not None and peer.version == 4:
+                cleaner.invented.get("ipv4", str(peer))
         kind = _FIELDS.get(oid.rpartition(".")[0])
         if kind and isinstance(value, str) and (kind != "serial" or snmp.real_serial(value)):
             cleaner.learn(kind, value)

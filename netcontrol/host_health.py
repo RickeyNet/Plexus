@@ -64,6 +64,7 @@ from netcontrol import (
     cert_inventory as ci,
     host_reachability,
     interface_rules,
+    power_units,
     running_checks,
     synthetic_probes as probes,
 )
@@ -102,7 +103,7 @@ STATES: tuple[str, ...] = ("down", "unreachable", "critical", "warning", "ok")
 # The vendor states with their alert checks: (host_vendor_status kind, the
 # checks of a stored state, the alert metrics the checks raise).
 _VENDOR_CHECKS = (
-    (apc_snmp.STATUS_KIND, apc_snmp.ups_alert_checks, (*apc_snmp.ALERT_METRICS, apc_snmp.ALERT_COMMUNICATION)),
+    (apc_snmp.STATUS_KIND, power_units.alert_checks, (*power_units.ALERT_METRICS, apc_snmp.ALERT_COMMUNICATION)),
     (synology_snmp.STATUS_KIND, synology_snmp.alert_checks, synology_snmp.ALERT_METRICS),
 )
 VENDOR_METRICS: frozenset[str] = frozenset(m for _kind, _checks, metrics in _VENDOR_CHECKS for m in metrics)

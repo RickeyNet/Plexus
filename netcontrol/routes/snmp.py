@@ -16,7 +16,7 @@ import json
 import re
 import socket
 import weakref
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -250,6 +250,16 @@ SYNOLOGY_DEVICE_TYPE = "synology_dsm"
 SYNOLOGY_MODEL_OID = "1.3.6.1.4.1.6574.1.5.1"  # modelName
 SYNOLOGY_SERIAL_OID = "1.3.6.1.4.1.6574.1.5.2"  # serialNumber
 SYNOLOGY_VERSION_OID = "1.3.6.1.4.1.6574.1.5.3"  # version
+# A Supermicro server's management controller (BMC). Its MIB names no
+# sysObjectID and no description, so it is known by the one object its
+# definition matches on (``device_definitions/supermicro_bmc.yaml``),
+# ATEN-IPMI-MIB bmcMajorVesion, asked in the identity GET of every device:
+# no device gets a second request to find out that it is not one.
+SUPERMICRO_BMC_VERSION_OID = "1.3.6.1.4.1.21317.1.5.1"  # bmcMajorVesion
+# A TrueNAS system. Its MIB names no sysObjectID either: the object its
+# definition matches on (``device_definitions/truenas.yaml``), asked with
+# the identity for the same reason.
+TRUENAS_ARC_SIZE_OID = "1.3.6.1.4.1.50536.1.3.1"  # zfsArcSize
 
 
 def parse_apc_nmc_sys_descr(sys_descr: str) -> dict[str, str]:
@@ -609,6 +619,8 @@ _IDENTITY_OIDS = (
     f"{SYNOLOGY_MODEL_OID}.0",
     f"{SYNOLOGY_SERIAL_OID}.0",
     f"{SYNOLOGY_VERSION_OID}.0",
+    f"{SUPERMICRO_BMC_VERSION_OID}.0",
+    f"{TRUENAS_ARC_SIZE_OID}.0",
     # sysObjectID: the maker's own number for the kind of device, which the
     # device definitions are matched on (netcontrol.device_recognition).
     device_recognition.SYS_OBJECT_ID_OID,
@@ -777,17 +789,19 @@ async def _snmp_identity(
         ent_serial = real_serial(_snmp_str(values.get(f"{SYNOLOGY_SERIAL_OID}.0", ""))) or ent_serial
         sw_version = _snmp_str(values.get(f"{SYNOLOGY_VERSION_OID}.0", "")) or sw_version
     sys_object_id = device_recognition.object_id(values.get(device_recognition.SYS_OBJECT_ID_OID, ""))
-    recognition = device_recognition.discovery_entry(
-        detected_type,
-        vendor,
-        await _recognise_device(_get, auth_data, ip_address, sys_object_id, sys_descr),
-    )
+    match = await _recognise_device(_get, auth_data, ip_address, sys_object_id, sys_descr, values)
+    recognition = device_recognition.discovery_entry(detected_type, vendor, match)
     if detected_type == "unknown" and device_recognition.set_by_definition(recognition):
         # A kind the built-in rules do not name, and a definition that fits
         # for certain: the definition names the make, kind and OS.
         chosen = recognition["choices"][0]
         vendor, detected_type = chosen["vendor"].lower() or vendor, chosen["device_type"]
         os_name = chosen["os"] or os_name
+        identity = await _definition_identity(_get, auth_data, ip_address, match, values)
+        sys_name = identity.get("name", sys_name)
+        hw_model = identity.get("model", hw_model)
+        ent_serial = identity.get("serial", ent_serial)
+        sw_version = identity.get("version", sw_version)
     category = _infer_device_category(hw_model, sys_descr, detected_type)
     if not category and device_recognition.set_by_definition(recognition):
         category = recognition["choices"][0]["category"]
@@ -820,21 +834,30 @@ async def _snmp_identity(
 
 
 async def _recognise_device(
-    get: Callable[..., Awaitable[tuple[Any, Any, Any]]], auth: Any, ip_address: str, sys_object_id: str, sys_descr: str
+    get: Callable[..., Awaitable[tuple[Any, Any, Any]]],
+    auth: Any,
+    ip_address: str,
+    sys_object_id: str,
+    sys_descr: str,
+    values: Mapping[str, str] | None = None,
 ) -> device_recognition.Recognition:
     """The device definition that fits a device. A definition that names
     objects only its kind answers has them asked in one more GET with
     ``get`` (``_snmp_get``'s GET), sent only to a device the rest of that
-    definition fits. Best-effort: a failed GET counts as no answer."""
+    definition fits. ``values``: the identity GET's answers; an object it
+    already asked for is not asked again. Best-effort: a failed GET counts
+    as no answer."""
+    known = values or {}
     try:
         from netcontrol import device_definitions
 
         await device_definitions.refresh_if_due()
-        asked = device_recognition.answer_oids(device_recognition.shortlist(sys_object_id, sys_descr))
+        wanted = device_recognition.answer_oids(device_recognition.shortlist(sys_object_id, sys_descr))
     except Exception as exc:  # the definitions must never fail a discovery
         LOGGER.error("device recognition failed for %s: %s", ip_address, type(exc).__name__)
         return device_recognition.Recognition()
-    answered: list[str] = []
+    answered: list[str] = [oid for oid in wanted if _snmp_str(known.get(oid, ""))]
+    asked = tuple(oid for oid in wanted if oid not in known)
     if asked:
         try:
             error_indication, error_status, var_binds = await get(auth, asked)
@@ -842,8 +865,38 @@ async def _recognise_device(
             LOGGER.warning("device recognition read failed for %s: %s", ip_address, exc)
             error_indication, error_status, var_binds = True, None, []
         if not error_indication and not error_status:
-            answered = [str(name) for name, value in var_binds if _snmp_str(value)]
+            answered += [str(name) for name, value in var_binds if _snmp_str(value)]
     return device_recognition.recognise(sys_object_id, sys_descr, answered)
+
+
+async def _definition_identity(
+    get: Callable[..., Awaitable[tuple[Any, Any, Any]]],
+    auth: Any,
+    ip_address: str,
+    match: device_recognition.Recognition,
+    values: dict[str, str],
+) -> dict[str, str]:
+    """Only a certain built-in may override inventory identity, including
+    the serial used to merge hosts. Reuse the system GET where possible."""
+    definition = match.definition
+    if definition is None or definition.custom or match.outcome != device_recognition.CERTAIN:
+        return {}
+    preferred = [
+        (field, source) for field, group in definition.identity.items() for source in group if source.prefer
+    ]
+    missing = tuple(dict.fromkeys(oid for _, s in preferred for oid in s.oids if oid not in values))
+    if missing:
+        try:
+            indication, status, bindings = await get(auth, missing)
+            if not indication and not status:
+                values.update({str(key): str(value) for key, value in bindings if str(key) in missing})
+        except Exception as exc:
+            LOGGER.warning("SNMP identity read failed for %s: %s", ip_address, type(exc).__name__)
+    identity: dict[str, str] = {}
+    for field, source in preferred:
+        if field not in identity and (value := source.read_from(field, values)):
+            identity[field] = value
+    return identity
 
 
 async def _apc_ups_identity(

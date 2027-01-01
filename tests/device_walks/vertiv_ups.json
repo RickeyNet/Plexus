@@ -1,0 +1,70 @@
+{
+  "walk": {
+    "1.3.6.1.2.1.1.1.0": "Liebert UPS communications card",
+    "1.3.6.1.2.1.1.2.0": "1.3.6.1.4.1.476.1",
+    "1.3.6.1.2.1.1.3.0": 8640000,
+    "1.3.6.1.2.1.1.5.0": "device-1.example.com",
+    "1.3.6.1.2.1.2.2.1.7.1": 1,
+    "1.3.6.1.2.1.2.2.1.8.1": 1,
+    "1.3.6.1.2.1.33.1.1.2.0": "EXAMPLE-GXT",
+    "1.3.6.1.2.1.33.1.1.3.0": "U2.06",
+    "1.3.6.1.2.1.33.1.1.4.0": "8.3.1.0",
+    "1.3.6.1.2.1.33.1.2.1.0": 2,
+    "1.3.6.1.2.1.33.1.2.3.0": 45,
+    "1.3.6.1.2.1.33.1.2.4.0": 100,
+    "1.3.6.1.2.1.33.1.2.7.0": 24,
+    "1.3.6.1.2.1.33.1.3.3.1.2.1": 600,
+    "1.3.6.1.2.1.33.1.3.3.1.3.1": 120,
+    "1.3.6.1.2.1.33.1.4.1.0": 3,
+    "1.3.6.1.2.1.33.1.4.4.1.2.1": 120,
+    "1.3.6.1.2.1.33.1.4.4.1.5.1": 38,
+    "1.3.6.1.2.1.33.1.6.2.1.2.1": "1.3.6.1.2.1.33.1.6.3.1"
+  },
+  "identity": {
+    "name": [
+      "device-1.example.com"
+    ],
+    "model": [
+      "EXAMPLE-GXT"
+    ],
+    "version": [
+      "8.3.1.0"
+    ]
+  },
+  "expected": {
+    "uptime_seconds": 86400,
+    "interfaces": {
+      "1": "up"
+    },
+    "ups": {
+      "unit": "ups",
+      "reader": "rfc1628",
+      "model": "EXAMPLE-GXT",
+      "firmware": "U2.06",
+      "firmware_version": "",
+      "serial": "",
+      "output_status": 2,
+      "output_status_label": "Normal",
+      "battery_status": 2,
+      "battery_status_label": "Normal",
+      "battery_capacity_pct": 100,
+      "runtime_minutes": 45.0,
+      "output_load_pct": 38,
+      "battery_needs_replacing": true,
+      "input_voltage_v": 120.0,
+      "input_frequency_hz": 60.0,
+      "output_voltage_v": 120.0,
+      "last_transfer_cause": null,
+      "last_transfer_cause_label": "",
+      "battery_temperature_c": 24.0,
+      "probe_temperature_c": null,
+      "nmc_model": "",
+      "nmc_firmware": "8.3.1.0",
+      "input_power_w": null,
+      "outlets": [],
+      "outlet_power_max_w": null,
+      "overloaded": false,
+      "faults": []
+    }
+  }
+}

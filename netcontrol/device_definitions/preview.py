@@ -4,30 +4,10 @@ from dataclasses import replace
 from typing import Any
 
 from netcontrol import cpu_memory, custom_oids, device_recognition, health_checks, snmp_health as sh
-from netcontrol.device_definitions import MAX_TEXT, Definition, IdentitySource
+from netcontrol.device_definitions import Definition
 from netcontrol.routes import snmp
-from netcontrol.routes.host_identity import configured_device_name
 
 _DESCRIPTION = "1.3.6.1.2.1.1.1.0"
-
-
-def _identity(field: str, source: IdentitySource, raw: Any) -> str:
-    text = snmp._snmp_str(raw) if raw is not None else ""
-    if source.after:
-        text = text.partition(source.after)[2]
-    if source.until:
-        text, found, _ = text.partition(source.until)
-        if not found:
-            return ""
-    if source.word:
-        words = text.split()
-        text = words[source.word - 1] if source.word <= len(words) else ""
-    text = text.strip(source.strip or None).strip()
-    if not text or len(text) > MAX_TEXT:
-        return ""
-    if field == "serial":
-        return snmp.real_serial(text)
-    return configured_device_name(text) if field == "name" else text
 
 
 def readers(address: str, config: dict, engine: Any) -> tuple[sh.Get, custom_oids.WalkTable]:
@@ -62,12 +42,12 @@ async def readings(definition: Definition, get: sh.Get, table: custom_oids.WalkT
         oid, description, [key for key, value in answers.items() if snmp._snmp_str(value)], [definition]
     )
     identity: dict[str, dict[str, str] | None] = {}
-    sources = [s.oid for group in definition.identity.values() for s in group]
+    sources = [oid for group in definition.identity.values() for s in group for oid in s.oids]
     values = await sh.get_all(get, list(dict.fromkeys(sources))) or {}
     for field, group in definition.identity.items():
         identity[field] = None
         for source in group:
-            value = _identity(field, source, values.get(source.oid))
+            value = source.read_from(field, values)
             if value:
                 identity[field] = {"value": value, "oid": source.oid}
                 break

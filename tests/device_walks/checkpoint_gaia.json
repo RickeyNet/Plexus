@@ -1,0 +1,69 @@
+{
+  "walk": {
+    "1.3.6.1.2.1.1.2.0": "1.3.6.1.4.1.2620.1.1",
+    "1.3.6.1.2.1.1.3.0": 360099,
+    "1.3.6.1.2.1.1.5.0": "device-1.example.com",
+    "1.3.6.1.2.1.2.2.1.7.5": 1,
+    "1.3.6.1.2.1.2.2.1.8.5": 1,
+    "1.3.6.1.4.1.2620.1.1.25.3.0": 0,
+    "1.3.6.1.4.1.2620.1.5.6.0": "standby",
+    "1.3.6.1.4.1.2620.1.5.101.0": 0,
+    "1.3.6.1.4.1.2620.1.6.4.1.0": "R81.20",
+    "1.3.6.1.4.1.2620.1.6.7.2.4.0": 23,
+    "1.3.6.1.4.1.2620.1.6.7.4.3.0": "4294967296",
+    "1.3.6.1.4.1.2620.1.6.7.4.4.0": "1610612736",
+    "1.3.6.1.4.1.2620.1.6.7.7.1.1.6.1": 1,
+    "1.3.6.1.4.1.2620.1.6.7.7.2.1.9.2": 13,
+    "1.3.6.1.4.1.2620.1.6.7.8.1.1.2.3": "CPU Temp",
+    "1.3.6.1.4.1.2620.1.6.7.8.1.1.3.3": "81",
+    "1.3.6.1.4.1.2620.1.6.7.8.1.1.6.3": 1,
+    "1.3.6.1.4.1.2620.1.6.7.8.2.1.2.1": "Fan 1",
+    "1.3.6.1.4.1.2620.1.6.7.8.2.1.6.1": 1,
+    "1.3.6.1.4.1.2620.1.6.7.8.2.1.6.2": 2,
+    "1.3.6.1.4.1.2620.1.6.7.8.3.1.2.4": "Voltage 1",
+    "1.3.6.1.4.1.2620.1.6.7.8.3.1.6.4": 0,
+    "1.3.6.1.4.1.2620.1.6.7.9.1.1.2.1": "Up",
+    "1.3.6.1.4.1.2620.1.6.7.9.1.1.2.2": "Down",
+    "1.3.6.1.4.1.2620.1.6.16.3.0": "EXAMPLE0001",
+    "1.3.6.1.4.1.2620.1.6.16.7.0": "EXAMPLE-GW",
+    "1.3.6.1.4.1.2620.500.9002.1.3.192.0.2.1.0": 3,
+    "1.3.6.1.4.1.2620.500.9002.1.3.192.0.2.2.0": 131
+  },
+  "identity": {
+    "name": ["device-1.example.com"],
+    "model": ["EXAMPLE-GW"],
+    "serial": ["EXAMPLE0001"],
+    "version": ["R81.20"]
+  },
+  "expected": {
+    "interfaces": {"5": "up"},
+    "uptime_seconds": 3600,
+    "cpu_percent": 23,
+    "memory_percent": 37.5,
+    "memory_used_mb": 1536,
+    "memory_total_mb": 4096,
+    "power_supply_health": {"1": ["ok", "Power supply 1"], "2": ["down", "Power supply 2"]},
+    "fan_health": {"1": ["down", "Fan 1"], "2": ["transitional", "Fan 2"]},
+    "temperature_health": {"3": ["down", "CPU Temp"]},
+    "custom_metrics": {
+      "custom_gaia_connections": 0,
+      "custom_gaia_ha_status": 0,
+      "custom_gaia_tunnel_state": 131,
+      "custom_gaia_temperature": 81,
+      "custom_gaia_voltage_status": 0,
+      "custom_gaia_raid_volume": 1,
+      "custom_gaia_raid_disk": 13
+    },
+    "custom_values": [
+      ["custom_gaia_connections", "", 0, null],
+      ["custom_gaia_ha_state", "", null, "standby"],
+      ["custom_gaia_ha_status", "", 0, "working"],
+      ["custom_gaia_tunnel_state", "192.0.2.1.0", 3, "active"],
+      ["custom_gaia_tunnel_state", "192.0.2.2.0", 131, "down"],
+      ["custom_gaia_temperature", "CPU Temp", 81, null],
+      ["custom_gaia_voltage_status", "Voltage 1", 0, "normal"],
+      ["custom_gaia_raid_volume", "1", 1, "degraded"],
+      ["custom_gaia_raid_disk", "2", 13, "failed"]
+    ]
+  }
+}

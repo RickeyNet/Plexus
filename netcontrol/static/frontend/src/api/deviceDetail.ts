@@ -197,6 +197,15 @@ export interface UpsStatus {
   probe_temperature_c?: number | null;
   nmc_model?: string;
   nmc_firmware?: string;
+  /** Set for a unit of another maker (an APC state has none of these):
+   *  `ups` or `pdu`, the input power, the unit's own overload and hardware
+   *  alarms, and a power strip's outlets. */
+  unit?: 'ups' | 'pdu';
+  input_power_w?: number | null;
+  overloaded?: boolean;
+  faults?: string[];
+  outlets?: { name: string; power_w: number | null; state: string }[];
+  outlet_power_max_w?: number | null;
   nmc_application?: string;
   nmc_application_firmware?: string;
   nmc_serial?: string;
@@ -239,8 +248,12 @@ export interface SynologyVolume {
   summary_class?: string;
 }
 
-/** A Synology NAS's newest state, read over the Synology MIBs by the poll. */
+/** A Synology NAS's newest state, read over the Synology MIBs by the poll.
+ *  A storage system of another maker (TrueNAS, NetApp) has the same state
+ *  with `reader` set: its pools or volumes, their space and its drives'
+ *  temperatures, and none of the Synology-only fields. */
 export interface SynologyStatus {
+  reader?: string;
   version?: string;
   dsm_version?: string;
   upgrade_available?: number | null;

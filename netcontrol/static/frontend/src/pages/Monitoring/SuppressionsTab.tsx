@@ -350,6 +350,7 @@ export function CreateSuppressionModal({
             <option value="ups_battery">UPS Battery</option>
             <option value="ups_output">UPS Output Off / Bypass</option>
             <option value="ups_overload">UPS Overload</option>
+            <option value="ups_fault">UPS / Power Strip Fault</option>
             <option value="ups_battery_temperature">UPS Battery Temperature</option>
             <option value="ups_communication">UPS Communication Lost</option>
             {SYSLOG_BUILTIN_METRICS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}

@@ -56,7 +56,6 @@ from netcontrol import (
 )
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.csv_cells import csv_document
-from netcontrol.integrations.apc.snmp import UPS_METRICS, ups_metric_samples
 from netcontrol.integrations.apc.traps import handle_apc_trap, parse_apc_trap
 from netcontrol.integrations.opnsense.health import FIREWALL_METRICS, firewall_metric_samples
 from netcontrol.integrations.synology import snmp as synology_snmp
@@ -70,6 +69,7 @@ from netcontrol.object_scope import (
     scoped,
 )
 from netcontrol.payload_cache import PayloadCache
+from netcontrol.power_units import UPS_METRICS, metric_samples as ups_metric_samples
 from netcontrol.routes import opnsense_filterlog
 from netcontrol.routes.shared import _audit, _corr_id, _get_session, custom_window, supervise_task
 from netcontrol.routes.snmp import trap_community_matches

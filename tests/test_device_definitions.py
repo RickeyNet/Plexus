@@ -27,10 +27,14 @@ from netcontrol import (
     device_recognition as recognition,
     environment_health as env,
     health_checks as hc,
+    power_units,
     remote_poller as rp,
     snmp_health as sh,
+    storage_units,
 )
 from netcontrol.device_definitions import catalogue, preview, support_file
+from netcontrol.integrations.software.versions import classify_host
+from netcontrol.integrations.synology import snmp as synology_snmp
 from netcontrol.remote_poller_protocol import clean_result
 from netcontrol.routes import snmp
 from starlette.testclient import TestClient
@@ -39,6 +43,7 @@ from mcp_helpers import CsrfClient, admin_client, create_user, user_client
 from snmp_health_fakes import SYS_UPTIME, Agent, add_host, evaluate, open_alerts, poll
 from test_meraki_topology import api  # noqa: F401 - the fixture is used by name
 from test_remote_pollers import _WORK, _poller_call, _setup
+from test_synology_nas import _V2C, _fake_snmp_agent
 
 BASE = "1.3.6.1.4.1.99999"
 CPU = f"{BASE}.1.1.1"
@@ -369,7 +374,27 @@ def _support_known() -> support_file.Known:
     )
 
 
-@pytest.mark.parametrize(("kind", "oid", "raw", "invented"), PRIVATE)
+# These enterprise objects cannot appear in the Acme agent's subtree.
+FIREWALL_PRIVATE = [
+    ("serial numbers", "1.3.6.1.4.1.2620.1.6.16.3.0", "EX-123", r"EXAMPLE\d{4}"),
+    ("serial numbers", "1.3.6.1.4.1.8741.2.1.1.2.0", "EX-456", r"EXAMPLE\d{4}"),
+    ("names", "1.3.6.1.4.1.8741.1.3.2.1.1.1.14.7", "example-vpn", r"device-\d+\.example\.com"),
+    # A Supermicro BMC answers its users' passwords (ATEN-IPMI-MIB userTable).
+    ("community strings", "1.3.6.1.4.1.21317.1.9.1.3.2", "example-pass", r"example-community-\d+"),
+    ("serial numbers", "1.3.6.1.4.1.21317.1.16.3.6.0", "EX-789", r"EXAMPLE\d{4}"),
+    # Its asset tag, and a mail server and an alert receiver named by one word.
+    ("serial numbers", "1.3.6.1.4.1.21317.1.16.3.7.0", "example-tag", r"EXAMPLE\d{4}"),
+    ("names", "1.3.6.1.4.1.21317.1.22.2.0", "examplemail", r"device-\d+\.example\.com"),
+    ("contacts and locations", "1.3.6.1.4.1.21317.1.11.1.3.1", "example-receiver", r"contact-\d+@example\.com"),
+    # A storage system names its pools, datasets and volumes after people and projects.
+    ("names", "1.3.6.1.4.1.50536.1.1.1.1.2.1", "examplepool", r"device-\d+\.example\.com"),
+    ("names", "1.3.6.1.4.1.50536.1.2.1.1.2.4", "examplepool/example-vm", r"device-\d+\.example\.com"),
+    ("names", "1.3.6.1.4.1.50536.1.6.1.1.2.3", "examplepool/home/example-user", r"device-\d+\.example\.com"),
+    ("names", "1.3.6.1.4.1.789.1.5.4.1.2.2", "/vol/example_project/", r"device-\d+\.example\.com"),
+]
+
+
+@pytest.mark.parametrize(("kind", "oid", "raw", "invented"), PRIVATE + FIREWALL_PRIVATE)
 def test_support_file_replaces_each_kind_of_private_value(kind, oid, raw, invented):
     walk, replaced = support_file.sanitise({oid: raw}, _support_known())
     assert re.fullmatch(invented, walk[oid]), walk[oid]
@@ -839,7 +864,7 @@ async def test_an_administrators_entries_come_before_a_definition():
 
 
 WALKS = Path(__file__).with_name("device_walks")
-_SOURCE = re.compile(r"^[A-Za-z][\w-]*-MIB::[A-Za-z][\w-]* (1\.3\.6\.1(?:\.\d+)+)$", re.MULTILINE)
+_SOURCE = re.compile(r"^[A-Za-z][\w-]*-(?:MIB|SMI)::[A-Za-z][\w-]* (1\.3\.6\.1(?:\.\d+)+)$", re.MULTILINE)
 # Closed vocabulary: an arbitrary string could be a real short host name,
 # even if it contains neither an address nor a domain. Review new labels here.
 _WALK_TEXT = {
@@ -882,22 +907,131 @@ _WALK_TEXT = {
     "EXAMPLE-4",
     "EdgeOS EXAMPLE-4 by example",
     "2.0.9",
+    # Firewall inventory, synthetic hardware readings and cluster roles.
+    "EXAMPLE-GW",
+    "R81.20",
+    "4294967296",
+    "1610612736",
+    "81",
+    "Up",
+    "Down",
+    "standby",
+    "Voltage 1",
+    "EXAMPLE-FW",
+    "SonicOS 7.1.2-0123",
+    "RPM",
+    "C",
+    "Firebox M290",
+    "sysA: 12.10.2 sysB: 12.8.0",
+    # UPS cards and power strips: invented descriptions, models, versions and
+    # item names, and the UPS-MIB well-known alarms an alarm row points at
+    # (upsAlarmBatteryBad, upsAlarmOnBattery, upsAlarmFanFailure).
+    "Eaton UPS network card",
+    "EXAMPLE-UPS",
+    "1.40",
+    "2.1.5",
+    "Liebert UPS communications card",
+    "EXAMPLE-GXT",
+    "U2.06",
+    "8.3.1.0",
+    "1.3.6.1.2.1.33.1.6.3.1",
+    "1.3.6.1.2.1.33.1.6.3.2",
+    "1.3.6.1.2.1.33.1.6.3.16",
+    "Sentry Switched PDU",
+    "EXAMPLE-PDU",
+    "8.2.1",
+    "Cord B",
+    "Outlet A1",
+    "Outlet A2",
+    "Rack inlet temperature",
+    "Raritan PX EXAMPLE-PX",
+    "EXAMPLE-PX",
+    "4.4.0.5",
+    # A server's management controller: an invented product and board name,
+    # a sensor reading as text and a volume name.
+    "EXAMPLE-SRV",
+    "EXAMPLE-BRD",
+    "4200",
+    "Volume 1",
+    # Storage systems: invented pool, dataset, drive, aggregate and volume
+    # names, a Snapshot reserve row, and the pool health words of OpenZFS.
+    "tank",
+    "tank/data",
+    "backup",
+    "ONLINE",
+    "DEGRADED",
+    "sda",
+    "sdb",
+    "aggr1",
+    "vol1",
+    "vol1/.snapshot",
 }
+# A maker whose published text names no sysObjectID is matched by its
+# registered enterprise number, cited from the IANA registry in this form.
+_ENTERPRISE = re.compile(r"^IANA enterprise number (\d+), [A-Za-z][\w .&-]*: 1\.3\.6\.1\.4\.1\.(\d+)$", re.MULTILINE)
 # The cited columns whose rows have an index of two whole numbers: Huawei's
-# fan and power tables, by slot and number in the slot. Reviewed one by
-# one: no other column may have more than one instance arc.
+# fan and power tables, by slot and number in the slot.
 _TWO_PART_INDEX = {
     "1.3.6.1.4.1.2011.5.25.31.1.1.10.1.7",  # hwEntityFanState { hwEntityFanSlot, hwEntityFanSn }
     "1.3.6.1.4.1.2011.5.25.31.1.1.18.1.6",  # hwEntityPwrState { hwEntityPwrSlot, hwEntityPwrSn }
 }
 
 
+_SENTRY4 = "1.3.6.1.4.1.1718.4.1"
+_PDU2 = "1.3.6.1.4.1.13742.6"
+# The cited power strip columns and the number of index parts their MIB
+# gives them (Sentry4-MIB: unit, then cord, sensor or fan, then phase or
+# outlet; PDU2-MIB: pduId, then board type and index, an outlet, or an inlet
+# or outlet and its sensor type).
+_INDEX_ARCS = {
+    **dict.fromkeys(
+        (
+            f"{_SENTRY4}.3.2.1.3",  # st4InputCordName
+            f"{_SENTRY4}.3.3.1.1",  # st4InputCordState
+            f"{_SENTRY4}.3.3.1.2",  # st4InputCordStatus
+            f"{_SENTRY4}.3.3.1.3",  # st4InputCordActivePower
+            f"{_SENTRY4}.3.3.1.7",  # st4InputCordPowerUtilized
+            f"{_SENTRY4}.3.3.1.11",  # st4InputCordFrequency
+            f"{_SENTRY4}.9.2.1.3",  # st4TempSensorName
+            f"{_SENTRY4}.9.3.1.2",  # st4TempSensorStatus
+            f"{_SENTRY4}.14.2.1.3",  # st4FanSensorName
+            f"{_SENTRY4}.14.3.1.2",  # st4FanSensorStatus
+            f"{_PDU2}.3.5.3.1.3",  # outletName
+        ),
+        2,
+    ),
+    **dict.fromkeys(
+        (
+            f"{_SENTRY4}.5.3.1.3",  # st4PhaseVoltage
+            f"{_SENTRY4}.8.2.1.3",  # st4OutletName
+            f"{_SENTRY4}.8.3.1.1",  # st4OutletState
+            f"{_SENTRY4}.8.3.1.7",  # st4OutletActivePower
+            f"{_PDU2}.3.2.3.1.6",  # boardFirmwareVersion
+            f"{_PDU2}.3.3.4.1.7",  # inletSensorDecimalDigits
+            f"{_PDU2}.3.5.4.1.7",  # outletSensorDecimalDigits
+            f"{_PDU2}.5.2.3.1.3",  # measurementsInletSensorState
+            f"{_PDU2}.5.2.3.1.4",  # measurementsInletSensorValue
+            f"{_PDU2}.5.4.3.1.3",  # measurementsOutletSensorState
+            f"{_PDU2}.5.4.3.1.4",  # measurementsOutletSensorValue
+        ),
+        3,
+    ),
+}
+
+
 def _column(oid: str) -> str:
-    """The object an instance of the walk belongs to: all but its last arc,
-    or its last two under a column of ``_TWO_PART_INDEX``."""
+    """The object an instance of the walk belongs to."""
+    # Check Point sk185047: only these two invented peer IPv4 indexes
+    # with the documented trailing .0 are permitted, on this column alone.
+    tunnel = "1.3.6.1.4.1.2620.500.9002.1.3"
+    if oid in (f"{tunnel}.192.0.2.1.0", f"{tunnel}.192.0.2.2.0"):
+        return tunnel
     column = oid.rpartition(".")[0]
     outer = column.rpartition(".")[0]
-    return outer if outer in _TWO_PART_INDEX else column
+    if outer in _TWO_PART_INDEX or _INDEX_ARCS.get(outer) == 2:
+        return outer
+    outermost = outer.rpartition(".")[0]
+    return outermost if _INDEX_ARCS.get(outermost) == 3 else column
 
 
 def _unique(pairs: list) -> dict:
@@ -916,11 +1050,11 @@ def _walk_fixture(definition: dd.Definition, folder: Path = WALKS) -> dict:
     assert isinstance(fixture["expected"], dict) and fixture["expected"], "missing expected readings"
     sources = set(_SOURCE.findall(definition.notes))
     assert sources, "cite MODULE-MIB::object and its numeric OID in notes"
+    # An enterprise prefix is a source only when both numbers of its line agree.
+    sources |= {f"1.3.6.1.4.1.{number}" for number, arc in _ENTERPRISE.findall(definition.notes) if number == arc}
     assert set(definition.match.sys_object_id) <= sources, "uncited sysObjectID prefix"
     for oid, value in rows.items():
-        # One instance arc only (two under ``_TWO_PART_INDEX``). In particular,
-        # don't silently accept an address encoded as a table index, or treat
-        # arbitrary text as an OID.
+        # One instance arc only, except for the reviewed indexes in _column.
         assert custom_oids.OID_RE.fullmatch(oid) and _column(oid) in sources, f"uncited walk object: {oid}"
         if oid == recognition.SYS_OBJECT_ID_OID:
             assert custom_oids.OID_RE.fullmatch(value) and (value in sources or value.rpartition(".")[0] in sources)
@@ -988,11 +1122,261 @@ async def test_shipped_definition_against_its_walk(key, monkeypatch):
         "custom_values",
     )
     actual = {name: result[name] for name in metrics if result.get(name) is not None}
+    if result.get("if_details"):
+        actual["interfaces"] = {str(row["if_index"]): row["status"] for row in result["if_details"]}
     for check in (*hc.CHECKS, *hc.STATE_ONLY_CHECKS):
         items = (result.get(check.result_key) or {}).get(check.items_key)
         if items:
             actual[check.result_key] = {str(item["index"]): [item["class"], item["name"]] for item in items}
+    if result.get("ups"):
+        # A UPS or power strip: its whole power state (netcontrol/power_units.py).
+        actual["ups"] = result["ups"]
+    if result.get(storage_units.RESULT_KEY):
+        # A storage system: its whole NAS state (netcontrol/storage_units.py).
+        actual["nas"] = result[storage_units.RESULT_KEY]
     assert actual == fixture["expected"]
+
+
+@pytest.mark.parametrize(
+    ("key", "model", "serial", "version", "tracked"),
+    [
+        ("eaton_ups", "EXAMPLE-UPS", "", "2.1.5", ("eaton-ups-card", "2.1.5")),
+        ("vertiv_ups", "EXAMPLE-GXT", "", "8.3.1.0", ("liebert-ups-card", "8.3.1.0")),
+        ("servertech_pdu", "EXAMPLE-PDU", "EXAMPLE0001", "8.2.1", ("servertech-pro", "8.2.1")),
+        ("raritan_pdu", "EXAMPLE-PX", "EXAMPLE0002", "4.4.0.5", ("raritan-px", "4.4.0.5")),
+    ],
+)
+async def test_power_unit_walk_discovery_and_software(monkeypatch, key, model, serial, version, tracked):
+    rows = _walk_fixture(dd.loaded().by_type[key])["walk"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.12", 1.0, _V2C)
+    assert device is not None
+    assert (device["device_type"], device["device_category"]) == (key, "ups")
+    assert (device["model"], device["serial_number"], device["software_version"]) == (model, serial, version)
+    assert classify_host(device["device_type"], device["model"], device["software_version"]) == tracked
+
+
+def test_power_unit_states_raise_the_ups_alerts():
+    """The expected state of each walk, through the checks an APC UPS has."""
+
+    def raised(key: str) -> dict[str, dict]:
+        state = _walk_fixture(dd.loaded().by_type[key])["expected"]["ups"]
+        checks = power_units.alert_checks(state)
+        assert set(power_units.cleared_alerts(state, checks)) >= set(power_units.ALERT_METRICS) - {
+            check["metric"] for check in checks
+        }
+        return {check["metric"]: check for check in checks}
+
+    eaton = raised("eaton_ups")
+    assert set(eaton) == {"ups_on_battery", "ups_battery", "ups_fault"}
+    assert eaton["ups_on_battery"]["severity"] == "critical"  # on battery and the battery is low
+    assert eaton["ups_fault"]["message"] == "UPS reports: fan failure"
+    vertiv = raised("vertiv_ups")
+    assert set(vertiv) == {"ups_battery"} and "needs replacing" in vertiv["ups_battery"]["message"]
+    assert raised("servertech_pdu") == {}
+    raritan = raised("raritan_pdu")
+    assert set(raritan) == {"ups_overload"} and raritan["ups_overload"]["message"].startswith("PDU overloaded")
+    off = {**_walk_fixture(dd.loaded().by_type["servertech_pdu"])["expected"]["ups"], "output_status": 7}
+    assert [check["message"] for check in power_units.alert_checks(off)] == ["PDU output off: Off"]
+    # An APC state has no reader: what it raised and cleared before, no more.
+    apc_state = {"output_status": 2, "battery_status": 2}
+    assert power_units.alert_checks(apc_state) == []
+    assert "ups_fault" not in power_units.cleared_alerts(apc_state, [])
+    samples = power_units.metric_samples(7, _walk_fixture(dd.loaded().by_type["raritan_pdu"])["expected"]["ups"])
+    assert (7, "ups_outlet_power_w", '{"outlet": "Outlet A2"}', 130.5) in samples
+    assert (7, "ups_outlet_power_max_w", "{}", 425.0) in samples and (7, "ups_input_power_w", "{}", 1850.0) in samples
+
+
+@pytest.mark.parametrize(
+    ("key", "model", "serial", "version", "tracked"),
+    [
+        ("checkpoint_gaia", "EXAMPLE-GW", "EXAMPLE0001", "R81.20", ("gaia", "81.20")),
+        ("sonicwall_sonicos", "EXAMPLE-FW", "EXAMPLE0002", "SonicOS 7.1.2-0123", ("sonicos", "7.1.2.0123")),
+        ("watchguard_firebox", "Firebox M290", "", "12.10.2", ("fireware", "12.10.2")),
+    ],
+)
+async def test_firewall_walk_discovery_and_software(monkeypatch, key, model, serial, version, tracked):
+    rows = _walk_fixture(dd.loaded().by_type[key])["walk"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.10", 1.0, _V2C)
+    assert device is not None
+    assert (device["device_type"], device["device_category"]) == (key, "firewall")
+    assert device["sys_name"] == "device-1.example.com"
+    assert (device["model"], device["serial_number"], device["software_version"]) == (model, serial, version)
+    assert classify_host(device["device_type"], device["model"], device["software_version"]) == tracked
+
+
+async def test_server_controller_walk_discovery_and_software(monkeypatch):
+    rows = _walk_fixture(dd.loaded().by_type["supermicro_bmc"])["walk"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.13", 1.0, _V2C)
+    assert device is not None
+    assert (device["device_type"], device["device_category"]) == ("supermicro_bmc", "server")
+    assert device["sys_name"] == "device-1.example.com"
+    # The version is the MIB's three numbers (major, minor, build), joined.
+    assert (device["model"], device["serial_number"], device["software_version"]) == (
+        "EXAMPLE-SRV",
+        "EXAMPLE0001",
+        "1.73.6",
+    )
+    assert classify_host(device["device_type"], device["model"], device["software_version"]) == (
+        "supermicro-bmc",
+        "1.73.6",
+    )
+    # Two of the three numbers are no version, and a placeholder no serial.
+    del rows["1.3.6.1.4.1.21317.1.5.7.0"]
+    rows["1.3.6.1.4.1.21317.1.16.3.6.0"] = "N/A"
+    device = await snmp._snmp_get("192.0.2.13", 1.0, _V2C)
+    assert device is not None
+    assert (device["serial_number"], device["software_version"]) == ("EXAMPLE0002", "")
+    definition = dd.loaded().by_type["supermicro_bmc"]
+    agent = Agent(rows, rows)
+    view = await preview.readings(definition, agent.get, agent.walk_table)
+    assert view["identity"]["version"] is None
+    assert view["identity"]["serial"] == {"value": "EXAMPLE0002", "oid": "1.3.6.1.4.1.21317.1.16.2.4.0"}
+
+
+@pytest.mark.parametrize(("key", "platform"), [("qnap_nas", "qts"), ("netapp_ontap", "ontap"), ("truenas", "truenas")])
+async def test_storage_walk_discovery_and_software(monkeypatch, key, platform):
+    rows = _walk_fixture(dd.loaded().by_type[key])["walk"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.14", 1.0, _V2C)
+    assert device is not None
+    assert (device["device_type"], device["device_category"]) == (key, "server")
+    assert device["sys_name"] == "device-1.example.com"
+    # No maker documents a model, serial or version object openly: none is made up.
+    assert (device["model"], device["serial_number"], device["software_version"]) == ("", "", "")
+    # A version stored on the host some other way is tracked under the maker's platform.
+    assert classify_host(key, "", "") == (platform, "")
+    assert classify_host(key, "", "5.1.0") == (platform, "5.1.0")
+
+
+def test_storage_states_raise_the_nas_alerts():
+    """The expected state of each walk, through the checks a Synology NAS has."""
+
+    def raised(key: str) -> tuple[dict[str, dict], list[str]]:
+        state = _walk_fixture(dd.loaded().by_type[key])["expected"]["nas"]
+        checks = synology_snmp.alert_checks(state)
+        return {check["metric"]: check for check in checks}, synology_snmp.cleared_alerts(state, checks)
+
+    truenas, cleared = raised("truenas")
+    assert set(truenas) == {"synology_storage", "synology_volume_full", "synology_disk_temperature"}
+    assert (truenas["synology_storage"]["severity"], truenas["synology_storage"]["message"]) == (
+        "warning",
+        "NAS storage problem: backup degraded",
+    )
+    assert truenas["synology_volume_full"]["message"] == "NAS volume nearly full: tank 90% (threshold 90%)"
+    assert truenas["synology_disk_temperature"]["severity"] == "critical"
+    assert "61.5 °C on sdb" in truenas["synology_disk_temperature"]["message"]
+    # What the MIB has no object for (system, power, fans, expansion units) is never cleared.
+    assert cleared == ["synology_disk", "synology_disk_bad_sectors"]
+    netapp, cleared = raised("netapp_ontap")
+    assert set(netapp) == {"synology_volume_full"}
+    assert netapp["synology_volume_full"]["message"] == "NAS volume nearly full: vol1 92% (threshold 90%)"
+    assert cleared == ["synology_storage"]
+    state = _walk_fixture(dd.loaded().by_type["truenas"])["expected"]["nas"]
+    samples = synology_snmp.metric_samples(7, state)
+    assert (7, "synology_volume_used_pct", '{"volume": "tank"}', 90.0) in samples
+    assert (7, "synology_disk_temperature_c", '{"disk": "sdb"}', 61.5) in samples
+    assert synology_snmp.host_identity(state) == ("", "", "")
+    # QNAP documents no storage object openly: its definition has no reader.
+    assert "qnap_nas" not in storage_units.DEVICE_TYPES
+    assert "nas" not in _walk_fixture(dd.loaded().by_type["qnap_nas"])["expected"]
+
+
+async def test_storage_walk_unknown_health_and_a_table_cut_short():
+    rows = dict(_walk_fixture(dd.loaded().by_type["truenas"])["walk"])
+    rows["1.3.6.1.4.1.50536.1.1.1.1.3.2"] = "SUSPENDED"
+    del rows["1.3.6.1.4.1.50536.1.6.1.1.4.1"]
+    cut: set[str] = set()
+
+    async def walk_table(oid, _cap):
+        return {key: value for key, value in rows.items() if key.startswith(oid + ".")}, oid not in cut
+
+    state = await storage_units.read_status("truenas", None, walk_table)
+    tank, backup = state["volumes"]
+    # A pool whose dataset gave no available bytes has no size, not a guessed one.
+    assert (tank["total_bytes"], tank["free_bytes"], tank["used_pct"]) == (None, None, None)
+    # A health word OpenZFS does not list is shown and held: not raised, not cleared.
+    assert (backup["status_label"], backup["status_class"]) == ("SUSPENDED", "unknown")
+    checks = synology_snmp.alert_checks(state)
+    assert "synology_storage" not in {check["metric"] for check in checks}
+    assert "synology_storage" not in synology_snmp.cleared_alerts(state, checks)
+    # A table not read to its end: its alerts are neither raised nor cleared.
+    cut.update({storage_units.DATASET_USED, storage_units.HDD_TEMP_VALUE})
+    state = await storage_units.read_status("truenas", None, walk_table)
+    assert (state["volumes"], state["disks"]) == (None, None)
+    assert synology_snmp.alert_checks(state) == [] and synology_snmp.cleared_alerts(state, []) == []
+    cut.add(storage_units.DF_FILE_SYS)
+    state = await storage_units.read_status("netapp_ontap", None, walk_table)
+    assert state["volumes"] is None and synology_snmp.cleared_alerts(state, []) == []
+    # A device that answers none of the objects has no state at all.
+    cut.clear()
+    rows.clear()
+    assert await storage_units.read_status("truenas", None, walk_table) == {}
+    assert await storage_units.read_status("netapp_ontap", None, walk_table) == {}
+
+
+def test_a_joined_identity_source_is_limited_and_needs_every_part():
+    source = dd.IdentitySource(oid=f"{BASE}.1.0", join=(f"{BASE}.2.0", f"{BASE}.3.0"), after="v")
+    assert source.oids == (f"{BASE}.1.0", f"{BASE}.2.0", f"{BASE}.3.0")
+    assert source.read_from("version", {f"{BASE}.1.0": "v2", f"{BASE}.2.0": 0, f"{BASE}.3.0": " 14 "}) == "2.0.14"
+    assert source.read_from("version", {f"{BASE}.1.0": "v2", f"{BASE}.3.0": 14}) == ""
+    until = '      until: ","\n'
+    three, four = (", ".join(f'"{BASE}.8.{n}.0"' for n in range(count)) for count in (3, 4))
+    version = dd.parse_definition(ACME.replace(until, f"{until}      join: [{three}]\n")).identity["version"][0]
+    assert version.join == tuple(f"{BASE}.8.{n}.0" for n in range(3))
+    with pytest.raises(dd.DefinitionError, match="holds at most 3 OIDs"):
+        dd.parse_definition(ACME.replace(until, f"{until}      join: [{four}]\n"))
+
+
+async def test_firewall_walk_missing_and_unknown_values(monkeypatch):
+    definition = dd.loaded().by_type["checkpoint_gaia"]
+    rows = _walk_fixture(definition)["walk"]
+    rows["1.3.6.1.4.1.2620.1.6.16.3.0"] = "N/A"
+    rows["1.3.6.1.4.1.2620.1.6.7.9.1.1.2.2"] = "unknown"
+    del rows["1.3.6.1.4.1.2620.1.6.7.4.3.0"]
+    del rows["1.3.6.1.4.1.2620.1.5.6.0"]
+    _fake_snmp_agent(monkeypatch, rows)
+    device = await snmp._snmp_get("192.0.2.11", 1.0, _V2C)
+    assert device is not None and device["serial_number"] == ""
+    agent = Agent(rows, rows)
+    view = await preview.readings(definition, agent.get, agent.walk_table)
+    assert view["memory"] is None
+    assert view["tables"]["checkpoint_power"][1]["class"] == sh.TRANSITIONAL
+    assert not next(r["values"] for r in view["readings"] if r["metric"] == "custom_gaia_ha_state")
+    del rows["1.3.6.1.4.1.2620.1.1.25.3.0"]
+    assert recognition.recognise(rows[recognition.SYS_OBJECT_ID_OID], "", rows).definition is None
+
+
+@pytest.mark.parametrize("suffix", [".0", ""])
+def test_firewall_walk_hides_tunnel_index_without_address_column(suffix):
+    tunnel = "1.3.6.1.4.1.2620.500.9002.1.3"
+    walk, replaced = support_file.sanitise({f"{tunnel}.198.51.100.41{suffix}": 131})
+    assert walk == {f"{tunnel}.192.0.2.1{suffix}": 131}
+    assert replaced == {"addresses": 1}
+
+
+async def test_firewall_walk_partial_tables_and_missing_sensors():
+    definition = dd.loaded().by_type["sonicwall_sonicos"]
+    rows = _walk_fixture(definition)["walk"]
+    rows = {oid: value for oid, value in rows.items() if not oid.startswith("1.3.6.1.4.1.8741.1.3.3.")}
+    agent = Agent(rows, rows, cut={"1.3.6.1.4.1.8741.1.3.2.1.1.1.1"})
+    view = await preview.readings(definition, agent.get, agent.walk_table)
+    assert [r["metric"] for r in view["readings"] if r["values"]] == ["custom_sonicos_connections"]
+    del rows["1.3.6.1.4.1.8741.1.3.1.4.0"]
+    assert recognition.recognise(rows[recognition.SYS_OBJECT_ID_OID], "", rows).definition is None
+
+
+async def test_firewall_walk_invalid_cpu_and_missing_available_memory():
+    definition = dd.loaded().by_type["watchguard_firebox"]
+    rows = _walk_fixture(definition)["walk"]
+    rows["1.3.6.1.4.1.3097.6.3.77.0"] = 10001
+    del rows["1.3.6.1.4.1.2021.4.27.0"]
+    agent = Agent(rows, rows)
+    view = await preview.readings(definition, agent.get, agent.walk_table)
+    assert view["cpu_percent"] is None and view["memory"] is None
+    assert view["identity"]["version"]["value"] == "12.10.2"
 
 
 def test_a_shipped_definition_needs_a_walk_and_sources(tmp_path):
@@ -1038,6 +1422,17 @@ def test_every_builtin_file_loads():
 # The kinds of device Plexus did not read before their definition: a file of
 # these says what is read, so nothing is there to compare it with.
 NEW_KINDS = {
+    "qnap_nas",
+    "netapp_ontap",
+    "truenas",
+    "eaton_ups",
+    "vertiv_ups",
+    "servertech_pdu",
+    "raritan_pdu",
+    "supermicro_bmc",
+    "checkpoint_gaia",
+    "sonicwall_sonicos",
+    "watchguard_firebox",
     "dell_os10",
     "extreme_exos",
     "hp_comware",

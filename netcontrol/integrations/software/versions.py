@@ -75,6 +75,22 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "routeros": {"label": "MikroTik RouterOS", "psirt": None},
     "vyos": {"label": "VyOS", "psirt": None},
     "edgeos": {"label": "Ubiquiti EdgeOS (EdgeRouter)", "psirt": None},
+    "gaia": {"label": "Check Point Gaia", "psirt": None},
+    "sonicos": {"label": "SonicWall SonicOS", "psirt": None},
+    "fireware": {"label": "WatchGuard Fireware", "psirt": None},
+    # UPS cards and rack power strips read over SNMP (netcontrol/power_units.py).
+    "eaton-ups-card": {"label": "Eaton UPS network card", "psirt": None},
+    "liebert-ups-card": {"label": "Vertiv Liebert UPS card", "psirt": None},
+    "raritan-px": {"label": "Raritan PX power strip", "psirt": None},
+    "servertech-pro": {"label": "Server Technology PRO power strip", "psirt": None},
+    # A server's management controller: the controller's own firmware.
+    "supermicro-bmc": {"label": "Supermicro BMC firmware", "psirt": None},
+    # Storage systems recognised by a device definition. None of the three
+    # gives its version in an object its maker documents openly: the entry
+    # is for a version a sync or a person stores on the host.
+    "qts": {"label": "QNAP QTS / QuTS hero", "psirt": None},
+    "ontap": {"label": "NetApp ONTAP", "psirt": None},
+    "truenas": {"label": "TrueNAS", "psirt": None},
     # An APC Smart-UPS host is two tracked devices: its Network Management
     # Card (the host's own version, the card's AOS firmware) and the UPS
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
@@ -135,6 +151,17 @@ DEVICE_TYPE_PLATFORMS = {
     "mikrotik_routeros": "routeros",
     "vyos": "vyos",
     "ubiquiti_edgerouter": "edgeos",
+    "checkpoint_gaia": "gaia",
+    "sonicwall_sonicos": "sonicos",
+    "watchguard_firebox": "fireware",
+    "eaton_ups": "eaton-ups-card",
+    "vertiv_ups": "liebert-ups-card",
+    "raritan_pdu": "raritan-px",
+    "servertech_pdu": "servertech-pro",
+    "supermicro_bmc": "supermicro-bmc",
+    "qnap_nas": "qts",
+    "netapp_ontap": "ontap",
+    "truenas": "truenas",
     "apc_ups": "apc-nmc",
     "synology_dsm": "dsm",
 }

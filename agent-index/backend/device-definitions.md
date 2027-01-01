@@ -23,6 +23,33 @@ frontend `src/lib/deviceTypes.ts`. `ubiquiti_edgeswitch.yaml` is matched by an
 object it answers (no documented sysObjectID); `huawei_vrp.yaml` needs row
 rules in `netcontrol/cpu_memory.py` (a row per physical entity);
 `mikrotik_routeros.yaml` reads a single object as a one-row table.
+`eaton_ups.yaml`, `vertiv_ups.yaml`, `raritan_pdu.yaml` and
+`servertech_pdu.yaml` give the type and identity of a UPS or power strip;
+its power state is read by `netcontrol/power_units.py` (one reader per MIB,
+keyed by device type) into the APC UPS state, metrics and alerts, and the
+walk's `expected` holds it whole under `ups`. A maker that documents no
+sysObjectID is matched by its enterprise prefix, cited as
+`IANA enterprise number <n>, <name>: 1.3.6.1.4.1.<n>`, plus an `answers`
+object. Columns indexed by two or three numbers go in `_INDEX_ARCS`.
+`checkpoint_gaia.yaml` uses `prefer: true` for appliance identity. Only a
+certain built-in that sets the type can prefer those sources in discovery;
+preview tries every declared source in order. Keep serials and other private
+objects covered by `support_file.py`.
+`supermicro_bmc.yaml` (a server's management controller) is matched by one
+`answers` object alone, because its MIB names no sysObjectID. Such an object
+also goes in `_IDENTITY_OIDS` of `netcontrol/routes/snmp.py`, so no device
+gets a second request to find out that it is not one. Its version is three
+numbers in the MIB: an identity source's `join` lists up to three more
+instances whose text follows the first, a dot between each; a missing part
+gives no value. The walk's `identity` holds the first instance's answer.
+`truenas.yaml` and `netapp_ontap.yaml` give the type and name of a storage
+system; its pools, volumes, drives and space are read by
+`netcontrol/storage_units.py` (one reader per source, keyed by device type)
+into the Synology NAS state, metrics and alerts, and the walk's `expected`
+holds it whole under `nas`. A key the source has no object for is None or
+empty there, so it raises and clears nothing. `qnap_nas.yaml` has no reader:
+its maker's MIB was not reviewed. A storage type whose page shows the NAS
+card goes in `NAS_TYPES` of the frontend `src/lib/deviceTypes.ts`.
 
 1. Add `netcontrol/device_definitions/<key>.yaml`. Use schema 1, a unique key
    matching the filename, revision 1 (increase on edits), title, vendor, device
@@ -45,12 +72,14 @@ rules in `netcontrol/cpu_memory.py` (a row per physical entity);
      A table indexed by two numbers needs its column in `_TWO_PART_INDEX`.
      Use names like device-1.example.com and serials like EXAMPLE0001. Add
      fixed model or sensor literals to `_WALK_TEXT` after review. Address
-     strings and multi-part indexes are rejected.
+      strings and unreviewed multi-part indexes are rejected. `_column`
+      permits two fixed documentation addresses for Check Point's tunnelState column.
    - `identity`: each field's raw answers in source order, or `{}`.
    - `expected`: calculate the first poll's readings independently. Include
      all returned CPU, memory and uptime values in poll units, nonempty health
      checks by index as `[class, name]`, and any `custom_metrics` and
-     `custom_values`. For example 372345 hundredths of a second gives 3723
+      `custom_values`. Include `interfaces` by index for IF-MIB status rows.
+      For example 372345 hundredths of a second gives 3723
      whole seconds. A peer needing confirmation can still be transitional.
 4. CI's backend shards collect `tests/test_device_definitions.py` on either
    file change. `test_shipped_definition_against_its_walk` discovers YAML

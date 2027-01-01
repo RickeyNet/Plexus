@@ -28,6 +28,20 @@ DEVICE_TYPE_CATEGORIES: dict[str, str] = {
     "synology_dsm": "server",
     # A Cato Socket is drawn as a security gateway.
     "cato_socket": "firewall",
+    "checkpoint_gaia": "firewall",
+    "sonicwall_sonicos": "firewall",
+    "watchguard_firebox": "firewall",
+    # Rack power strips share the power category (no category of their own).
+    "eaton_ups": "ups",
+    "vertiv_ups": "ups",
+    "raritan_pdu": "ups",
+    "servertech_pdu": "ups",
+    # A server's management controller is drawn and filtered as a server.
+    "supermicro_bmc": "server",
+    # Storage systems are drawn and filtered as servers, like a Synology NAS.
+    "qnap_nas": "server",
+    "netapp_ontap": "server",
+    "truenas": "server",
 }
 
 
