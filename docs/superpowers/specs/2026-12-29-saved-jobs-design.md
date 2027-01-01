@@ -76,7 +76,7 @@ the first step lands.
 | Instruction set | `template_id`, with `template_name` kept as text | Optional, as on a job. No text is pinned: a launch runs the instruction set as it is at that moment, and the new job pins it as every job does (`template_sha256`). |
 | Inputs | `parameters` (JSON) | Coerced against the task's input schema at save. A secret input stores the reference only, as a job does. |
 | Priority | `priority` | 0 to 4, default 2. |
-| Mode | `commit` (0 or 1) | The mode a one-click launch uses. Default 0, a dry run. |
+| Mode | `commit_mode` (0 or 1) | The mode a one-click launch uses. Default 0, a dry run. |
 | Fields the launcher may change | `prompt_json` | See the next section. |
 | Sharing | `visibility` and the table `saved_job_access_groups` | See [Who may see, use and edit](#who-may-see-use-and-edit). |
 | Credential | not on the saved job | See [Credentials](#credentials). |
@@ -99,7 +99,7 @@ ask for one value (a VLAN number) and keep the rest.
 | Instruction set | When `template` is on. |
 | Priority | When `priority` is on. |
 | A task input | When its name is in `inputs`. |
-| Mode (dry run or commit) | Always. `commit` on the saved job is only the default. |
+| Mode (dry run or commit) | Always. `commit_mode` on the saved job is only the default. |
 | Credential | Always their own choice, never anyone else's (see Credentials). |
 
 A launch that sends a value for a field that is off is refused with `422` and
