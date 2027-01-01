@@ -35,7 +35,7 @@ const TABS: { key: Tab; label: string; path: string; feature: string }[] = [
   { key: 'saved', label: 'Saved Jobs', path: '/saved-jobs', feature: 'jobs' },
   { key: 'schedules', label: 'Schedules', path: SCHEDULE_PATH, feature: 'jobs' },
   { key: 'workflows', label: 'Workflows', path: '/job-workflows', feature: 'jobs' },
-  // Jobs awaiting approval: only for holders of jobs.approve (and admins).
+  // Jobs and workflow steps: only for holders of jobs.approve (and admins).
   { key: 'approvals', label: 'Approvals', path: '/approvals', feature: 'jobs.approve' },
   { key: 'commands', label: 'Show Commands', path: '/show-commands', feature: 'jobs' },
   { key: 'diagnosis', label: 'Diagnosis', path: '/diagnosis', feature: 'jobs' },
@@ -66,8 +66,9 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
     guide: 'Running-Jobs#workflows',
   },
   approvals: {
-    title: 'Approve Held Jobs',
-    text: 'Jobs launched from a task that requires approval wait here until someone other than the requester approves or denies them. Approved jobs join the queue and run as usual; denied jobs never run.',
+    title: 'Review Jobs and Workflow Steps',
+    text: 'You can approve or deny requests from other people. Approved jobs join the queue; denied jobs never run. For a workflow step, check the deadline and what follows each decision. Denying a step can start other steps.',
+    guide: 'Running-Jobs#approvals',
   },
   commands: {
     title: 'Run Show Commands',

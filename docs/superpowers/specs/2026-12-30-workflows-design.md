@@ -5,10 +5,10 @@ workflow API (create, read, edit, copy, delete, validate), the engine
 (`netcontrol/workflow_engine.py`: start, `advance_run`, the loop, the queue
 check, cancel, the hold choices, the time limit, `jobs.end_reason`), the
 run routes, the approval steps (approve, deny, the list of waiting steps
-`GET /api/workflow-runs/approvals`) and the notice that an approval step
+`GET /api/workflow-runs/approvals` and the Approvals tab) and the notice that an approval step
 waits (`netcontrol/workflow_notices.py`) exist. Not built: the rest of step 1
 (the runner token and heartbeat, a cancel that reaches the other server, the
-running-job count in the database), the Approvals tab entries of step 6,
+running-job count in the database)
 and the notice of a held run and of a run that succeeds. A run's end as
 `failed` or `cancelled` is told (`run_notice_pass`). Added after this design:
 a schedule and a chat preset can start a workflow, and the start dialog

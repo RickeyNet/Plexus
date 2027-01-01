@@ -169,6 +169,10 @@ its saved job as an ordinary job in the queue, launched by the person who
 started the run. A job step whose task needs approval waits in
 **Approvals** like any other job.
 
+For an **approval step**, a second person can answer on the run's page or
+in [Delegator > Approvals](jobs.md#approvals). The tab shows the note,
+deadline and steps that can follow each answer.
+
 ## The run and its page
 
 Under the workflows, **Runs** lists the runs you may see. A run's page
@@ -266,6 +270,7 @@ PUT    /api/workflows/{id}
 DELETE /api/workflows/{id}
 POST   /api/workflows/{id}/start
 GET    /api/workflow-runs
+GET    /api/workflow-runs/approvals
 GET    /api/workflow-runs/{id}
 POST   /api/workflow-runs/{id}/cancel
 POST   /api/workflow-runs/{id}/steps/{key}/resolve

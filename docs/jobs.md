@@ -20,7 +20,7 @@ names for the core objects:
 | **Assignments** | Jobs: launch, watch and history | Job | `jobs` |
 | **Saved Jobs** | Jobs kept under a name, to launch again ([Saved jobs](#saved-jobs)) | Job | `jobs` |
 | **Schedules** | Saved jobs that run once or on a calendar ([Schedules](#schedules)) | Job | `jobs` |
-| **Approvals** | Jobs waiting for your approval | Job | `jobs.approve` |
+| **Approvals** | Jobs and workflow steps waiting for your approval | Job or workflow step | `jobs.approve` |
 | **Show Commands** | Read-only show commands run on devices ([Show commands](command-runner.md)) | - | `jobs` |
 | **Diagnosis** | Runbooks of read-only checks that look for the cause of a problem ([Diagnosis runbooks](diagnosis-runbooks.md)) | - | `jobs` |
 | **Tasks** | Python and Ansible automation scripts | Playbook | `playbooks` |
@@ -164,15 +164,26 @@ job is launched; a refused launch answers `403`.
 
 ### Approvals
 
-An admin can tick **Require approval before jobs run** on a task. Every job
+Open **Delegator > Approvals** to see the jobs and workflow steps you can
+decide. You need `jobs.approve`, granted through an access group. Admins
+always have it.
+
+**Workflow steps** appear in order of deadline, soonest first. Read the
+note, check what follows each decision and open the run link for details.
+Add an optional comment, choose **Approve** or **Deny** and confirm.
+Approval counts as success. Denial or a timeout counts as failure, so it
+can start another step, such as a rollback. You cannot decide a step in a
+run you started. You also need write access to every device in the run and
+membership in one of the step's access groups if it names any.
+
+**Jobs** wait when an admin ticks **Require approval before jobs run**
+on a task. Every job
 from that task (launched, retried, run live, or started from a ChatOps
 preset) then starts in status `pending_approval` instead of `queued`. The
 queue never starts it. The task list shows an **Approval required** badge.
 
-A user with the `jobs.approve` permission (an access group grants it; admins
-always have it) opens the **Approvals** tab. It lists the jobs waiting for
-them, oldest first, with the task, targets, mode (dry run or commit), inputs
-and requester. Type an optional comment and choose:
+The tab lists waiting jobs oldest first, with the task, targets, mode
+(dry run or commit), inputs and requester. Type an optional comment and choose:
 
 - **Approve**: the job moves to `queued` and runs like any other job. If its
   instruction set changes after launch, the job is not run (see
