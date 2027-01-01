@@ -23,7 +23,7 @@ links, the readings and the comparison of two link ends),
 "Redundancy"), `netcontrol/design_traffic.py` (pure: the traffic kinds, see
 "Traffic"),
 `netcontrol/routes/design_checks.py`, `routes/db/design_checks.py`,
-migrations 0273, 0274 and 0280. Where the build settles something this document
+migrations 0273, 0274 and 0282. Where the build settles something this document
 left open:
 
 - **Link ends are compared by a run by hand.** `POST .../{id}/run`
@@ -241,7 +241,7 @@ Where the build settles something:
   prefix the capture does not keep) is *not read* for its backup; the
   second OSPF path is not worked out here.
 - **The age of a route table** is the last read that found it unchanged:
-  `route_snapshots.checked_at` (migration 0280), set by every read whose
+  `route_snapshots.checked_at` (migration 0282), set by every read whose
   text equals the stored one, since a row is written only on a change. A
   row never confirmed is as old as its `captured_at`. A table past the
   capture limit that does not hold the route is *not read*.

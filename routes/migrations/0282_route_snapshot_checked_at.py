@@ -1,5 +1,5 @@
 """
-Migration 0280: when a stored route table was last read and found unchanged.
+Migration 0282: when a stored route table was last read and found unchanged.
 
 A ``route_snapshots`` row is written only when the table changed, so its
 ``captured_at`` says when the table last changed, not how recent the reading
@@ -14,7 +14,7 @@ Running it again changes nothing.
 
 from __future__ import annotations
 
-VERSION = 280
+VERSION = 282
 DESCRIPTION = "When a stored route table was last confirmed"
 
 
