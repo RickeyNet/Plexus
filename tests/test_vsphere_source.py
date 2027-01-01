@@ -449,6 +449,47 @@ def test_api_collect_now_stores_the_inventory(api, monkeypatch):  # noqa: F811
     assert api.get("/api/topology").status_code == 200
 
 
+def test_api_sample_hosts_and_machines_reach_virtualization_availability_and_the_map(api):  # noqa: F811
+    built = api.post("/api/sources/sample?provider=vsphere")
+    assert built.status_code == 201, built.text
+    org_ref = built.json()["org_ref"]
+    raw = sample.build_sample_raw()
+
+    # The Virtualization page reads hosts from tracked states and joins VM
+    # health to the discovered records by record id, even without inventory hosts.
+    response = api.get("/api/virtualization/health")
+    assert response.status_code == 200, response.text
+    health = response.json()
+    hosts = {host["name"]: host for host in health["hosts"]}
+    assert set(hosts) == {host["name"] for host in raw["hosts"]}
+    first = hosts["esx-prod-01.example.com"]
+    assert first["entity"] == f"vsphere:{org_ref}:device:{sample.HOST_A.key}"
+    assert first["state"] == "up"
+    assert hosts["esx-prod-02.example.com"]["state"] == "unknown"
+
+    machines = api.get("/api/virtualization/virtual-machines").json()["virtual_machines"]
+    assert {vm["name"] for vm in machines} == {vm["name"] for vm in raw["virtual_machines"]}
+    vm_health = health["virtual_machines"]
+    assert {vm["name"]: vm_health[str(vm["id"])]["state"] for vm in machines} == {
+        "web-01": "up",
+        "db-01": "up",
+        "batch-01": "unknown",
+        "lab-01": "up",
+    }
+
+    availability = api.get(f"/api/availability/topology/summary?provider=vsphere&org_ref={org_ref}&days=1")
+    assert availability.status_code == 200, availability.text
+    tracked = next(row for row in availability.json()["entities"] if row["entity_id"] == sample.HOST_A.key)
+    assert tracked["current_state"] == first["state"]
+
+    # The all-groups map draws hosts from the inventory, with VMs on their host.
+    nodes = api.get("/api/topology").json()["nodes"]
+    blocks = [node["virtualization"] for node in nodes if node.get("virtualization")]
+    assert {block["host"] for block in blocks} == set(hosts)
+    web_host = next(block for block in blocks if block["host"] == first["name"])
+    assert [vm["name"] for vm in web_host["machines"]] == ["web-01"]
+
+
 def test_api_a_part_the_account_may_not_read_is_a_warning(api, monkeypatch):  # noqa: F811
     fake = _FakeVsphere()
     fake.fault_types = {"Datastore": FAULT_NO_PERMISSION}
