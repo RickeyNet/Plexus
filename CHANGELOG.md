@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Deployment correlation now includes alerts raised in the final fraction of a second before the time window closes.
 - Fixed: [Failure simulation](docs/failure-simulation.md) now says **Replies already blocked** when only the request reroutes and the same rule still blocks replies. Before, it blamed the new path.
 - Fixed: [Routing state for backup paths](docs/path-trace.md#routing-state-for-backup-paths) now shows OSPF as unknown instead of not running when Plexus cannot read any of the interfaces listed by Cisco IOS or IOS-XE.
 - Fixed: [Routing state for backup paths](docs/path-trace.md#routing-state-for-backup-paths) now shows gateway groups or spanning tree as unknown when Cisco IOS or IOS-XE rejects the command. Before, Plexus could report no groups or no spanning tree.

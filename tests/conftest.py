@@ -9,6 +9,7 @@ if sys.version_info < (3, 11) and not hasattr(_dt, "UTC"):
 
 import asyncio
 import os
+import tempfile
 import threading
 from urllib.parse import unquote, urlsplit, urlunsplit
 
@@ -97,6 +98,16 @@ def pytest_configure(config):
     # the guard holds even if this module is ever loaded as a plain plugin.
     if _PG_MODE_ERROR or not _PG_TEST_URL:
         raise pytest.UsageError(_PG_MODE_ERROR or "PLEXUS_TEST_PG_URL is required")
+
+    # Workers import the app concurrently during collection. Racing to create
+    # session.key (or replace its empty stub) can lose a whole module on one
+    # worker, changing the file counts used to assign every shard.
+    if _worker:
+        keys = tempfile.TemporaryDirectory(prefix="plexus-session-")
+        config.add_cleanup(keys.cleanup)
+        patch = pytest.MonkeyPatch()
+        config.add_cleanup(patch.undo)
+        patch.setenv("APP_SESSION_KEY_FILE", os.path.join(keys.name, "session.key"))
 
 
 def pytest_collection_modifyitems(config, items):

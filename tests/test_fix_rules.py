@@ -718,7 +718,7 @@ def test_fix_simultaneous_approvals(env, proposal):
 
         async def decide(client):
             async with httpx.AsyncClient(
-                transport=transport, base_url=str(client.raw.base_url), cookies=client.raw.cookies,
+                transport=transport, base_url=str(client.raw.base_url), cookies=client.raw.cookies.jar,
             ) as http:
                 return await http.post(
                     proposal["path"] + "/decision", headers={"X-CSRF-Token": client._csrf},
