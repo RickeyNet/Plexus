@@ -26,7 +26,7 @@ import routes.database as db
 
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.integrations.meraki.subnets import subnet_index
-from netcontrol.integrations.pathtrace.engine import Tracer
+from netcontrol.integrations.pathtrace.engine import Tracer, graph_refs
 from netcontrol.object_scope import ObjectScope
 from netcontrol.routes.path_details import trace_hops
 from netcontrol.trace_compare import LINK_STATE_NOT_KEPT
@@ -135,16 +135,44 @@ async def _sources(entries: list[tuple[int, dict]], as_of: datetime) -> tuple[di
     return snapshots, subnets
 
 
-def _links(edges: list[dict], snapshots: dict[int, dict]) -> list[dict]:
+def _links(edges: list[dict], snapshots: dict[int, dict], nodes: list[dict] | None = None) -> list[dict]:
     """The map's links with the state a kept collection gives them; the
     state of today says nothing about then."""
-    state = {
-        f"meraki:{org_ref}:{edge.get('id')}": edge.get("status")
-        for org_ref, snapshot in snapshots.items()
-        for edge in snapshot.get("edges") or []
-        if isinstance(edge, dict)
-    }
-    return [{**edge, "status": state.get(str(edge.get("id"))) or LINK_STATE_NOT_KEPT} for edge in edges]
+    state: dict[str | tuple, str | None] = {}
+    # Manager row numbers change between collections. Resolve the retained
+    # endpoints through today's map, including devices imported into inventory.
+    graph_of = None
+    for org_ref, snapshot in snapshots.items():
+        for edge in snapshot.get("edges") or []:
+            if not isinstance(edge, dict):
+                continue
+            if snapshot.get("provider") != "cisco_sdwan":
+                state[f"meraki:{org_ref}:{edge.get('id')}"] = edge.get("status")
+                continue
+            if graph_of is None:
+                graph_of, _ = graph_refs({n["id"]: n for n in nodes or []})
+            a = graph_of.get((org_ref, str(edge.get("a") or "")))
+            b = graph_of.get((org_ref, str(edge.get("b") or "")))
+            tunnel = edge.get("kind") == "vpn"
+            if a is None or b is None or (tunnel and not all(edge.get(k) for k in ("a_port", "b_port", "encap"))):
+                continue
+            key = (
+                f"meraki:{org_ref}", "vpn" if tunnel else "wan", a, b,
+                edge.get("a_port") or "", edge.get("b_port") or "", edge.get("encap") or "",
+            )
+            state[key] = None if key in state else edge.get("status")
+
+    def status(link: dict) -> str:
+        ident = str(link.get("id"))
+        if link.get("provider") == "cisco_sdwan":
+            key = (
+                ident.rpartition(":")[0], link.get("protocol"), link.get("from"), link.get("to"),
+                link.get("source_interface") or "", link.get("target_interface") or "", link.get("encap") or "",
+            )
+            return state.get(key) or LINK_STATE_NOT_KEPT
+        return state.get(ident) or LINK_STATE_NOT_KEPT
+
+    return [{**edge, "status": status(edge)} for edge in edges]
 
 
 async def _hosts(
@@ -211,7 +239,7 @@ async def past_tracer(as_of: datetime, scope: ObjectScope | None = None) -> Past
     if unread:
         # Only where an end sits, as for a source.
         subnets.extend(await _inventory_subnets(unread))
-    past_graph = {**graph, "edges": _links(graph.get("edges") or [], snapshots)}
+    past_graph = {**graph, "edges": _links(graph.get("edges") or [], snapshots, nodes)}
     blocks = {host_id: entry["block"] for host_id, entry in hosts.items()}
     return PastMap(
         as_of=as_of,

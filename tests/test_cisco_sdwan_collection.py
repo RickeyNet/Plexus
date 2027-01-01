@@ -65,6 +65,12 @@ class Manager:
                         "/dataservice/device/tloc": "transports",
                         "/dataservice/data/device/state/BFDSessions": "tunnels",
                         "/dataservice/statistics/approute/page": "quality",
+                        "/dataservice/device/ip/routetable": "routes",
+                        "/dataservice/template/policy/vsmart": "central",
+                        "/dataservice/template/policy/list/site": "site",
+                        "/dataservice/template/policy/list/vpn": "vpn",
+                        "/dataservice/template/policy/list/dataprefix": "dataprefix",
+                        "/dataservice/template/policy/definition/data/00000000-0000-4000-8000-000000000020": "definition",
                     }[path]
                 if name != "token":
                     assert request.headers["x-xsrf-token"] == f"xsrf-{self.logins}"
@@ -90,6 +96,9 @@ class Manager:
             return httpx.Response(200, text=f"xsrf-{self.logins}")
         if name == "logout":
             return httpx.Response(200)
+        if name == "routes":
+            assert query == {"deviceId": query["deviceId"], "address-family": "IPv4"}
+            return httpx.Response(200, json=self.data["routes"][query["deviceId"]])
         if name == "quality":
             size = int(query["count"])
             start = size if "scrollId" in query else 0
@@ -167,7 +176,8 @@ async def test_read_only_pass_uses_verified_tls_and_opaque_pages(manager, monkey
     result = await collector.collect_cisco_sdwan(manager.client(), page_size=1)
     assert result["complete"] and result["inventory_complete"]
     assert manager.calls == ["login", "token", "server", "controllers", "edges", "devices", "siteup",
-                             "sitepartial", "sitedown", "transports", "tunnels", "tunnels", "quality", "quality", "logout"]
+                             "sitepartial", "sitedown", "transports", "tunnels", "tunnels", "quality", "quality",
+                             "routes", "routes", "central", "site", "vpn", "dataprefix", "definition", "logout"]
     assert manager.starts == [None, CURSOR]
     assert result["parts"]["tunnels"]["pages"] == 2
     assert result["parts"]["quality"]["pages"] == 2
@@ -456,6 +466,64 @@ async def test_unprovable_last_page_is_partial(manager, info):
     manager.overrides["tunnels"] = [None, httpx.Response(200, json=page)]
     result = await collector.collect_cisco_sdwan(manager.client(), page_size=1)
     assert not result["complete"] and result["tunnels"] is None and len(manager.starts) == 2
+
+
+async def test_forwarding_reads_restart_and_discard_incomplete_evidence(manager):
+    manager.overrides["routes"] = [None, httpx.Response(401)]
+    manager.data["definition"]["description"] = "private template notes"
+    raw = await collector.collect_cisco_sdwan(manager.client())
+    assert raw["complete"] and manager.calls.count("routes") == 4
+    assert "private template notes" not in json.dumps(raw)
+    manager.data["routes"]["192.0.2.5"]["pageInfo"] = {"moreEntries": True}
+    manager.overrides["definition"] = [httpx.Response(403)]
+    incomplete = await collector.collect_cisco_sdwan(manager.client())
+    assert incomplete["inventory_complete"] and not incomplete["complete"]
+    assert set(incomplete["routes"]) == {"unit-4"} and incomplete["policies"] is None
+    assert incomplete["parts"]["routes"]["reason"] == "partial"
+    assert incomplete["parts"]["policies"]["reason"] == "refused"
+    assert len(build_snapshot(incomplete)["edges"]) == 4
+
+
+@pytest.mark.parametrize("dataset", ["routes", "site", "vpn", "dataprefix"])
+async def test_inconsistent_forwarding_totals_discard_the_incomplete_read(manager, dataset):
+    body = manager.data["routes"]["192.0.2.4"] if dataset == "routes" else manager.data[dataset]
+    count = len(body["data"])
+    body["pageInfo"] = {"moreEntries": False, "count": count, "totalCount": count + 1}
+    raw = await collector.collect_cisco_sdwan(manager.client())
+    assert raw["inventory_complete"] and not raw["complete"]
+    if dataset == "routes":
+        assert set(raw["routes"]) == {"unit-5"}
+    else:
+        assert raw["policies"] is None
+
+
+async def test_overlay_default_reaches_hub_policy_in_same_vpn_and_fabric(manager):
+    from netcontrol.integrations.meraki.subnets import subnet_index
+    from netcontrol.integrations.meraki.unified import meraki_graph_id
+
+    from test_path_trace import _tracer
+
+    # A branch default points at a hub. Internet breakout applies there only,
+    # to traffic arriving over a tunnel. The hub also has a default drop.
+    manager.data["routes"]["192.0.2.4"]["data"][1]["prefix"] = "0.0.0.0/0"
+    manager.data["site"]["data"][0]["entries"] = [{"siteId": "30-39"}]
+    manager.data["central"]["data"][0]["policyDefinition"]["assembly"][0]["entries"][0]["direction"] = "tunnel"
+    manager.data["definition"]["defaultAction"]["type"] = "drop"
+    snapshot = build_snapshot(await collector.collect_cisco_sdwan(manager.client()))
+    other = build_snapshot(await collector.collect_cisco_sdwan(manager.client()))
+    other["sdwan_policy"] = None
+    snapshots = {5: other, 6: snapshot}
+    subnets = [{"org_ref": ref, **row} for ref, snap in snapshots.items() for row in subnet_index(snap)]
+    tracer = _tracer(snapshots, subnets=subnets)
+    flow = {"source": "198.51.100.9", "destination": "203.0.113.12", "protocol": "tcp", "port": 443}
+    assert tracer.trace(**flow)["verdict"] == "unknown"
+    branch, hub = meraki_graph_id(6, "d:unit-4"), meraki_graph_id(6, "d:unit-5")
+    request = tracer.trace(**flow, source_node=branch)["request"]
+    assert request["verdict"] == "allowed"
+    assert [hop["node"] for hop in request["hops"]] == [branch, hub, None]
+    denied = tracer.trace(**{**flow, "destination": "192.0.2.90"}, source_node=branch)
+    assert denied["verdict"] == "blocked" and "Default action" in denied["summary"]
+    assert tracer.trace(**flow, source_node=meraki_graph_id(5, "d:unit-4"))["verdict"] == "unknown"
 
 
 async def test_error_envelope_and_conflicting_rows_are_not_empty_successes(manager):

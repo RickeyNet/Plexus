@@ -19,6 +19,8 @@ _PERMISSIONS = {
     "transports": "Device Monitoring read for transports",
     "tunnels": "Device Monitoring read for BFD sessions",
     "quality": "Device Monitoring read for application-aware routing statistics",
+    "routes": "Routing read for WAN edge routes",
+    "policies": "Policy Configuration read for centralized policies and lists",
 }
 _MESSAGES = {
     "login": ("password", "Manager rejected the user name or password. Check the local account and password."),
@@ -82,6 +84,8 @@ def require_inventory(result: dict) -> None:
 
 
 def read_message(name: str, reason: str) -> str:
+    if name == "routes" and reason == "partial":
+        return "Some WAN edge route tables were incomplete, stale or beyond the collection limit."
     if reason == "refused" and name in _PERMISSIONS:
         return f"Manager denied permission to read {name}. Check {_PERMISSIONS[name]}."
     return _MESSAGES.get(reason, ("request", "Could not read the Manager API. Check the server and API access."))[1]

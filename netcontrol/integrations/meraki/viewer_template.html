@@ -693,7 +693,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
       groups.push({ title: null, sections: ref.sections || [] });
       var links = edgesByNode[ref.id].map(function (e) {
         var peer = e.na === ref ? e.nb : e.na;
-        return [(EDGE[e.kind] || EDGE.lan).name, peer.label, e.na === ref ? e.a_port : e.b_port, e.na === ref ? e.b_port : e.a_port, e.status || ''];
+        var direction = e.directed ? (e.na === ref ? ' outbound' : ' inbound') : '';
+        return [(EDGE[e.kind] || EDGE.lan).name + direction, peer.label, e.na === ref ? e.a_port : e.b_port, e.na === ref ? e.b_port : e.a_port, e.status || ''];
       });
       if (links.length) groups[0].sections = groups[0].sections.concat([{ title: 'Connections', kind: 'table',
         columns: ['Type', 'Peer', 'Local port', 'Remote port', 'Status'], rows: links }]);
@@ -706,7 +707,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
       groups.push({ title: null, sections: (ref.sections || []).concat(members.length ? [{ title: 'Devices', kind: 'table',
         columns: ['Name', 'Type', 'Model', 'IP', 'Status'], rows: members }] : []) });
     } else if (selected.type === 'edge') {
-      title = ref.na.label + '  ↔  ' + ref.nb.label; sub = (EDGE[ref.kind] || EDGE.lan).name;
+      title = ref.na.label + (ref.directed ? '  →  ' : '  ↔  ') + ref.nb.label; sub = (EDGE[ref.kind] || EDGE.lan).name;
       groups.push({ title: null, sections: ref.sections || [] });
     } else {
       title = ref.title; sub = ref.sub || ''; groups.push({ title: null, sections: ref.sections || [] });
@@ -1184,6 +1185,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
         edgesByNode[item.n.id].forEach(function (e) {
           // A management link (FMC to FTD) carries no traffic.
           if (edgeDown(e) || e.na === e.nb || e.kind === 'manage') return;
+          if (e.directed && (e.na !== item.n || e.status !== 'reachable')) return;
           var next = e.na === item.n ? e.nb : e.na, nd = d + (e.kind === 'vpn3p' ? 2 : 1);
           if (done[next.id] || (dist[next.id] !== undefined && dist[next.id] <= nd)) return;
           dist[next.id] = nd;
@@ -1815,8 +1817,9 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   // ── Source picker ────────────────────────────────────────────────────────
   // As on the Topology page: everything, the inventory, every integration,
   // or one integration (provider:aws, provider:cato...).
-  var PROVIDERS = ['meraki', 'cato', 'fmc', 'panorama', 'appgate', 'aws', 'azure', 'gcp'];
+  var PROVIDERS = ['meraki', 'cato', 'cisco_sdwan', 'fmc', 'panorama', 'appgate', 'aws', 'azure', 'gcp'];
   var PROVIDER_NAME = {
+    cisco_sdwan: 'Cisco Catalyst SD-WAN',
     meraki: 'Meraki', cato: 'Cato', fmc: 'Cisco FMC', panorama: 'Palo Alto Panorama', appgate: 'Appgate SDP',
     aws: 'AWS', azure: 'Azure', gcp: 'GCP'
   };
@@ -2039,7 +2042,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     } else {
       var e = h.ref;
       tip.appendChild(el('b', null, (EDGE[e.kind] || EDGE.lan).name));
-      tip.appendChild(el('div', null, e.na.label + (e.a_port ? ' [' + e.a_port + ']' : '') + '  ↔  ' + e.nb.label + (e.b_port ? ' [' + e.b_port + ']' : '')));
+      tip.appendChild(el('div', null, e.na.label + (e.a_port ? ' [' + e.a_port + ']' : '') + (e.directed ? '  →  ' : '  ↔  ') + e.nb.label + (e.b_port ? ' [' + e.b_port + ']' : '')));
       if (e.status) tip.appendChild(el('div', null, e.status));
     }
     tip.style.display = 'block';

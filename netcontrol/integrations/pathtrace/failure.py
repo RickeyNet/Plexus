@@ -2987,6 +2987,36 @@ class FailureTracer(Tracer):
         walk.hops.append(current)
         self._end_hop(walk, current, status, text)
 
+    def _sdwan(self, at: _Arrival, walk: _Walk, block: dict, org_ref: int) -> _Arrival | None:
+        if at.node in self.failed_nodes:
+            self._end_at(
+                at, walk, UNKNOWN,
+                f"{self.label(at.node)} is down in this simulation. Whether another SD-WAN edge takes over is unknown.",
+            )
+            return None
+        # Tunnel links name transport colors, not the service ports at either end.
+        lost = self.lost_ports.get(at.node)
+        if lost and at.first:
+            ingress = self._ingress(at, walk.flow, self._interfaces(at.node), block["routes"])
+            name = str((ingress or {}).get("name") or "")
+            if interface_key(name) in lost:
+                self._end_at(
+                    at, walk, UNKNOWN,
+                    f"The flow enters on {name}, which is down. Whether another gateway takes over is unknown.",
+                    name,
+                )
+                return None
+        following = super()._sdwan(at, walk, block, org_ref)
+        if lost and walk.delivered:
+            current = walk.hops[-1]
+            name = current["out"]
+            if interface_key(name) in lost:
+                self._end_hop(
+                    walk, current, UNKNOWN,
+                    f"The destination is connected on {name}, which is down. No alternate path is confirmed.",
+                )
+        return following
+
     def _device(self, at: _Arrival, walk: _Walk, block: dict, org_ref: int | None) -> _Arrival | None:
         gid = at.node
         label = self.label(gid)

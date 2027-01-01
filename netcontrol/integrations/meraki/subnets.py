@@ -353,7 +353,8 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
 
     # An appliance's own interfaces and routes (an FTD of a Cisco FMC).
     for node in nodes:
-        if node.get("kind") != "appliance" or not node.get("site"):
+        # The HTML map draws SD-WAN appliances as routers, including imported ones.
+        if not node.get("site") or (node.get("kind") != "appliance" and node.get("provider") != "cisco_sdwan"):
             continue
         sections = node.get("sections") or []
         columns, rows = _table(sections, "Connected subnets")

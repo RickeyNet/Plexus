@@ -1,4 +1,4 @@
-"""Collect Manager inventory, site buckets, TLOCs, directed BFD sessions and path quality."""
+"""Collect Manager inventory, connectivity, path quality and forwarding evidence."""
 
 from __future__ import annotations
 
@@ -6,12 +6,14 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from functools import partial
 from ipaddress import IPv4Address
+from time import time
 from typing import Any
 
 from netcontrol.integrations import link_metrics
 
+from . import forwarding
 from .client import BUCKETS, READS, CiscoSdwanApiError, CiscoSdwanClient
-from .normalize import ADMIN_FIELDS, manager_ids, observations
+from .normalize import ADMIN_FIELDS, _fresh, manager_ids, observations
 
 _INVENTORY = ("controllers", "edges", "devices")
 _DEVICE = ("uuid", "host-name", "system-ip", "site-id", "version", "lastupdated", "reachability")
@@ -37,6 +39,9 @@ _KEYS = {
     "quality": ("id",),
 }
 MAX_PAGES = 100
+MAX_TABLES = 500
+MAX_ROUTES = 100_000
+MAX_DEFINITIONS = 100
 
 
 def _rows(name: str, body: Any) -> list:
@@ -49,10 +54,12 @@ def _rows(name: str, body: Any) -> list:
             return [body]
         if name not in _PAGED and "pageInfo" in body:
             page = body["pageInfo"]
-            if not isinstance(page, dict) or page.get("moreEntries") or page.get("hasMoreData"):
+            if not isinstance(page, dict) or any(page.get(k, False) is not False for k in ("moreEntries", "hasMoreData")):
                 raise CiscoSdwanApiError("Unexpected continuation on a single response")
-            if "count" in page and isinstance(body.get("data"), list) and page["count"] != len(body["data"]):
-                raise CiscoSdwanApiError("Inconsistent Manager row count")
+            if isinstance(body.get("data"), list):
+                for key in ("count", "totalCount"):
+                    if key in page and (type(page[key]) is not int or page[key] != len(body["data"])):
+                        raise CiscoSdwanApiError("Inconsistent Manager row count")
         body = body.get("data")
     elif name in BUCKETS or name in _PAGED:
         raise CiscoSdwanApiError("Missing Manager data envelope")
@@ -153,6 +160,51 @@ async def _read(client: CiscoSdwanClient, name: str, size: int, probe: bool) -> 
     raise CiscoSdwanApiError("Manager page limit reached", "limit")
 
 
+async def _policies(client: CiscoSdwanClient) -> tuple[dict, int, bool]:
+    bindings = forwarding.active(_rows("central", await client.path_data("central")))
+    keys = sorted({binding["id"] for binding in bindings})
+    if len(keys) > MAX_DEFINITIONS:
+        raise CiscoSdwanApiError("Manager policy limit reached", "limit")
+    lists = {}
+    for name in ("site", "vpn", "dataprefix"):
+        lists[name] = _rows(name, await client.path_data(name)) if keys else []
+    definitions = {}
+    for key in keys:
+        body = await client.path_data("definition", key)
+        if not isinstance(body, dict) or any(k in body for k in ("error", "errors", "pageInfo")):
+            raise CiscoSdwanApiError("Incomplete Manager definition")
+        definitions[key] = body
+    return forwarding.centralized(bindings, lists, definitions), 1 + (3 if keys else 0) + len(keys), False
+
+
+async def _routes(client: CiscoSdwanClient, raw: dict) -> tuple[dict, int, bool]:
+    tables: dict[str, list[dict]] = {}
+    count = reads = 0
+    edges = {row["uuid"] for row in raw["edges"]}
+    for uid, device in sorted(raw["observations"]["devices"].items()):
+        address = device["system-ip"]
+        if uid not in edges or device["role"] != "vedge" or not address or not device["site-id"]:
+            continue
+        if reads >= MAX_TABLES:
+            return tables, reads, True
+        reads += 1
+        try:
+            rows = _rows("routes", await client.path_data("routes", address))
+            count += len(rows)
+            if count > MAX_ROUTES:
+                return tables, reads, True
+            now = int(time() * 1000)
+            if any(not isinstance(r, dict) or len(str(r.get("lastupdated"))) > 16 or not _fresh(r, now) for r in rows):
+                raise CiscoSdwanApiError("Missing or stale Manager route timestamp")
+            tables[uid] = forwarding.installed(rows, address)
+        except CiscoSdwanApiError as exc:
+            # A missing edge table must not erase the other edges' connected networks.
+            # A session restart still discards this entire attempt.
+            if exc.stop or exc.kind == "refused":
+                raise
+    return tables, reads, len(tables) < reads
+
+
 async def _collect(
     client: CiscoSdwanClient, progress: Callable[[str], None] | None, page_size: int, probe: bool,
     binding: dict | None,
@@ -167,7 +219,12 @@ async def _collect(
     stopped = False
     async with client.session():
         raw["server"] = client.server
-        for name in READS:
+        for name in (*READS, "routes", "policies"):
+            if name == "routes":
+                raw["inventory_complete"] = bool(raw["managers"]) and all(parts[n]["complete"] for n in _INVENTORY)
+                if probe or not raw["inventory_complete"]:
+                    break
+                raw["observations"] = observations(raw)
             if name == BUCKETS[0]:
                 raw["managers"] = manager_ids(raw)
                 if binding is not None:
@@ -186,21 +243,29 @@ async def _collect(
             if progress:
                 progress(f"Cisco SD-WAN: {name}")
             part["attempted_at"] = datetime.now(UTC).isoformat()
+            rows: dict | list
             try:
-                rows, pages, more = await client.dataset(partial(_read, client, name, page_size, probe))
+                if name == "routes":
+                    rows, pages, more = await client.dataset(partial(_routes, client, raw))
+                elif name == "policies":
+                    rows, pages, more = await client.dataset(partial(_policies, client))
+                else:
+                    rows, pages, more = await client.dataset(partial(_read, client, name, page_size, probe))
             except CiscoSdwanApiError as exc:
                 errors.append(f"{name}: {exc.detail}")
                 part.update(reason=exc.kind, error=exc.detail)
                 stopped = exc.stop
             else:
                 raw[name] = rows
-                part.update(complete=not more, items=len(rows), pages=pages,
-                            reason="partial" if more else "verified" if rows else "empty")
+                if name == "routes" and more:
+                    errors.append("routes: one or more edge tables unavailable")
+                count = len(rows["bindings"]) if name == "policies" and isinstance(rows, dict) else len(rows)
+                part.update(complete=not more, items=count, pages=pages,
+                            reason="partial" if more else "verified" if count else "empty")
     raw["stats"] = dict(client.stats)
     raw["stopped"] = stopped
     if not raw["managers"]:
         errors.append("No undisputed Manager identity was visible in inventory")
-    raw["inventory_complete"] = bool(raw["managers"]) and all(parts[n]["complete"] for n in _INVENTORY)
     raw["complete"] = not errors and all(part["complete"] for part in parts.values())
     return raw
 
@@ -217,7 +282,8 @@ async def collect_cisco_sdwan(
     Never replace inventory when inventory_complete is false.
     """
     raw = await _collect(client, progress, page_size, False, binding)
-    raw["observations"] = observations(raw)
+    if "observations" not in raw:
+        raw["observations"] = observations(raw)
     return raw
 
 

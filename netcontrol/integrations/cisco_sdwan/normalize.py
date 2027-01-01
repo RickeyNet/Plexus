@@ -15,7 +15,7 @@ from netcontrol.integrations.meraki.normalize import SCHEMA_VERSION, _layout, kv
 from netcontrol.integrations.software.versions import sdwan_build
 from netcontrol.integrations.traffic import parse_time
 
-from . import source
+from . import forwarding, source
 from .client import BUCKETS
 
 _CONTROLLERS = {"vmanage": "sdwan-manager", "vsmart": "sdwan-controller", "vbond": "sdwan-validator"}
@@ -519,6 +519,10 @@ def build_snapshot(raw: dict, inventory=None) -> dict:
     nodes: dict[str, dict] = {}
     counts: Counter[str] = Counter()
     links: list[dict] = []
+    peers = {
+        device["system-ip"]: f"d:{uid}" for uid, device in seen["devices"].items()
+        if uid in edges and device["role"] == "vedge" and device["system-ip"] and device["site-id"]
+    }
     for uid, device in sorted(seen["devices"].items()):
         detail = controllers.get(uid) or edges.get(uid) or {}
         current = live.get(uid, {})
@@ -543,6 +547,9 @@ def build_snapshot(raw: dict, inventory=None) -> dict:
             "sdwan_role": device["role"],
             "platform": device["platform"], "sections": [section] if section else [],
         }
+        if device["role"] == "vedge":
+            routes = (raw.get("routes") or {}).get(uid, []) if peers.get(device["system-ip"]) == key else []
+            forwarding.attach(nodes[key], routes, peers)
     sites = [
         {"id": site, "name": "Unassigned" if site == "__unassigned" else f"Site {site}", "device_count": count,
          "_updated_ms": seen["site_updated"].get(site, 0),
@@ -568,6 +575,7 @@ def build_snapshot(raw: dict, inventory=None) -> dict:
         reverse = _tunnel_identity(peer, peer_color, local, local_color, proto)
         links.append({
             "id": f"e{len(links)}", **_tunnel_identity(local, local_color, peer, peer_color, proto),
+            "encap": proto,
             "_reverse_id": edge_entity_id(source.PROVIDER, reverse),
             "_admin": tunnel.get("_admin", ""),
             "_shutdown_ms": tunnel["_shutdown_ms"],
@@ -585,6 +593,7 @@ def build_snapshot(raw: dict, inventory=None) -> dict:
     return {
         "schema": SCHEMA_VERSION, "provider": source.PROVIDER, "generated_at": datetime.now(UTC).isoformat(),
         "_pending_quality": True,
+        "sdwan_policy": raw.get("policies"),
         "org": {"name": raw.get("name") or "Cisco Catalyst SD-WAN", "id": "", "url": raw["address"]},
         "summary": {
             "sites": len(sites), "devices": len(seen["devices"]), "devices_by_kind": {"appliance": len(seen["devices"])},

@@ -12,7 +12,9 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from email.utils import parsedate_to_datetime
+from ipaddress import IPv4Address
 from typing import Any
+from uuid import UUID
 
 import httpx
 
@@ -34,6 +36,15 @@ SERVER = "/dataservice/client/server"
 SITES = "/dataservice/device/bfd/sites/detail"
 BFD = "/dataservice/data/device/state/BFDSessions"
 QUALITY = "/dataservice/statistics/approute/page"
+ROUTES = "/dataservice/device/ip/routetable"
+POLICY = "/dataservice/template/policy"
+DATA_POLICY = f"{POLICY}/definition/data/"
+POLICY_READS = {
+    "central": f"{POLICY}/vsmart",
+    "site": f"{POLICY}/list/site",
+    "vpn": f"{POLICY}/list/vpn",
+    "dataprefix": f"{POLICY}/list/dataprefix",
+}
 BUCKETS = ("siteup", "sitepartial", "sitedown")
 READS = {
     "controllers": "/dataservice/system/device/controllers",
@@ -167,7 +178,9 @@ class CiscoSdwanClient:
             raise CiscoSdwanApiError("Could not save Manager rate limit", "busy", stop=True) from None
 
     async def _exchange(self, path: str, params: dict[str, str] | None = None) -> httpx.Response:
-        if path not in {LOGIN, TOKEN, SERVER, LOGOUT, *READS.values()}:
+        if path not in {LOGIN, TOKEN, SERVER, LOGOUT, ROUTES, *READS.values(), *POLICY_READS.values()} and not (
+            path.startswith(DATA_POLICY) and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", path[len(DATA_POLICY):])
+        ):
             raise ValueError("Unsupported Manager operation")
         method = "POST" if path in (LOGIN, LOGOUT) else "GET"
         headers = {}
@@ -328,6 +341,20 @@ class CiscoSdwanClient:
             if self._paused_until > time.monotonic():
                 raise CiscoSdwanApiError("Manager rate limit exceeds deadline", "rate_limit", stop=True) from None
             raise CiscoSdwanApiError("Manager dataset deadline reached", "timeout", stop=not self._ready) from None
+
+    async def path_data(self, name: str, key: str = "") -> Any:
+        """Only a system IP or a canonical policy UUID can select a resource."""
+        if not self._ready:
+            raise ValueError("Expected a signed-in Manager read")
+        if name == "routes":
+            return _json(await self._request(ROUTES, {"deviceId": str(IPv4Address(key)), "address-family": "IPv4"}))
+        if name == "definition":
+            try:
+                ident = str(UUID(key))
+            except ValueError:
+                raise CiscoSdwanApiError("Invalid Manager policy identifier") from None
+            return _json(await self._request(DATA_POLICY + ident))
+        return _json(await self._request(POLICY_READS[name]))
 
     async def page(self, name: str, *, count: int = 1000, cursor: str = "") -> Any:
         if name not in READS or not self._ready:

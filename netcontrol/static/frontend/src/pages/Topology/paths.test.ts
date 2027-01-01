@@ -89,6 +89,19 @@ describe('path mode', () => {
     expect(connectEndpoints(['mx-a', 'mx-b'], edges).legs[0].path).toEqual(['mx-a', 'peer', 'mx-b']);
   });
 
+  it('walks and highlights only the outgoing SD-WAN session, including a repeated site pick', () => {
+    const forward = { ...edge('ab', 'a', 'b', 'vpn', 'reachable'), provider: 'cisco_sdwan' };
+    const reverse = { ...edge('ba', 'b', 'a', 'vpn', 'unreachable'), provider: 'cisco_sdwan' };
+    const picks = [{ key: 'a', node: 'a', label: 'A' }, { key: 'b', node: 'b', label: 'B' },
+      { key: 'a2', node: 'a', label: 'A2' }];
+    const oneWay = connectPicks(picks, [forward, reverse]);
+    expect(oneWay.legs.map((leg) => leg.path)).toEqual([['a', 'b'], ['a'], null]);
+    expect([...oneWay.edgeIds]).toEqual(['ab']);
+    expect(connectEndpoints(['b', 'a'], [forward, { ...reverse, status: 'unknown' }]).edgeIds.size).toBe(0);
+    const both = connectPicks(picks, [forward, { ...reverse, status: 'reachable' }]);
+    expect(both.legs.map((leg) => leg.edgeIds)).toEqual([['ab'], [], ['ba']]);
+  });
+
   it('traces every pair and reports the unreachable ones', () => {
     const result = connectEndpoints(['mx-a', 'mx-b', 'island'], EDGES);
     expect(result.legs.map((l) => [l.from, l.to, l.path?.length ?? null])).toEqual([

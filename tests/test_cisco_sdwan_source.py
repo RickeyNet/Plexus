@@ -1534,6 +1534,197 @@ def _fabric_nodes(api):
     }
 
 
+def _build_two_way_overlay(api, server):
+    server.data["tunnels"][1]["state"] = "up"
+    server.data["transports"][1].update(bfdSessionsUp=1, bfdSessionsDown=0)
+    path = _add(api)
+    assert _build(api, path)["status"] == "completed"
+    return int(path.rsplit("/", 1)[1])
+
+
+def test_sdwan_map_and_export_trace_the_directed_overlay(api, server, tmp_path, monkeypatch):
+    from netcontrol.integrations.pathtrace import offline
+
+    from test_path_trace import _export_data, _fake_pyodide, _subnet_pick, _unpack
+
+    ref = _build_two_way_overlay(api, server)
+    nodes = _fabric_nodes(api)
+    left, right = (nodes[ref, f"d:unit-{i}"] for i in (4, 5))
+    assert [n["meraki"]["site_name"] for n in (left, right)] == ["Site 20", "Site 30"]
+    assert left["device_category"] == right["device_category"] == "router"
+    a, b = left["id"], right["id"]
+    graph = api.get("/api/topology").json()
+    links = [e for e in graph["edges"] if e.get("provider") == source.PROVIDER]
+    assert {(e["from"], e["to"], e["target_interface"]) for e in links if e["protocol"] == "wan"} == {
+        (nodes[ref, "wan:unit-4:mpls"]["id"], a, "mpls"),
+        (nodes[ref, "wan:unit-5:biz-internet"]["id"], b, "biz-internet"),
+    }
+    tunnels = {(e["from"], e["to"]): e for e in links if e["protocol"] == "vpn"}
+    assert set(tunnels) == {(a, b), (b, a)}
+    assert tunnels[a, b]["label"] == "mpls → biz-internet (ipsec)"
+    src, dst = "198.51.100.9", "198.51.100.140"
+    params = {"source": src, "destination": dst, "protocol": "tcp", "port": 443}
+    allowed = api.get("/api/topology/path", params=params).json()
+    assert allowed["verdict"] == "allowed", allowed
+    assert allowed["request"]["hops"][1]["edge"] == tunnels[a, b]["id"]
+    assert allowed["reply"]["hops"][1]["edge"] == tunnels[b, a]["id"]
+    blocked = api.get("/api/topology/path", params={**params, "port": 23}).json()
+    assert blocked["verdict"] == "blocked" and "Sequence 10" in blocked["summary"]
+    assert len(blocked["request"]["hops"]) == 1
+
+    _fake_pyodide(tmp_path, monkeypatch)
+    picks = [_subnet_pick(api, src, "d:unit-4"), _subnet_pick(api, dst, "d:unit-5")]
+    query = {"traffic": {"protocol": "tcp", "port": 443}, "picks": picks}
+    page = api.get("/api/topology/export.html", params={"path": json.dumps(query)})
+    exported = _export_data(page)
+    assert {s["cidr"] for s in exported["subnets"] if s["node_id"] in (a, b)} == {
+        "198.51.100.0/25", "198.51.100.128/25",
+    }
+    embedded = exported["path"]["legs"][0]["forward"]
+    assert embedded["verdict"] == "allowed"
+    forward = next(e for e in exported["edges"] if e["gid"] == tunnels[a, b]["id"])
+    assert forward["directed"] and embedded["request"]["hops"][1]["edge"] == forward["id"]
+    inputs = json.loads(_unpack(page.text, "tracer-inputs"))
+    offline_trace = offline.build(inputs).trace
+    assert offline_trace(src, dst, protocol="tcp", port=23)["verdict"] == "blocked"
+    assert offline_trace(**params)["verdict"] == "allowed"
+
+
+def test_sdwan_export_device_picks_cannot_traverse_a_tunnel_backwards(api, tmp_path):
+    from viewer_harness import run_viewer
+
+    assert api.post("/api/sources/sample?provider=cisco_sdwan").status_code == 201
+    page = api.get("/api/topology/export.html", params={"engine": "false"})
+    assert page.status_code == 200
+    reverse, forward = run_viewer(page.text, tmp_path, [
+        {"device": "orchard-5"}, {"device": "orchard-4", "look": True},
+        {"device": "orchard-5"}, {"device": "orchard-5", "look": True},
+    ])["seen"]
+    assert "No path over links that are up." in reverse["text"]
+    assert any("(1 hop)" in heading for heading in forward["headings"])
+
+
+def test_sdwan_history_matches_direction_and_transport_after_reordering(api):
+    from netcontrol.integrations.meraki.subnets import subnet_index
+    from netcontrol.integrations.pathtrace.engine import Tracer
+    from netcontrol.routes import past_paths
+
+    ref = api.post("/api/sources/sample?provider=cisco_sdwan").json()["org_ref"]
+    graph = api.get("/api/topology").json()
+    raw = sample.build_sample_raw()
+    raw["tunnels"].reverse()
+    kept = _snapshot(raw)
+    subnets = [{"org_ref": ref, **row} for row in subnet_index(kept)]
+
+    def trace():
+        links = past_paths._links(graph["edges"], {ref: kept}, graph["nodes"])
+        tracer = Tracer({**graph, "edges": links}, {ref: kept}, {}, {}, subnets)
+        return tracer.trace("198.51.100.9", "198.51.100.140", protocol="tcp", port=443)
+
+    result = trace()
+    assert result["request"]["verdict"] == "allowed" and result["reply"]["verdict"] == "unreachable"
+    session = next(e for e in kept["edges"] if e["kind"] == "vpn" and e["a"] == "d:unit-4")
+    for field in ("a_port", "b_port", "encap"):
+        original = session.pop(field)
+        assert trace()["request"]["verdict"] == "unknown"
+        session[field] = original
+    kept["edges"].append(dict(session))
+    assert trace()["request"]["verdict"] == "unknown"
+
+
+@pytest.mark.parametrize("destination", ["198.51.100.25", "203.0.113.12"])
+def test_failed_sdwan_edge_cannot_forward_locally_or_to_the_internet(api, destination):
+    ref = api.post("/api/sources/sample?provider=cisco_sdwan").json()["org_ref"]
+    edge = _fabric_nodes(api)[ref, "d:unit-4"]["id"]
+    result = api.get("/api/topology/path/failure", params={
+        "source": "198.51.100.9", "destination": destination, "device": edge, "protocol": "tcp", "port": 443,
+    }).json()
+    assert result["present"]["request"]["verdict"] == "allowed"
+    assert result["result"] == result["simulated"]["request"]["verdict"] == "unknown"
+    assert "down in this simulation" in result["simulated"]["summary"]
+    assert [hop["node"] for hop in result["simulated"]["request"]["hops"]] == [edge]
+
+
+@pytest.mark.parametrize(("router", "side"), [("d:unit-4", "in"), ("d:unit-5", "out")])
+def test_failed_sdwan_service_interface_stops_the_request(api, server, router, side):
+    ref = _build_two_way_overlay(api, server)
+    edge = _fabric_nodes(api)[ref, router]["id"]
+    result = api.get("/api/topology/path/failure", params={
+        "source": "198.51.100.9", "destination": "198.51.100.140", "protocol": "tcp", "port": 443,
+        "interface": f"{edge}|ge0/1",
+    }).json()
+    assert result["present"]["verdict"] == "allowed"
+    assert result["result"] == "unknown"
+    request = result["simulated"]["request"]
+    assert request["verdict"] == "unknown" and "ge0/1" in request["summary"]
+    assert request["hops"][-1]["node"] == edge
+    assert request["hops"][-1][side] == "ge0/1"
+    assert not result["simulated"]["reply"]["hops"]
+
+
+def test_sdwan_internet_exit_and_failed_return_tunnel(api):
+    assert api.post("/api/sources/sample?provider=cisco_sdwan").status_code == 201
+    params = {"source": "198.51.100.9", "destination": "203.0.113.12", "protocol": "tcp", "port": 443}
+    internet = api.get("/api/topology/path", params=params).json()
+    assert internet["request"]["verdict"] == "allowed"
+    assert internet["request"]["hops"][-1]["label"] == "Internet"
+    assert "use NAT in VPN 0" in str(internet["request"])
+    assert internet["reply"]["verdict"] == "unknown"
+    assert internet["verdict"] == "unknown" and "translated public address" in internet["summary"]
+    assert "replies" in internet["summary"] and internet["ports"]["unknown"]["tcp"] == "443"
+    assert api.get("/api/topology/path", params={**params, "port": 23}).json()["verdict"] == "blocked"
+    overlay = api.get("/api/topology/path", params={**params, "destination": "198.51.100.140"}).json()
+    assert overlay["request"]["verdict"] == "allowed"
+    assert overlay["reply"]["verdict"] == "unreachable"
+
+
+def test_sdwan_incomplete_policy_is_not_an_empty_policy(api, server):
+    server.data["tunnels"][1]["state"] = "up"
+    server.data["transports"][1].update(bfdSessionsUp=1, bfdSessionsDown=0)
+    server.data["central"] = {"data": [], "pageInfo": {"count": 0, "totalCount": 1, "moreEntries": False}}
+    assert _build(api, _add(api))["status"] == "partial"
+    flow = {"source": "198.51.100.9", "destination": "198.51.100.140", "protocol": "tcp", "port": 23}
+    result = api.get("/api/topology/path", params=flow).json()
+    assert result["verdict"] == "unknown" and "active policy" in result["summary"]
+
+
+def test_sdwan_partial_service_vpn_overlap_prevents_a_subnet_verdict(api, server):
+    routes = server.data["routes"]["192.0.2.4"]["data"]
+    routes.append({**routes[0], "prefix": "198.51.100.0/26", "vpn-id": 11, "nexthop-ifname": "ge0/2"})
+    assert _build(api, _add(api))["status"] == "completed"
+    params = {"destination": "198.51.100.140", "protocol": "tcp", "port": 23}
+    for address, expected in (("198.51.100.0/25", "unknown"), ("198.51.100.9", "unknown"), ("198.51.100.90", "blocked")):
+        trace = api.get("/api/topology/path", params={**params, "source": address}).json()
+        assert trace["request"]["verdict"] == expected, trace
+
+
+@pytest.mark.parametrize("gap", ["policy", "match", "route", "color", "vpn", "direction", "duplicate", "stale"])
+def test_sdwan_uncertainty_stops_before_a_default_allow(api, server, gap):
+    routes = server.data["routes"]["192.0.2.4"]["data"]
+    if gap == "policy":
+        server.overrides["central"] = [httpx.Response(403)]
+    elif gap == "match":
+        server.data["definition"]["sequences"][0]["match"]["entries"] = [{"field": "appList", "ref": "unknown"}]
+    elif gap == "route":
+        routes.pop(1)
+    elif gap == "color":
+        routes[1]["color"] = "other"
+    elif gap == "vpn":
+        routes[1]["vpn-id"] = 11
+    elif gap == "direction":
+        server.data["tunnels"].pop(0)
+        server.data["tunnels"][0]["state"] = "up"
+    elif gap == "duplicate":
+        routes.append({**routes[1], "color": "other"})
+    else:
+        server.data["tunnels"][0]["lastupdated"] = 1
+    _build(api, _add(api))
+    params = {"source": "198.51.100.9", "destination": "198.51.100.140", "protocol": "tcp", "port": 443}
+    trace = api.get("/api/topology/path", params=params).json()
+    assert trace["applies"] and trace["verdict"] == "unknown", trace
+    assert "Could not be decided" in trace["summary"]
+
+
 def test_system_ip_and_name_collisions_never_link_unselected_hosts(api):
     group = api.post("/api/inventory", json={"name": "Local hosts", "description": ""}).json()["id"]
     hosts = f"/api/inventory/{group}/hosts"
@@ -1581,6 +1772,10 @@ def test_same_uuid_and_system_ip_in_two_fabrics_only_match_the_importing_source(
     # The same UUID in the live fabric stays linked even if both hints change.
     for row in (server.data["edges"][0], server.data["devices"]["data"][3]):
         row.update({"system-ip": "198.51.100.40", "host-name": "renamed"})
+    tables = server.data["routes"]
+    tables["198.51.100.40"] = tables.pop("192.0.2.4")
+    for row in tables["198.51.100.40"]["data"]:
+        row["vdevice-name"] = "198.51.100.40"
     assert _build(api, path)["status"] == "completed"
     assert _devices(api, path)[key]["existing"]["host_id"] == host_id
     assert _fabric_nodes(api)[ref, key]["id"] == host_id

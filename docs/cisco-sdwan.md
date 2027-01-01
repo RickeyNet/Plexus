@@ -22,13 +22,16 @@ Browser sign-in and single sign-on are outside this collector.
 | Controller and edge lists | Device Inventory: Controller read and Edge read |
 | Device status, transport locations (TLOCs), BFD sessions and application-aware routing statistics | Device Monitoring read |
 | Site connectivity | RBAC VPN read for the intended VPNs |
+| Installed IPv4 routes on WAN edges | Routing read |
+| Active centralized policy, data definitions and site, VPN and data prefix lists | Policy Configuration read |
 
 These are proposed read permissions, not a verified minimum. A successful
 empty response does not prove the account can see the intended devices.
 The access check needs the server and inventory reads and a visible Manager
 identity. Conflicting roles for one device disqualify it as evidence of
 Manager identity. The check reads only the first page of BFD sessions and
-path statistics and never requests additional rights after a refusal.
+path statistics. Route and policy reads run during collection, not **Test
+Login**. Plexus never requests additional rights after a refusal.
 
 ## Add and manage a source
 
@@ -94,6 +97,46 @@ read, broken sequence of pages or missing list is distinct from an empty
 list. An incomplete inventory cannot replace a complete one. On session
 expiry the collector signs in once more, verifies Manager again and starts
 the interrupted read from the beginning. A second expiry stops collection.
+
+## Topology map and path trace
+
+On **Topology**, select **Cisco Catalyst SD-WAN**. Each edge belongs to a
+site. Its WAN links show the transport colors. Each tunnel runs from the
+first edge and color to the second. Opposite directions can have different
+states. Select an edge to see its connected service networks and installed
+overlay routes.
+
+In [Path Mode](path-trace.md), pick a connected subnet or enter an address
+in it, then choose a destination and traffic. With the sample:
+
+- From `198.51.100.9` at Site 20 to `198.51.100.140` at Site 30, TCP port
+  443 follows the installed OMP route in VPN 10. The request passes, but the
+  return tunnel is down. For TCP port 23 the first policy sequence blocks
+  the request before it reaches the tunnel.
+- To `203.0.113.12` on TCP port 443, the policy sends traffic directly to
+  the internet through VPN 0. The trace ends at the internet boundary.
+  Manager's route table does not give the translated public address, so
+  Plexus cannot trace replies.
+
+The HTML export keeps these links and the selected trace. An export with
+the tracer can also evaluate new flows from the same collection offline.
+
+Plexus uses the installed IPv4 table on each edge, so the effect of control
+policy on route selection is already included. Each hop checks the active
+centralized data policy for that site, service VPN and direction (from the
+service network or from the tunnel). It checks sequences in order, then
+the default action. It understands IPv4 addresses and prefix lists, TCP,
+UDP, ICMP, port ranges, accept, drop and direct internet NAT through VPN 0
+with a static transport route. An overlay hop needs a unique edge in the
+same fabric and a BFD session in that direction with the reported remote
+color and encapsulation. The service VPN stays the same across the tunnel.
+
+**Could not be decided** means evidence is missing or ambiguous. Examples
+include an unreadable policy, an application match, unsupported steering,
+overlapping VPNs on a router, competing routes and a missing tunnel reading.
+Plexus does not infer internet access from a transport color, evaluate
+local firewall configuration or replay controller route advertisements.
+Collect again to add forwarding data to a map made before this feature.
 
 ## Availability and SLA
 
@@ -247,9 +290,11 @@ sessions and path statistics, with 1,000
 rows by default and 16 MiB decoded per response. A Manager rate limit can
 delay or stop a pass. Plexus stores the retry deadline for that HTTPS origin,
 so a new collection on another process also waits before signing in.
-Check the collection time before relying on the map. There is no separate
-fast status check, expiry timer when collection stops, Manager alarm feed,
-policy or route read.
+The route read covers up to 500 edge tables and 100,000 rows in total.
+An incomplete table or one with readings older than 20 minutes is excluded.
+The policy read covers up to 100 active data definitions. Check the
+collection time before relying on the map. There is no separate fast status
+check, expiry timer when collection stops or Manager alarm feed.
 
 The response fields, timestamps and model mappings have not been verified
 on a live fabric. See

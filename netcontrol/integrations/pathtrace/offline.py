@@ -69,6 +69,7 @@ MODULES = (
     "netcontrol/integrations/pathtrace/offline.py",
     "netcontrol/integrations/pathtrace/policy_routes.py",
     "netcontrol/integrations/pathtrace/ports.py",
+    "netcontrol/integrations/pathtrace/sdwan.py",
     "netcontrol/integrations/pathtrace/services.py",
     "netcontrol/integrations/provider_keys.py",
     "netcontrol/integrations/software/__init__.py",

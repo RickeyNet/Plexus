@@ -332,7 +332,7 @@ def merge_meraki_into_graph(
             "label": node.get("label") or graph_id,
             "ip": node.get("ip") or "",
             "device_type": "unknown" if is_external else provider,
-            "device_category": "" if is_external else _CATEGORY.get(node["kind"], node["kind"]),
+            "device_category": "" if is_external else _CATEGORY.get(ref["kind"], ref["kind"]),
             "model": node.get("model") or "",
             "group_id": None,
             "group_name": "" if is_external else ref["site_name"],
@@ -433,6 +433,8 @@ def merge_meraki_into_graph(
             if node.get("instance_id"):
                 ref["instance_id"] = node["instance_id"]
                 ref["subnet"] = node.get("subnet") or ""
+            if provider == "cisco_sdwan" and node.get("sdwan_role") == "vedge":
+                ref["kind"] = "router"
             box = ha_boxes.get((org_ref, ref["site_id"]))
             if box is not None:
                 ref["box"], ref["box_name"] = box["id"], box["name"]
@@ -523,12 +525,14 @@ def merge_meraki_into_graph(
             if edge["kind"] == "lan" and frozenset((str(a), str(b))) in discovered_pairs:
                 continue
             a_port, b_port = str(edge.get("a_port") or ""), str(edge.get("b_port") or "")
+            directed = provider == "cisco_sdwan" and edge["kind"] == "vpn"
             edges.append(
                 {
                     "id": f"meraki:{org_ref}:{edge['id']}",
                     "from": a,
                     "to": b,
-                    "label": " -- ".join(p for p in (a_port, b_port) if p),
+                    "label": edge.get("label") if directed else " -- ".join(p for p in (a_port, b_port) if p),
+                    **({"encap": edge.get("encap", "")} if directed else {}),
                     "protocol": _PROTOCOL.get(edge["kind"], "lldp"),
                     "source_interface": a_port,
                     "target_interface": b_port,
@@ -766,6 +770,8 @@ def graph_to_snapshot(
                     "vpn_mode": src.get("vpn_mode") or "none",
                     "sections": list(src.get("sections") or []),
                 }
+                if ref.get("provider") == "cisco_sdwan":
+                    sites[site_id]["status"] = src.get("status") or "unknown"
             return site_id
         if node.get("in_inventory"):
             site_id = f"g:{node.get('group_id')}"
@@ -817,7 +823,7 @@ def graph_to_snapshot(
             if src:
                 sections.extend(s for s in src.get("sections") or [] if s.get("title") != "Plexus inventory")
         elif src:
-            kind = src["kind"]
+            kind = ref["kind"] if ref.get("provider") == "cisco_sdwan" else src["kind"]
             status = src.get("status") or "unknown"
             sections.extend(src.get("sections") or [])
         else:
@@ -894,6 +900,9 @@ def graph_to_snapshot(
         }
         if g.get("source") == "meraki":
             edge["provider"] = g.get("provider") or "meraki"
+            if edge["provider"] == "cisco_sdwan" and protocol == "vpn":
+                edge["label"] = g.get("label")
+                edge["directed"] = True
         # The Cato Cloud's links to its PoPs: drawn however many tunnels the
         # viewer hides.
         ends = {cato_ids.get(a, ""), cato_ids.get(b, "")}
@@ -908,6 +917,7 @@ def graph_to_snapshot(
                     ("A port", edge["a_port"]),
                     ("B end", nodes[b]["label"]),
                     ("B port", edge["b_port"]),
+                    ("Tunnel direction", edge.get("label")),
                     (
                         "Discovered via",
                         _SOURCE_NAME.get(provider_key(g.get("provider") or g.get("source")), protocol.upper()),
@@ -926,7 +936,7 @@ def graph_to_snapshot(
     site_list = list(sites.values())
     for site in site_list:
         members = [n for n in nodes.values() if n["site"] == site["id"] and n["kind"] not in ("external", "wan")]
-        site["status"] = _worst([m["status"] for m in members]) if members else "unknown"
+        site.setdefault("status", _worst([m["status"] for m in members]) if members else "unknown")
         site["device_count"] = len(members)
 
     # Inside a cloud site, attachments shape the box like cables do, and so
