@@ -96,6 +96,8 @@ Tables:
                              alert and who accepted it as known (migration 0269)
     design_check_history   - each stretch of time a design check's subject held one result
     design_check_suggestions - the suggested design checks someone accepted or rejected (migration 0285)
+    change_design_checks   - what the design checks covering a deployment's or an upgrade device's hosts
+                             said before and after the change (migration 0286)
     design_checks          - checks that compare several devices, with design_check_results (the newest
                              result per subject) and design_check_exceptions (a failure accepted
                              until a date; migration 0273)
@@ -1338,6 +1340,7 @@ CREATE TABLE IF NOT EXISTS deployments (
     approved_at           TEXT,
     approval_comment      TEXT    DEFAULT '',
     state_checks    TEXT    NOT NULL DEFAULT '',
+    design_checks   TEXT    NOT NULL DEFAULT '',
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     started_at      TEXT,
@@ -2379,6 +2382,23 @@ CREATE TABLE IF NOT EXISTS design_check_suggestions (
     decided_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_design_check_suggestions_check ON design_check_suggestions (check_id);
+
+-- 0286: what the design checks that cover a change's devices said before it
+-- and after it (netcontrol/design_change.py): one row per deployment or
+-- upgrade campaign device, which goes with it.
+CREATE TABLE IF NOT EXISTS change_design_checks (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    deployment_id     INTEGER REFERENCES deployments(id) ON DELETE CASCADE,
+    upgrade_device_id INTEGER REFERENCES upgrade_devices(id) ON DELETE CASCADE,
+    before_json       TEXT    NOT NULL DEFAULT '',
+    result_json       TEXT    NOT NULL DEFAULT '',
+    before_at         TIMESTAMPTZ,
+    judged_at         TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_change_design_checks_deployment
+    ON change_design_checks (deployment_id) WHERE deployment_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_change_design_checks_upgrade_device
+    ON change_design_checks (upgrade_device_id) WHERE upgrade_device_id IS NOT NULL;
 
 -- 0221: endpoint tracking: every MAC address ever seen per place, the watch
 -- list, the new-address rules and the last use of each switch port
