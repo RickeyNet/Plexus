@@ -23,10 +23,9 @@ with the same names); this module stores and judges them:
   with the same conditions as at a poll
   (``netcontrol.alert_rule_conditions.step``). A rule applies to an entity
   that is an inventory host when its scope covers that host, and to an
-  entity that is none only when the rule has no scope at all. The time a
-  rule's condition has held is kept in memory: after a restart a rule with
-  ``consecutive`` or a duration counts again, and an alert that is open
-  stays open meanwhile.
+  entity that is none only when the rule has no scope at all. Rules with
+  a count or duration keep their progress in ``topology_rule_holds`` so
+  the next collection can continue it on any server.
 
 What a collection did not read changes nothing: a value that is ``None``
 raises no alert and resolves none (a no-data rule is the one thing that
@@ -64,9 +63,9 @@ RULE_GONE_BY = db.RULE_REMOVED_RESOLVED_BY
 ENTITY_GONE_BY = "auto-resolved"
 SOURCE_GONE_BY = "auto-resolved (source deleted)"
 
-# (entity key, rule id) -> the rule's state between collections
-# (``alert_rule_conditions.HoldState``); in memory only.
-_RULE_STATES: dict[tuple[str, int], alert_rule_conditions.HoldState] = {}
+# Only rate rules without a hold need a process-local previous reading.
+_RuleStates = dict[tuple[str, int], tuple[datetime, alert_rule_conditions.HoldState]]
+_RULE_STATES: _RuleStates = {}
 
 
 def _entity(provider: str, org_ref: int, row: dict[str, Any]) -> dict[str, Any]:
@@ -110,24 +109,25 @@ async def _raise_built_in(row: dict[str, Any], entity: dict[str, Any], host: dic
     )
 
 
-async def _judge_rule(
+def _judge_rule(
     rule: dict,
     row: dict[str, Any],
-    entity: dict[str, Any],
-    host: dict | None,
+    entity_key: str,
     read_at: datetime,
-    open_keys: set[str],
-    covered: bool,
-) -> tuple[int, int]:
-    """One alert rule over one entity's values. Returns how many alerts it
-    raised (or counted on) and how many it resolved."""
-    from netcontrol.routes.monitoring import _rule_alert_message, _rule_threshold
-
-    rule_id = int(rule["id"])
-    entity_key = tracking.dedup_key(entity)
-    key = vsphere_metrics.rule_dedup_key(entity_key, rule_id)
+    holds: _RuleStates,
+) -> tuple[alert_rule_conditions.Step, dict | None]:
+    """Advance one rule once for this collection, inside the source lock."""
+    key = (entity_key, int(rule["id"]))
+    waits = int(rule.get("consecutive") or 1) > 1 or int(rule.get("duration_minutes") or 0) > 0
+    states = holds if waits else _RULE_STATES
+    # Switching the wait on or off must not leave an old rate sample behind.
+    other_states = _RULE_STATES if waits else holds
+    other_states.pop(key, None)
+    saved = states.get(key)
+    if saved and read_at <= saved[0]:
+        return alert_rule_conditions.Step(), None
+    held = saved[1] if saved else alert_rule_conditions.HoldState()
     values = row["values"]
-    held = _RULE_STATES.get((entity_key, rule_id)) or alert_rule_conditions.HoldState()
     compound = alert_rule_conditions.rule_conditions(rule)
     others = (
         {metric: values.get(metric) for metric in alert_rule_conditions.condition_metrics(compound)}
@@ -135,10 +135,28 @@ async def _judge_rule(
         else None
     )
     step = alert_rule_conditions.step(rule, held, values.get(rule["metric"]), read_at, others)
-    if held.streak or held.previous is not None:
-        _RULE_STATES[(entity_key, rule_id)] = held
+    if (waits and held.streak) or held.previous is not None:
+        states[key] = (read_at, held)
     else:
-        _RULE_STATES.pop((entity_key, rule_id), None)
+        states.pop(key, None)
+    return step, others
+
+
+async def _apply_rule(
+    rule: dict,
+    row: dict[str, Any],
+    entity: dict[str, Any],
+    host: dict | None,
+    open_keys: set[str],
+    covered: bool,
+    step: alert_rule_conditions.Step,
+    others: dict | None,
+) -> tuple[int, int]:
+    """Deliver a rule decision after the holds have committed."""
+    from netcontrol.routes.monitoring import _rule_alert_message, _rule_threshold
+
+    rule_id = int(rule["id"])
+    key = vsphere_metrics.rule_dedup_key(tracking.dedup_key(entity), rule_id)
     resolved = 0
     if step.resolve and key in open_keys:
         resolved = await db.resolve_monitoring_alerts(key)
@@ -215,6 +233,8 @@ async def close_source_alerts(org_ref: int, provider: str = PROVIDER) -> int:
     built-in and rule alerts on measured values, and forget its rule
     states. Returns how many alerts were closed."""
     prefix = f"topo:{provider}:{int(org_ref)}:"
+    async with db.topology_rule_holds(provider, org_ref) as holds:
+        holds.clear()
     for state_key in [k for k in _RULE_STATES if k[0].startswith(prefix)]:
         del _RULE_STATES[state_key]
     closed = 0
@@ -275,11 +295,11 @@ async def _judge(
 ) -> None:
     states = {tracking.dedup_key(row): row for row in await db.list_topology_entity_states(provider, org_ref)}
     index = await tracking._mute_index(provider, org_ref)
-    rules = [rule for rule in await db.get_alert_rules(enabled_only=True) if metrics.is_metric(rule.get("metric"))]
     open_keys = set(await db.list_open_monitoring_alert_keys(None, include_held=True))
     keep: set[str] = set()
     seen: set[str] = set()
     muted: set[str] = set()
+    targets = []
     for row in rows:
         entity = _entity(provider, org_ref, row)
         entity_key = tracking.dedup_key(entity)
@@ -304,23 +324,46 @@ async def _judge(
                 counts["raised"] += 1
             except Exception as exc:  # noqa: BLE001 - one alert must not stop the others
                 LOGGER.warning("entity values: alert for %s failed: %s", entity_key, type(exc).__name__)
-        for rule in rules:
-            if rule["metric"] not in row["values"] or not _rule_applies(rule, host):
-                continue
-            if not covered:
-                keep.add(vsphere_metrics.rule_dedup_key(entity_key, int(rule["id"])))
-            try:
-                raised, resolved = await _judge_rule(rule, row, entity, host, read_at, open_keys, covered)
-                counts["raised"] += raised
-                counts["resolved"] += resolved
-            except Exception as exc:  # noqa: BLE001 - one rule must not stop the others
-                LOGGER.warning(
-                    "entity values: rule %s on %s failed: %s", rule.get("id"), entity_key, type(exc).__name__
-                )
-    # The states of rules that no longer apply to what this collection read.
+        targets.append((row, entity, host, entity_key, covered))
+
+    decisions = []
     prefix = f"topo:{provider}:{org_ref}:"
-    for state_key in [k for k in _RULE_STATES if k[0] in seen and vsphere_metrics.rule_dedup_key(*k) not in keep]:
-        del _RULE_STATES[state_key]
-    for state_key in [k for k in _RULE_STATES if k[0].startswith(prefix) and k[0] not in states]:
-        del _RULE_STATES[state_key]
+    async with db.topology_rule_holds(provider, org_ref) as holds:
+        rules = [rule for rule in await db.get_alert_rules(enabled_only=True) if metrics.is_metric(rule.get("metric"))]
+        for row, entity, host, entity_key, covered in targets:
+            for rule in rules:
+                if rule["metric"] not in row["values"] or not _rule_applies(rule, host):
+                    continue
+                key = vsphere_metrics.rule_dedup_key(entity_key, int(rule["id"]))
+                if not covered:
+                    keep.add(key)
+                try:
+                    step, others = _judge_rule(rule, row, entity_key, read_at, holds)
+                    if step.fire or (step.resolve and key in open_keys):
+                        decisions.append((rule, row, entity, host, covered, step, others))
+                except Exception as exc:  # noqa: BLE001 - one rule must not stop the others
+                    LOGGER.warning(
+                        "entity values: rule %s on %s failed: %s", rule.get("id"), entity_key, type(exc).__name__
+                    )
+        # An incomplete collection keeps progress on entities it did not read.
+        for cache in (holds, _RULE_STATES):
+            for entity_key, rule_id in list(cache):
+                if not entity_key.startswith(prefix):
+                    continue
+                if entity_key not in states or (
+                    entity_key in seen and vsphere_metrics.rule_dedup_key(entity_key, rule_id) not in keep
+                ):
+                    del cache[entity_key, rule_id]
+    for rule, row, entity, host, covered, step, others in decisions:
+        try:
+            raised, resolved = await _apply_rule(rule, row, entity, host, open_keys, covered, step, others)
+            counts["raised"] += raised
+            counts["resolved"] += resolved
+        except Exception as exc:  # noqa: BLE001 - one rule must not stop the others
+            LOGGER.warning(
+                "entity values: rule %s on %s failed: %s",
+                rule.get("id"),
+                tracking.dedup_key(entity),
+                type(exc).__name__,
+            )
     counts["resolved"] += await _close_stale_rule_alerts(provider, org_ref, open_keys, keep, set(states), seen, muted)

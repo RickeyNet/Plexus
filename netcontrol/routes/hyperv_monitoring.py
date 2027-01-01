@@ -35,7 +35,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 import routes.database as db
@@ -60,11 +60,11 @@ _RECORDING = asyncio.Lock()
 _LAST: str | None = None
 
 
-async def build_inventory() -> dict[str, Any]:
+async def build_inventory(reports: list[dict] | None = None) -> dict[str, Any]:
     """The inventory of every Hyper-V server that reports, from what is
     stored now (``hyperv.availability.build_inventory``)."""
     return availability.build_inventory(
-        await store.domain_reports(),
+        reports if reports is not None else await store.domain_reports(),
         await store.held_machines(),
         stale_seconds=protocol.VIRTUALIZATION_STALE_SECONDS,
         health_stale_seconds=protocol.OFFLINE_SECONDS,
@@ -101,16 +101,23 @@ def _reported_by(inventory: dict[str, Any], hosts: set[int]) -> dict[str, Any]:
     }
 
 
-async def record(synced: Iterable[int] = (), *, now: str | None = None) -> dict[str, Any] | None:
+async def record(synced: Iterable[int] | Mapping[int, str] = (), *, now: str | None = None) -> dict[str, Any] | None:
     """Record the availability of everything the Hyper-V servers report and
     the measured values of the servers in ``synced`` (the ones whose report
-    was synced since the last call). Returns what the tracker did, with
+    was synced since the last call). The scheduled pass supplies their
+    receipt times to match against the inventory. Returns what the tracker did, with
     ``values`` (what ``record_hyperv_values`` did); ``None`` when nothing
     was synced and no state differs from the last recording."""
     global _LAST
-    fresh = {int(host_id) for host_id in synced}
     async with _RECORDING:
-        inventory = await build_inventory()
+        reports = await store.domain_reports()
+        # A newer report may have replaced the claimed one after the sync.
+        # Match against the very rows used for the inventory, not a second read.
+        if isinstance(synced, Mapping):
+            fresh = {r["host_id"] for r in reports if synced.get(r["host_id"]) == r["received_at"]}
+        else:
+            fresh = {int(host_id) for host_id in synced}
+        inventory = await build_inventory(reports)
         mark = _fingerprint(availability.entity_records(inventory))
         if not fresh and mark == _LAST:
             return None
@@ -132,11 +139,10 @@ async def run_pass() -> int:
     """One scheduled pass: sync the reports that wait, then ``record``.
     Returns how many reports were synced. A failure of the recording is
     logged and leaves the sync done; the next pass records again."""
-    waiting = await store.pending()
-    done = await hyperv_virtualization.sync_pending()
+    claimed: dict[int, str] = {}
+    done = await hyperv_virtualization.sync_pending(claimed=claimed)
     try:
-        still = set(await store.pending())
-        await record([host_id for host_id in waiting if host_id not in still])
+        await record(claimed)
     except Exception as exc:  # noqa: BLE001 - the reports are stored and synced; the next pass records
         LOGGER.warning("Hyper-V monitoring not recorded (%s)", type(exc).__name__)
     return done
