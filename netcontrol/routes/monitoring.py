@@ -4904,6 +4904,9 @@ async def get_alert_detail(alert_id: int, request: Request):
     await _require_alert_row(request, alert)
     host_id = alert.get("host_id")
     if_name = _alert_interface_name(alert)
+    from netcontrol.routes.fix_rules import pending_fixes
+
+    fixes = await pending_fixes(request, alert_id=alert_id) if host_id is not None and alert.get("state") == "open" else []
     notifications = await db.list_alert_notifications(alert_id)
     if not await caller_is_admin(request):
         # A failed delivery's error names the channel's endpoint, which only
@@ -4912,6 +4915,7 @@ async def get_alert_detail(alert_id: int, request: Request):
             notice["error"] = ""
     return {
         "alert": alert,
+        **({"fix_proposal": fixes[0]} if fixes else {}),
         "host": await monitored_hosts.host_context(int(host_id)) if host_id is not None else None,
         "rule": await _alert_rule_summary(request, alert.get("rule_id")),
         "notifications": notifications,

@@ -609,12 +609,14 @@ async def get_host(host_id: int) -> dict | None:
         await db.close()
 
 
-async def get_hosts_for_group(group_id: int) -> list[dict]:
+async def get_hosts_for_group(group_id: int, *, host_id: int | None = None) -> list[dict]:
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            f"SELECT h.*, {KIND_OFF_SQL} AS kind_off FROM hosts h WHERE h.group_id = ? ORDER BY h.ip_address",  # noqa: S608
-            (group_id,),
+            f"SELECT h.*, {KIND_OFF_SQL} AS kind_off FROM hosts h WHERE h.group_id = ? "  # noqa: S608
+            + ("AND h.id = ? " if host_id is not None else "")
+            + "ORDER BY h.ip_address",
+            (group_id, host_id) if host_id is not None else (group_id,),
         )
         return rows_to_list(await cursor.fetchall())
     finally:

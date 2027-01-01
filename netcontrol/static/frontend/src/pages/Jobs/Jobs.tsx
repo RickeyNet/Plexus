@@ -7,10 +7,11 @@ import { PageHelp } from '@/components/PageHelp';
 import { PageLoader } from '@/components/PageLoader';
 import { TabBar } from '@/components/TabBar';
 import { lazyNamed } from '@/lib/lazyNamed';
-import { resolveTab, visibleTabs } from '@/lib/tabGating';
+import { canUseFeature, resolveTab, visibleTabs } from '@/lib/tabGating';
 
 import { tabFromRoutePath } from './helpers';
 import { JobsTab } from './JobsTab';
+import { FixReviewList } from './ProposedFix';
 import { SCHEDULE_PATH, scheduleIdFromPath } from './schedules';
 import { workflowRunIdFromPath } from './workflows';
 
@@ -67,7 +68,8 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
   },
   approvals: {
     title: 'Approve Held Jobs',
-    text: 'Jobs launched from a task that requires approval wait here until someone other than the requester approves or denies them. Approved jobs join the queue and run as usual; denied jobs never run.',
+    text: 'Proposed fixes show the exact change for review before a job exists. Jobs already waiting for approval can be approved or denied by someone other than the requester.',
+    guide: 'Running-Jobs#proposed-fixes',
   },
   commands: {
     title: 'Run Show Commands',
@@ -165,6 +167,7 @@ export function Jobs() {
         {tab === 'saved' && <SavedJobsTab />}
         {tab === 'schedules' && <SchedulesTab />}
         {tab === 'workflows' && <WorkflowsTab />}
+        {tab === 'approvals' && canUseFeature('jobs', auth) && <FixReviewList />}
         {tab === 'approvals' && <ApprovalsTab />}
         {tab === 'commands' && <CommandsTab />}
         {tab === 'diagnosis' && <RunbooksTab />}

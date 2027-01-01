@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jobs: A new alert or completed [diagnosis](docs/diagnosis-runbooks.md) that matches an enabled fix rule shows the proposed saved job, device and inputs. Eligible reviewers get one in-app notice linking to **Approvals**. [Proposals](docs/jobs.md#proposed-fixes) expire after 15 minutes and disappear when the alert ends. No job runs.
 - Jobs: `GET`, `POST`, `PUT`, `PATCH` and `DELETE` under `/api/fix-rules` let operators define, preview and manage fixes for alerts or diagnosis findings. A rule pins a saved job version, device group, typed inputs, reviewer groups and recovery check. New and edited rules start off. Preview checks the launch without queuing a job or contacting a device.
 - Fixed: When you [cancel an Ansible job](docs/jobs.md), Plexus now waits until Ansible exits before deleting the playbook and inventory it was using.
 - Fixed: If the [job log](docs/jobs.md) stops accepting Ansible output, Plexus asks Ansible to stop the playbook. Cancelling the job while it is still running now leaves it **Cancelled** instead of **Failed**.

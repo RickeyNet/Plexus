@@ -23,9 +23,12 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 
+from netcontrol.schedule_wake import FIX_MATCH_WAKE
+
 import routes.database as _dbcore
 from routes.database import rows_to_list
 from routes.db.command_runs import STALE_SECONDS
+from routes.db.fix_proposals import record_fix_event
 
 __all__ = [
     "SERVER_LOCK_SPACE",
@@ -269,14 +272,18 @@ async def create_diagnosis_run(
     host: dict,
     *,
     started_by: str,
+    started_by_id: int | None = None,
     alert_id: int | None = None,
+    expected_generation: int | None = None,
     path_test_id: int | None = None,
     skip: str = "",
     server: str = "",
 ) -> int | None:
     """Store a running run of ``runbook`` (as ``get_diagnosis_runbook`` gives
     it) on ``host`` with a copy of its steps; its id, or ``None`` when that
-    runbook is already running on that device.
+    runbook is already running on that device or the occurrence that
+    queued an automatic diagnosis has ended. A manual run links to the
+    eligible occurrence at insertion, if any.
 
     ``server``: whose lock says the run is worked on; empty when it has none.
     ``skip``: why it is not run; it is stored as ``skipped``, with that as its
@@ -286,23 +293,31 @@ async def create_diagnosis_run(
         cursor = await db.execute(
             "INSERT INTO diagnosis_runs "
             "(runbook_id, runbook_name, runbook_version, host_id, hostname, alert_id, path_test_id, started_by, server, "
-            "status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "status, started_by_id, alert_generation) "
+            "SELECT ?, ?, ?, src.host_id, ?, src.alert_id, ?, ?, ?, ?, ?, a.fix_generation "
+            "FROM (VALUES (?::int, ?::bigint, ?::bigint)) AS src(host_id, alert_id, expected) "
+            "LEFT JOIN monitoring_alerts a ON a.id = src.alert_id AND a.host_id = src.host_id "
+            "AND a.state = 'open' AND a.acknowledged = 0 AND a.cleared_at IS NULL AND a.resolved_at IS NULL "
+            "WHERE src.expected IS NULL OR a.fix_generation = src.expected "
             "ON CONFLICT (runbook_id, host_id) WHERE status = 'running' DO NOTHING RETURNING id",
             (
                 runbook["id"],
                 runbook["name"],
                 runbook["version"],
-                int(host["id"]),
                 host.get("hostname") or "",
-                alert_id,
                 path_test_id,
                 started_by,
                 server,
                 "skipped" if skip else "running",
+                started_by_id,
+                int(host["id"]),
+                alert_id,
+                expected_generation,
             ),
         )
         row = await cursor.fetchone()
         if row is None:
+            await db.rollback()
             return None
         run_id = int(row[0])
         if skip:  # inserted and ended in one transaction: never seen running
@@ -409,6 +424,7 @@ async def _close_runs(where: str, params: tuple, status: str, code: str, text: s
             (status, code, text, *params),
         )
         ids = [int(row[0]) for row in await cursor.fetchall()]
+        recorded = False
         for run_id in ids:
             await db.execute(
                 "UPDATE diagnosis_run_steps SET "
@@ -418,7 +434,11 @@ async def _close_runs(where: str, params: tuple, status: str, code: str, text: s
                 "WHERE run_id = ? AND result = ''",
                 (_CUT_OFF, run_id),
             )
+            if status == "finished" and await record_fix_event(db, run_id=run_id):
+                recorded = True
         await db.commit()
+        if recorded:
+            FIX_MATCH_WAKE.wake()
         return ids
     finally:
         await db.close()

@@ -17,6 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from netcontrol.maintenance_schedule import RECURRENCES, row_active, suppression_matches, window_suppression_rows
+from netcontrol.schedule_wake import FIX_MATCH_WAKE
 
 import routes.database as _dbcore
 from routes.database import (
@@ -28,6 +29,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.alert_changes import mark_closed_since, record_bulk_change
+from routes.db.fix_proposals import record_fix_event
 from routes.db.inventory import GROUP_SUBTREE_SQL as _GROUP_SUBTREE_SQL, group_ids_condition
 from routes.db.latest_rows import latest_row_lateral
 from routes.db.like import like_prefix, search_clause as _search_clause
@@ -963,10 +965,10 @@ async def _continue_closed_alert(
     message: str,
     cooldown_minutes: int,
     hold_acknowledged: bool,
-) -> int | None:
+) -> tuple[int, bool] | None:
     """The id of the newest closed alert of ``dedup_key`` that a new
     occurrence continues (``create_monitoring_alert``), after counting the
-    occurrence on it; None to open a new alert."""
+    occurrence on it, and whether it reopened; None to open a new alert."""
     cursor = await db.execute(
         """SELECT id, acknowledged_by, auto_clear, cleared_at,
                   CASE WHEN cleared_at >= datetime('now', '-' || ? || ' minutes') THEN 1 ELSE 0 END AS recent
@@ -989,25 +991,28 @@ async def _continue_closed_alert(
                WHERE id = ?""",
             (value, poll_id, message, alert_id),
         )
-        return alert_id
+        return alert_id, False
     if cooldown_minutes > 0 and auto_resolved and row.get("cleared_at") is not None and row.get("recent"):
         # Cleared moments ago: the same alert again, not a new one. Its
         # clear and this return are kept so the chart still shows the gap.
-        await db.execute(
-            """INSERT INTO monitoring_alert_reopens (alert_id, cleared_at, reopened_at)
-               VALUES (?, ?, datetime('now'))""",
-            (alert_id, row["cleared_at"]),
-        )
-        await db.execute(
+        reopened = await db.execute(
             """UPDATE monitoring_alerts
                SET acknowledged = 0, acknowledged_by = '', acknowledged_at = NULL, cleared_at = NULL,
                    state = 'open', ack_expires_at = NULL, resolved_at = NULL, resolved_by = '',
                    occurrence_count = occurrence_count + 1, last_seen_at = datetime('now'),
                    value = ?, poll_id = ?, message = ?, auto_clear = ?
-               WHERE id = ?""",
-            (value, poll_id, message, 1 if hold_acknowledged else int(row.get("auto_clear") or 0), alert_id),
+               WHERE id = ? AND acknowledged = 1 AND cleared_at = ?""",
+            (value, poll_id, message, 1 if hold_acknowledged else int(row.get("auto_clear") or 0),
+             alert_id, row["cleared_at"]),
         )
-        return alert_id
+        if not reopened.rowcount:
+            return None  # concurrent reopen: the unique insert retries as a bump
+        await db.execute(
+            """INSERT INTO monitoring_alert_reopens (alert_id, cleared_at, reopened_at)
+               VALUES (?, ?, datetime('now'))""",
+            (alert_id, row["cleared_at"]),
+        )
+        return alert_id, True
     return None
 
 
@@ -1020,10 +1025,10 @@ async def _bump_or_continue_alert(
     cooldown_minutes: int,
     hold_acknowledged: bool,
     cause_json: str | None,
-) -> int | None:
+) -> tuple[int, bool] | None:
     """The id of the alert a new occurrence of ``dedup_key`` counts on (the
     open one, else a closed one it continues, ``_continue_closed_alert``),
-    after counting it there; None to open a new alert. Not committed."""
+    after counting it there, and whether it reopened; None to open a new alert. Not committed."""
     cursor = await db.execute(
         """SELECT id FROM monitoring_alerts
            WHERE dedup_key = ? AND acknowledged = 0
@@ -1046,7 +1051,7 @@ async def _bump_or_continue_alert(
             await db.execute("UPDATE monitoring_alerts SET outage_cause = ? WHERE id = ?", (cause_json, eid))
         if hold_acknowledged:
             await db.execute("UPDATE monitoring_alerts SET auto_clear = 1 WHERE id = ? AND auto_clear = 0", (eid,))
-        return eid
+        return eid, False
     if hold_acknowledged or cooldown_minutes > 0:
         return await _continue_closed_alert(db, dedup_key, value, poll_id, message, cooldown_minutes, hold_acknowledged)
     return None
@@ -1153,15 +1158,20 @@ async def create_monitoring_alert(
                     db, dedup_key, value, poll_id, message, cooldown_minutes, hold_acknowledged, cause_json
                 )
                 if found is not None:
+                    existing_id, reopened = found
+                    recorded = reopened and await record_fix_event(db, alert_id=existing_id, raised_severity=severity)
                     await db.commit()
-                    return found
+                    if recorded:
+                        FIX_MATCH_WAKE.wake()
+                    return existing_id
                 cursor = await db.execute(
                     """INSERT INTO monitoring_alerts
                        (host_id, poll_id, rule_id, alert_type, metric, message,
                         severity, original_severity, value, threshold,
                         dedup_key, occurrence_count, last_seen_at, created_at, auto_clear,
                         subject_kind, subject_ref, subject_name, outage_cause)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'), ?, ?, ?, ?, ?)""",
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'), ?, ?, ?, ?, ?)
+                       RETURNING id, fix_generation""",
                     (
                         host_id,
                         poll_id,
@@ -1181,8 +1191,13 @@ async def create_monitoring_alert(
                         cause_json,
                     ),
                 )
+                new_id, generation = await cursor.fetchone()
+                recorded = host_id is not None and await record_fix_event(
+                    db, alert_id=new_id, raised_severity=severity
+                )
                 await db.commit()
-                new_id = cursor.lastrowid
+                if recorded:
+                    FIX_MATCH_WAKE.wake()
                 break
             except Exception as exc:
                 if attempt >= 3 or not _is_unique_violation(exc):
@@ -1223,7 +1238,8 @@ async def create_monitoring_alert(
         }
         if _alert_raised_hook is not None:
             try:
-                await _alert_raised_hook(dict(alert_event))
+                # Pin automatic diagnoses to the insert, before any post-commit wait.
+                await _alert_raised_hook({**alert_event, "fix_generation": generation})
             except Exception as exc:  # noqa: BLE001 - evidence must never break alert ingestion
                 _LOGGER.warning("Alert raised hook failed for alert %s: %s", new_id, type(exc).__name__)
         grouped = None

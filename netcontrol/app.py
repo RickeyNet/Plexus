@@ -61,6 +61,7 @@ from netcontrol.capacity_alerts import LOOP_NAME as capacity_alert_loop_name, ca
 from netcontrol.db_errors import client_error_for
 from netcontrol.dhcp_pools import record_server_scopes as record_dhcp_server_pools
 from netcontrol.discovery_crawl import LOOP_NAME as discovery_crawl_loop_name, discovery_crawl_loop
+from netcontrol.fix_matcher import fix_match_loop
 from netcontrol.http_middleware import PlexusHTTPMiddleware
 from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
@@ -1380,6 +1381,7 @@ async def _cleanup_expired_jobs() -> int:
         LOGGER.info("Deleted %s expired job(s) older than %s day(s)", deleted, retention_days)
         increment_metric("jobs.retention.deleted")
     await db.delete_expired_job_schedule_runs(retention_days)
+    await db.delete_expired_fixes(retention_days)
     await db.delete_expired_workflow_runs(retention_days)
     runs = await db.delete_expired_command_runs(retention_days)
     if runs:
@@ -2202,6 +2204,7 @@ async def lifespan(app: FastAPI):
         job_schedule_loop,
         # A run a stopped server left behind goes on at once.
         workflow_loop,
+        fix_match_loop,
         _interface_addresses_backfill,
         _opnsense_backup_encryption_backfill,
         sample_history_move_loop,
@@ -2212,6 +2215,7 @@ async def lifespan(app: FastAPI):
             _job_retention_cleanup_loop,
             job_schedule_loop,
             workflow_loop,
+            fix_match_loop,
             _discovery_sync_loop,
             _topology_discovery_loop,
             _stp_discovery_loop,

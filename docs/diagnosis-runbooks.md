@@ -97,6 +97,8 @@ are needed, and both are off until you set them:
 A new alert about an inventory device then starts each runbook that names it
 and fits the device's type. The finding shows in the **Diagnosis** section of
 the alert's page. A repeat of an alert that is still open starts nothing.
+If the alert is acknowledged, cleared or resolved while a run is waiting,
+Plexus drops that request, even if the same alert reopens before its turn.
 
 The rules are those of the alert's show commands:
 
@@ -111,6 +113,16 @@ were too many alerts at once, the runbook was already running on the device,
 Plexus could not sign in, the runbook checks a path test and the alert is
 not about one, or Plexus was stopping while the run still waited for its turn.
 A crash leaves no record of the runs that were waiting.
+
+## Proposed fixes
+
+To suggest a saved job for a finding, set the trigger of a
+[fix rule](jobs.md#proposed-fixes) to `diagnosis` and select the runbook
+ID, version and `finding_code`. The code identifies the finding; changing
+the wording never supplies job inputs. A completed run can show the proposal
+below its finding. A run linked to an alert must still refer to the same
+open occurrence. Skipped, interrupted, cancelled or unread checks cannot
+propose a fix. Runbook steps remain read-only.
 
 ## Creating or editing a runbook
 

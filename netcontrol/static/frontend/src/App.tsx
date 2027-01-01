@@ -6,6 +6,7 @@ import { authStatusQueryOptions, useAuthStatus } from '@/api/auth';
 import { resetSessionExpiryFlag, setSessionExpiredHandler } from '@/api/client';
 import { ChangePasswordModal } from '@/components/ChangePasswordModal';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { FixNotice } from '@/components/FixNotice';
 import { HeaderSearch } from '@/components/HeaderSearch';
 import { PageLoader } from '@/components/PageLoader';
 import { PathRedirect } from '@/components/PathRedirect';
@@ -22,6 +23,7 @@ import { breadcrumbTrail } from '@/lib/breadcrumbs';
 import { DEVICE_ROUTE } from '@/lib/devicePath';
 import { pageLoaders } from '@/lib/pageLoaders';
 import { clearSessionCaches } from '@/lib/queryClient';
+import { canUseFeature } from '@/lib/tabGating';
 import { useNewUi } from '@/lib/useNewUi';
 import { Login } from '@/pages/Login/Login';
 import { MOVED_MONITORING_PATHS } from '@/pages/Monitoring/monitoringTabs';
@@ -221,6 +223,8 @@ export function App() {
           {!(newUi && pathname === '/') && <MetricTimeRangeBar />}
         </div>
         <UpdateBanner />
+        {!mustChangePassword && pathname !== '/approvals' && canUseFeature('jobs', auth) &&
+          canUseFeature('jobs.approve', auth) && <FixNotice />}
         <ErrorBoundary resetKey={pathname}>
         <Suspense fallback={<PageLoader />}>
         <Routes>

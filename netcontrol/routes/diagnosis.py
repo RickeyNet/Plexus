@@ -298,6 +298,7 @@ async def start_run(body: RunCreate, request: Request) -> dict:
             runbook,
             host,
             started_by=user,
+            started_by_id=(request_session(request) or {}).get("user_id"),
             alert_id=body.alert_id,
             path_test_id=body.path_test_id,
             server=diagnosis_runner.server_name(),
@@ -351,7 +352,13 @@ async def list_runs(
 @scoped("run")
 async def get_run(run_id: int, request: Request) -> dict:
     """A run with each step's ``result`` (empty: not ended yet)."""
-    return await _run(request, run_id)
+    run = await _run(request, run_id)
+    if run["status"] == "finished":
+        from netcontrol.routes.fix_rules import pending_fixes
+
+        if fixes := await pending_fixes(request, run_id=run_id):
+            run["fix_proposal"] = fixes[0]
+    return run
 
 
 @router.post("/runs/{run_id}/cancel")
@@ -377,14 +384,23 @@ async def cancel_run(run_id: int, request: Request) -> dict:
 
 
 async def _skip(runbook: dict, host: dict, alert: dict, reason: str) -> int | None:
-    """Keep a run that was not made, with why, on the alert."""
-    return await db.create_diagnosis_run(runbook, host, started_by="", alert_id=int(alert["alert_id"]), skip=reason)
+    """Keep the reason only on the occurrence that requested this run."""
+    return await db.create_diagnosis_run(
+        runbook,
+        host,
+        started_by="",
+        alert_id=int(alert["alert_id"]),
+        expected_generation=alert["fix_generation"],
+        skip=reason,
+    )
 
 
 async def on_alert_raised(alert: dict) -> None:
     """The hook of every new alert (``db.set_alert_raised_hook``): start the
     runbooks that name it, on its device. Returns without waiting for them."""
     if not state.MONITORING_CONFIG.get("diagnosis_on_alert_raise") or alert.get("host_id") is None:
+        return
+    if not alert.get("fix_generation"):
         return
     runbooks = [r for r in await db.list_diagnosis_runbooks() if r["on_alerts"]]
     if not runbooks:
@@ -422,7 +438,7 @@ async def on_alert_raised(alert: dict) -> None:
 
 async def run_for_alert(alert: dict, runbook_id: int, path_test_id: int | None = None) -> int | None:
     """Run one runbook for a new alert, when its turn comes. Returns the run's
-    id, None when the runbook or the device is gone by then."""
+    id, None when the runbook, device or triggering occurrence is gone by then."""
     async with _raised_gate:
         runbook = await db.get_diagnosis_runbook(runbook_id)
         host = await db.get_host(int(alert["host_id"]))
@@ -439,10 +455,13 @@ async def run_for_alert(alert: dict, runbook_id: int, path_test_id: int | None =
             host,
             started_by="",
             alert_id=alert_id,
+            expected_generation=alert["fix_generation"],
             path_test_id=path_test_id,
             server=diagnosis_runner.server_name(),
         )
         if run_id is None:
+            # An ended occurrence also returns None; the same guard on the
+            # skipped row prevents attaching a reason to a later occurrence.
             return await _skip(runbook, host, alert, ALREADY_RUNNING)
         await _audit(
             "jobs",

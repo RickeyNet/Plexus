@@ -6,6 +6,7 @@ requester can author a rule; an admin can also stop it. No dispatch here.
 
 from __future__ import annotations
 
+import json
 from typing import Annotated, Literal, NamedTuple
 
 import routes.database as db
@@ -22,10 +23,12 @@ from netcontrol import (
     job_inputs,
     monitoring_mode,
 )
+from netcontrol.approvals import require_different_approver
+from netcontrol.maintenance_schedule import suppression_matches
 from netcontrol.managed_targets import may_send_credential
 from netcontrol.object_scope import request_scope, require_group, require_row, scoped, sql_condition
 from netcontrol.routes import monitoring, saved_jobs
-from netcontrol.routes.jobs import plan_launch
+from netcontrol.routes.jobs import JOB_APPROVE_FEATURE, plan_launch
 from netcontrol.routes.playbooks import effective_input_schema
 from netcontrol.routes.shared import (
     _audit,
@@ -234,7 +237,7 @@ async def _source(request: Request, body: FixRule) -> _Source:
     return _Source(alert_rule=rule)
 
 
-async def _target(body: FixRule, job: dict, source: _Source, group: dict) -> int:
+async def _target(body: FixRule, job: dict, source: _Source, group: dict, host_id: int | None) -> int:
     if job.get("ad_hoc_ips"):
         raise _invalid("saved_job_id", "A fix cannot target ad hoc addresses.")
     fixed = not job["prompt"].get("targets")
@@ -246,7 +249,7 @@ async def _target(body: FixRule, job: dict, source: _Source, group: dict) -> int
     needs_interfaces = isinstance(body.trigger, AlertTrigger) and body.trigger.needs_interfaces
     not_polled = False
     blocked = False
-    for host in await db.get_hosts_for_group(body.inventory_group_id):
+    for host in await db.get_hosts_for_group(body.inventory_group_id, host_id=host_id):
         if host["device_type"] not in body.device_types or (fixed and host["id"] != ids[0]):
             continue
         if rule and not monitoring._rule_covers_host(rule, host["id"], body.inventory_group_id):
@@ -271,7 +274,9 @@ async def _target(body: FixRule, job: dict, source: _Source, group: dict) -> int
     raise _invalid("inventory_group_id", "No device matches the group, device types, trigger and saved job target.")
 
 
-async def _validate(request: Request, body: FixRule) -> tuple[int, int, dict]:
+async def _validate(
+    request: Request, body: FixRule, *, target_id: int | None = None, interface_index: int | None = None
+) -> tuple[int, int, dict]:
     """Check a one-device live plan as its requester, without launching it."""
     group = await require_group(request, body.inventory_group_id, write=True)
     source = await _source(request, body)
@@ -308,9 +313,11 @@ async def _validate(request: Request, body: FixRule) -> tuple[int, int, dict]:
             raise _invalid("trigger", "This alert does not identify one interface.")
     elif port:
         raise _invalid("trigger", "A diagnosis has no structured interface reference.")
-    host_id = await _target(body, job, source, group)
-    # A schema example only. Never store or return a guessed port as a target.
-    inputs = fix_operations.bind_inputs(operation, host_id=host_id, interface_index=1 if port else None)
+    host_id = await _target(body, job, source, group, target_id)
+    # The example index is only for offline preview. A proposal needs evidence.
+    inputs = fix_operations.bind_inputs(
+        operation, host_id=host_id, interface_index=1 if port and target_id is None else interface_index
+    )
     targets = saved_jobs.SavedJobTargets(host_ids=[host_id]) if job["prompt"].get("targets") else None
     launch = await saved_jobs.prepare_saved_launch(
         request,
@@ -339,6 +346,12 @@ async def _validate(request: Request, body: FixRule) -> tuple[int, int, dict]:
         operation.validate_fixed(fixed)
     except fix_operations.InvalidOperation as exc:
         raise _invalid("saved_job_id", exc.reason) from None
+    if target_id is not None:
+        # Only reviewed structured values. No credential contents, device
+        # output, prompt text or secret fields enter a review snapshot.
+        if any(field["type"] == "secret" for field in schema):
+            raise _invalid("saved_job_id", "A fix cannot include secret inputs.")
+        return credential_id, playbook["id"], {"inputs": plan.inputs, "priority": plan.priority}
     preview = {key: None if operation.bindings[key] == "interface_index" else value for key, value in inputs.items()}
     return (
         credential_id,
@@ -406,6 +419,67 @@ def _describe(row: dict) -> dict:
 @scoped("list")
 async def list_fixes(request: Request):
     return [_describe(row) for row in await _visible(request)]
+
+
+async def pending_fixes(request: Request, *, alert_id: int | None = None, run_id: int | None = None) -> list[dict]:
+    """Source pages show readable plans. The inbox is narrower: only the
+    signed-in people who can review them, checked again on every refresh."""
+    inbox = alert_id is None and run_id is None
+    features = await caller_features(request)
+    if features is not None and ("jobs" not in features or (inbox and JOB_APPROVE_FEATURE not in features)):
+        return []
+    caller = await saved_jobs._caller(request)
+    if not caller.user_id or (request_session(request) or {}).get("auth_mode") == "token":
+        return []
+    scope = await request_scope(request)
+    monitoring_access = features is None or "monitoring" in features
+    rows = await db.list_pending_fixes(
+        viewer_id=None if caller.admin else caller.user_id,
+        access_group_ids=caller.access_groups,
+        group_ids=None if scope.unrestricted else scope.read_groups,
+        host_groups=None if scope.unrestricted else (scope.write_groups if inbox else scope.read_groups),
+        rule_scope=await sql_condition(monitoring.MONITORING_RULE.name, scope, alias="ar") if monitoring_access else ("", ()),
+        monitoring=monitoring_access,
+        alert_id=alert_id,
+        run_id=run_id,
+    )
+    silences = await db.get_active_alert_suppressions() if rows else []
+    result = []
+    for row in rows:
+        if suppression_matches(silences, row["host_id"], row["metric"], row["group_id"]):
+            continue
+        plan = json.loads(row.pop("plan_json"))
+        starters = json.loads(row.pop("starters") or "[]")
+        owner_id = row.pop("owner_id")
+        row.pop("group_id")
+        if inbox:
+            groups = plan["approver_group_ids"]
+            if groups and not caller.access_groups.intersection(groups):
+                continue
+            starters.append([owner_id, row["requester"]])
+            if any(user_id == caller.user_id for user_id, _ in starters):
+                continue
+            try:
+                for _, name in starters:
+                    require_different_approver(caller.username, name)
+            except HTTPException:
+                continue
+        result.append({
+            **row,
+            "inputs": plan["inputs"],
+            "saved_job_id": plan["saved_job_id"],
+            "verification": plan["verification"],
+            "if_name": plan["if_name"],
+            "require_change_window": plan["require_change_window"],
+        })
+    return result
+
+
+@router.get("/proposals/pending")
+@scoped("list")
+async def review_inbox(request: Request):
+    await require_any_feature(request, JOB_APPROVE_FEATURE)
+    return await pending_fixes(request)
 
 
 @router.get("/{rule_id}")

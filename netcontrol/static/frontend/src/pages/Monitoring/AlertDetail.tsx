@@ -43,6 +43,7 @@ import { alertSubjectName } from '@/lib/healthReason';
 import { MONITORING_MODE_LABELS, monitoredByLabel, providerLabel, sourceDeviceBadge } from '@/lib/monitoringMode';
 import { canUseFeature, canWriteFeature } from '@/lib/tabGating';
 import { DeviceDiagnosis } from '@/pages/Jobs/DeviceDiagnosis';
+import { ProposedFix } from '@/pages/Jobs/ProposedFix';
 import { DeploymentCorrelationModal } from '@/pages/Deployments/DeploymentCorrelationModal';
 
 import { AlertCommands } from './AlertCommands';
@@ -105,7 +106,7 @@ export function AlertDetail() {
       </div>
     );
   }
-  return <AlertDetailBody detail={query.data} />;
+  return <AlertDetailBody detail={query.isError ? { ...query.data, fix_proposal: undefined } : query.data} />;
 }
 
 function AlertNotFound() {
@@ -254,6 +255,7 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
       <AlertPathMode key={alert.id} alert={alert} host={host} />
 
       <AlertLifecyclePanel detail={detail} canWrite={canWrite} username={authStatus?.username ?? ''} />
+      {detail.fix_proposal && <ProposedFix fix={detail.fix_proposal} />}
 
       <section className="card">
         <h3 style={SECTION_HEADING}>What raised it</h3>

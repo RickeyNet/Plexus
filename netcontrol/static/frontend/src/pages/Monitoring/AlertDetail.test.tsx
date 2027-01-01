@@ -213,6 +213,26 @@ beforeEach(() => {
 });
 
 describe('AlertDetail', () => {
+  it('shows the proposed job and exact inputs without offering to run it', () => {
+    state.result = ok({
+      ...DETAIL,
+      fix_proposal: {
+        id: 9, host_id: 7, hostname: 'lab-edge', if_name: 'GigabitEthernet1/0/7',
+        alert_id: 42, run_id: null, metric: 'interface_critical_down', finding_code: null,
+        observed_at: '2027-01-01 00:00:00', expires_at: '2027-01-01 00:15:00',
+        rule_name: 'Restore port', requester: 'lab-operator', saved_job_id: 3,
+        job_name: 'Restore lab profile', job_version: 2, inputs: { device_id: 7, interface_index: 17, profile: 'lab' },
+        verification: { check: 'port_profile', success: 'matches_and_up' }, require_change_window: true,
+      },
+    });
+    const html = render();
+    expect(html).toContain('Proposed fix #9: Restore lab profile (version 2)');
+    expect(html).toContain('lab-edge (#7)');
+    expect(html).toContain('interface_index=17; profile=lab');
+    expect(html).toContain('Nothing has been queued.');
+    expect(html).not.toContain('Approve fix');
+  });
+
   const STOP = '>Stop monitoring</button>';
   const collected = () => ok({ ...DETAIL, host: null, alert: { ...DETAIL.alert, host_id: null } });
 

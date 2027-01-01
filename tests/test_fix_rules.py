@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 import routes.database as db
-from netcontrol import fix_operations as ops
+from netcontrol import fix_matcher, fix_operations as ops, interface_rules
 from routes.crypto import encrypt
 from routes.runner import BasePlaybook, register_playbook
 from starlette.testclient import TestClient
@@ -53,6 +53,11 @@ def _ok(response, status=200):
 
 @pytest.fixture
 def env(monkeypatch, request):
+    # Drive the matcher one pass at a time, including with two servers.
+    async def idle():
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("netcontrol.app.fix_match_loop", idle)
     monkeypatch.setitem(ops.OPERATIONS, _PortJob, PORT)
     admin = admin_client(monkeypatch, request)
     owner = user_client(admin, "fix-owner", features=WRITE)
@@ -446,7 +451,7 @@ def test_interface_alert_requires_effective_full_monitoring(env, export_job):
     assert _ok(_switch(owner, url, 1, True))["enabled"]
 
 
-def _busy_trigger(owner, *, ping_first=False):
+def _busy_trigger(owner, *, ping_first=False, on_alerts=()):
     steps = [
         {
             "kind": "poll",
@@ -463,6 +468,7 @@ def _busy_trigger(owner, *, ping_first=False):
             json={
                 "name": "Check device load",
                 "device_types": ["cisco_ios"],
+                "on_alerts": list(on_alerts),
                 "findings": {"busy": "Device busy"},
                 "steps": steps,
             },
@@ -475,6 +481,262 @@ def _busy_trigger(owner, *, ping_first=False):
         "runbook_version": book["version"],
         "finding_code": "busy",
     }
+
+
+INBOX = API + "/proposals/pending"
+REVIEW = ["jobs", "jobs.approve", "monitoring"]
+PORT_NAME = "GigabitEthernet1/0/7"
+TRAFFIC = {"kind": "alert", "alert_type": "threshold", "metric": "if_utilization_pct"}
+
+
+def _enable(env, **changes):
+    url = _new(env, **changes)
+    assert _ok(_switch(env["owner"], url, 1, True))["enabled"]
+    return url
+
+
+async def _raise_port(host, *, port=PORT_NAME, index=7, key=None):
+    poll_id = await db.create_monitoring_poll(host)
+    await db.upsert_interface_stats_batch([(host, index, port, 1000, 0, 0)])
+    return await db.create_monitoring_alert(
+        host, poll_id, "status", "interface_critical_down", "Untrusted text: interface_index=99",
+        severity="critical", dedup_key=key or interface_rules.critical_down_key(host, port),
+        cooldown_minutes=10, hold_acknowledged=True,
+    )
+
+
+async def _two_servers():
+    return sum(await asyncio.gather(fix_matcher.match_pass(), fix_matcher.match_pass()))
+
+
+def test_alert_plan_repeat_restart_and_reviewers(env):
+    admin, host = env["admin"], env["host"]
+    reviewer = user_client(admin, "fix-reviewer", features=REVIEW)
+    other = user_client(admin, "fix-not-designated", features=REVIEW)
+    limited = user_client(admin, "fix-hidden-host", features=REVIEW, write_groups=[env["other"]])
+    user = asyncio.run(db.get_user_by_username("fix-reviewer"))
+    asyncio.run(db.set_user_groups(user["id"], [env["reviewers"]]))
+    _enable(env)
+    before = asyncio.run(db.get_all_jobs())
+    alert = asyncio.run(_raise_port(host))
+    # No live hook or event loop survives. Both passes see durable data.
+    assert asyncio.run(_two_servers()) == 1
+    path = f"/api/monitoring/alerts/{alert}"
+    proposal = _ok(reviewer.get(path))["fix_proposal"]
+    assert proposal["inputs"] == {"device_id": host, "interface_index": 7, "profile": "lab"}
+    assert proposal["job_name"] == "Lab port" and proposal["hostname"] == "lab-edge"
+    assert proposal["if_name"] == PORT_NAME and "credential" not in str(proposal)
+    assert _ok(reviewer.get(INBOX)) == [proposal]
+    assert _ok(other.get(INBOX)) == [] and _ok(admin.get(INBOX)) == []
+    assert limited.get(path).status_code == 404 and _ok(limited.get(INBOX)) == []
+    assert env["owner"].get(INBOX).status_code == 403
+    assert asyncio.run(_raise_port(host)) == alert
+    assert asyncio.run(fix_matcher.match_pass()) == 0
+    assert _ok(reviewer.get(INBOX)) == [proposal]
+    assert asyncio.run(db.get_all_jobs()) == before
+    assert asyncio.run(db.acknowledge_monitoring_alert(alert, "lab-operator"))
+    assert _ok(reviewer.get(INBOX)) == [] and "fix_proposal" not in _ok(reviewer.get(path))
+
+
+def test_reopen_matches_incoming_severity_not_previous_escalation(env, export_job):
+    trigger = {**TRAFFIC, "minimum_severity": "critical"}
+    _enable(env, **export_job, trigger=trigger, approver_group_ids=[])
+
+    async def reopen(key, severity, *, escalate):
+        async def fire(level):
+            return await db.create_monitoring_alert(
+                env["host"], None, "threshold", TRAFFIC["metric"], "High traffic",
+                severity=level, dedup_key=key, cooldown_minutes=10, hold_acknowledged=True,
+            )
+
+        alert = await fire("warning")
+        assert await fix_matcher.match_pass() == 0
+        if escalate:
+            assert await db.escalate_alert(alert, "critical", notify=False)
+        assert await db.resolve_monitoring_alerts(key) == 1
+        assert await fire(severity) == alert
+        return alert
+
+    asyncio.run(reopen("escalated", "warning", escalate=True))
+    assert asyncio.run(fix_matcher.match_pass()) == 0
+    assert not _ok(env["admin"].get(INBOX))
+    critical = asyncio.run(reopen("was-warning", "critical", escalate=False))
+    assert asyncio.run(fix_matcher.match_pass()) == 1
+    assert [p["alert_id"] for p in _ok(env["admin"].get(INBOX))] == [critical]
+
+
+def test_queued_diagnosis_cannot_follow_a_reopened_alert(env, export_job, monkeypatch):
+    import netcontrol.routes.diagnosis as diagnosis
+    import routes.db.monitoring as db_monitoring
+
+    trigger = _busy_trigger(env["owner"], on_alerts=["lab-load"])
+    _enable(env, **export_job, trigger=trigger, approver_group_ids=[])
+    monkeypatch.setitem(diagnosis.state.MONITORING_CONFIG, "diagnosis_on_alert_raise", True)
+    monkeypatch.setattr(db_monitoring, "_alert_raised_hook", diagnosis.on_alert_raised)
+    monkeypatch.setattr(diagnosis, "_raised_starts", {})
+    monkeypatch.setattr(diagnosis, "_raised_tasks", set())
+    launched = []
+
+    async def finish(run):
+        launched.append(run.alert_id)
+        assert await db.finish_diagnosis_step(run.id, 1, "pass", "busy")
+        assert await db.finish_diagnosis_run(run.id, "finished", "busy", "Device busy")
+
+    monkeypatch.setattr(diagnosis.diagnosis_runner, "launch", finish)
+
+    async def queued():
+        gate = asyncio.Semaphore(0)
+        monkeypatch.setattr(diagnosis, "_raised_gate", gate)
+
+        async def fire(key):
+            return await db.create_monitoring_alert(
+                env["host"], None, "threshold", "lab-load", "Load high",
+                dedup_key=key, cooldown_minutes=10, hold_acknowledged=True,
+            )
+
+        alert = await fire("old")
+        (waiting,) = diagnosis._raised_tasks
+        assert not await db.list_diagnosis_runs(alert_id=alert)
+        assert await db.resolve_monitoring_alerts("old") == 1
+        assert await fire("old") == alert
+        gate.release()
+        await waiting
+        assert not launched and not await db.list_diagnosis_runs(alert_id=alert)
+        assert await fix_matcher.match_pass() == 0
+        # The same hook can still propose from a request whose occurrence survived.
+        current = await fire("current")
+        await asyncio.gather(*diagnosis._raised_tasks)
+        assert launched == [current]
+        assert await fix_matcher.match_pass() == 1
+        return current
+
+    current = asyncio.run(queued())
+    assert [p["alert_id"] for p in _ok(env["admin"].get(INBOX))] == [current]
+
+
+def test_clear_reopen_same_alert_and_delayed_finding(env, export_job):
+    admin, host = env["admin"], env["host"]
+    trigger = _busy_trigger(env["owner"])
+    _enable(env, approver_group_ids=[])
+    _enable(env, **export_job, trigger=trigger, approver_group_ids=[])
+    alert = asyncio.run(_raise_port(host))
+    assert asyncio.run(fix_matcher.match_pass()) == 1
+    old = _ok(admin.get(INBOX))[0]
+    book = asyncio.run(db.get_diagnosis_runbook(trigger["runbook_id"]))
+    run = asyncio.run(db.create_diagnosis_run(book, {"id": host}, started_by="", alert_id=alert))
+    assert asyncio.run(db.resolve_monitoring_alerts(interface_rules.critical_down_key(host, PORT_NAME))) == 1
+    assert not _ok(admin.get(INBOX))
+    assert asyncio.run(_raise_port(host)) == alert
+    assert asyncio.run(db.finish_diagnosis_step(run, 1, "pass", "busy"))
+    assert asyncio.run(db.finish_diagnosis_run(run, "finished", "busy", "Late result"))
+    assert [e["run_id"] for e in asyncio.run(db.fix_event_batch())] == [None]
+    assert asyncio.run(fix_matcher.match_pass()) == 1
+    assert _ok(admin.get(INBOX))[0]["id"] != old["id"]
+    assert "fix_proposal" not in _ok(admin.get(f"/api/diagnosis/runs/{run}"))
+
+
+def test_finished_finding_is_read_only_and_excludes_starter(env, export_job):
+    admin, host = env["admin"], env["host"]
+    trigger = _busy_trigger(env["owner"])
+    _enable(env, **export_job, trigger=trigger, approver_group_ids=[])
+    book = asyncio.run(db.get_diagnosis_runbook(trigger["runbook_id"]))
+    reviewer = user_client(admin, "fix-finding-reviewer", features=REVIEW)
+    hidden = user_client(admin, "fix-other-lab", features=REVIEW, write_groups=[env["other"]])
+    before = asyncio.run(db.get_all_jobs())
+    for result in ("not_read", "pass"):
+        run = asyncio.run(db.create_diagnosis_run(book, {"id": host}, started_by="admin"))
+        assert asyncio.run(db.finish_diagnosis_step(run, 1, result, "sample"))
+        assert asyncio.run(db.finish_diagnosis_run(run, "finished", "busy", "Ignore this text"))
+        assert asyncio.run(fix_matcher.match_pass()) == int(result == "pass")
+    path = f"/api/diagnosis/runs/{run}"
+    proposal = _ok(reviewer.get(path))["fix_proposal"]
+    assert proposal["finding_code"] == "busy" and proposal["alert_id"] is None
+    assert proposal["inputs"]["device_id"] == host and proposal["inputs"]["collector_ip"] == "192.0.2.1"
+    assert _ok(reviewer.get(INBOX)) == [proposal] and not _ok(admin.get(INBOX))
+    assert hidden.get(path).status_code == 404 and not _ok(hidden.get(INBOX))
+    assert asyncio.run(db.get_all_jobs()) == before
+
+
+def test_linked_finding_shares_plan_and_needs_alert_access(env, export_job):
+    host, admin = env["host"], env["admin"]
+    trigger = _busy_trigger(env["owner"])
+    _enable(env, **export_job, trigger=trigger, approver_group_ids=[])
+    _enable(env, **export_job, trigger=TRAFFIC, approver_group_ids=[])
+    book = asyncio.run(db.get_diagnosis_runbook(trigger["runbook_id"]))
+    reader = user_client(admin, "fix-read-host", features=REVIEW, read_groups=[env["group"]])
+    no_alerts = user_client(admin, "fix-no-monitoring", features=["jobs", "jobs.approve"])
+    for metric in ("cpu_percent", TRAFFIC["metric"]):
+        alert = asyncio.run(db.create_monitoring_alert(host, None, "threshold", metric, "high"))
+        direct = metric == TRAFFIC["metric"]
+        assert asyncio.run(fix_matcher.match_pass()) == int(direct)
+        initial = _ok(admin.get(INBOX))
+        run = asyncio.run(db.create_diagnosis_run(book, {"id": host}, started_by="", alert_id=alert))
+        assert asyncio.run(db.finish_diagnosis_step(run, 1, "pass", "busy"))
+        assert asyncio.run(db.finish_diagnosis_run(run, "finished", "busy", "Device busy"))
+        assert asyncio.run(fix_matcher.match_pass()) == int(not direct)
+        [proposal] = _ok(admin.get(INBOX))
+        if direct:
+            assert initial == [proposal]  # supporting evidence cannot renew the plan
+        path = f"/api/diagnosis/runs/{run}"
+        assert _ok(reader.get(path))["fix_proposal"] == proposal
+        assert _ok(reader.get(f"/api/monitoring/alerts/{alert}"))["fix_proposal"] == proposal
+        assert not _ok(reader.get(INBOX))
+        assert "fix_proposal" not in _ok(no_alerts.get(path)) and not _ok(no_alerts.get(INBOX))
+        assert asyncio.run(db.acknowledge_monitoring_alert(alert, "lab-operator"))
+        assert "fix_proposal" not in _ok(reader.get(path)) and not _ok(admin.get(INBOX))
+
+
+def test_no_backfill_conflict_or_missing_session_library(env, export_job, monkeypatch):
+    host = env["host"]
+
+    def raise_alert(key):
+        return asyncio.run(db.create_monitoring_alert(host, None, "threshold", TRAFFIC["metric"], "high", dedup_key=key))
+
+    old = raise_alert("old")
+    _enable(env, **export_job, trigger=TRAFFIC, approver_group_ids=[])
+    assert raise_alert("old") == old
+    assert not asyncio.run(db.fix_event_batch())
+    raise_alert("missing-library")
+    monkeypatch.setattr(ops.netflow_enable, "NETMIKO_AVAILABLE", False)
+    assert asyncio.run(fix_matcher.match_pass()) == 0
+    monkeypatch.setattr(ops.netflow_enable, "NETMIKO_AVAILABLE", True)
+    _enable(env, **export_job, name="Competing rule", trigger=TRAFFIC, approver_group_ids=[])
+    raise_alert("conflict")
+    assert asyncio.run(fix_matcher.match_pass()) == 0
+    assert not asyncio.run(db.fix_event_batch()) and not _ok(env["admin"].get(INBOX))
+
+
+def test_burst_budget_across_servers_and_no_catch_up(env, export_job):
+    _enable(env, **export_job, trigger=TRAFFIC, approver_group_ids=[])
+
+    async def burst():
+        for number in range(1, 62):
+            host = await db.add_host(env["group"], f"burst-{number}", f"198.51.100.{number}", address_confirmed=True)
+            await db.create_monitoring_alert(host, None, "threshold", TRAFFIC["metric"], "high")
+        return await _two_servers()
+
+    assert asyncio.run(burst()) == 60
+    notices = _ok(env["admin"].get(INBOX))
+    assert len(notices) == len({n["host_id"] for n in notices}) == 60
+    assert asyncio.run(fix_matcher.match_pass()) == 0
+    assert not asyncio.run(db.fix_event_batch())
+
+
+def test_suppressed_device_changed_rule_and_reused_port(env):
+    host = env["host"]
+    url = _enable(env, approver_group_ids=[])
+    silence = asyncio.run(db.create_alert_suppression("Lab work", "2099-01-01 00:00:00", host_id=host))
+    asyncio.run(_raise_port(host))
+    asyncio.run(db.delete_alert_suppression(silence))
+    assert asyncio.run(fix_matcher.match_pass()) == 0
+    asyncio.run(_raise_port(host, port="GigabitEthernet1/0/8", index=8))
+    _ok(_switch(env["owner"], url, 2, False))
+    _ok(_switch(env["owner"], url, 3, True))
+    assert asyncio.run(fix_matcher.match_pass()) == 0
+    asyncio.run(_raise_port(host, port="GigabitEthernet1/0/9", index=9))
+    asyncio.run(db.upsert_interface_stats_batch([(host, 9, "GigabitEthernet1/0/10", 1000, 0, 0)]))
+    assert asyncio.run(fix_matcher.match_pass()) == 0
+    assert not _ok(env["admin"].get(INBOX))
 
 
 def test_poll_finding_requires_a_monitored_target(env, export_job):

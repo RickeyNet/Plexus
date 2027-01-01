@@ -32,6 +32,14 @@ class FixOperation:
     validate_fixed: Callable[[dict], None]
 
 
+def canonical_port(port: str) -> bool:
+    match = re.fullmatch(r"(GigabitEthernet|TenGigabitEthernet)([0-9]{1,3}(?:/[0-9]{1,3}){1,2})", port)
+    if not match:
+        return False
+    parts = [int(n) for n in match[2].split("/")]
+    return max(parts) <= 255 and port == match[1] + "/".join(map(str, parts))
+
+
 def _netflow(inputs: dict) -> None:
     """Only a fixed collector and canonical IOS port list. No ambient settings,
     arbitrary interface syntax, session transcripts or relaxed command matching."""
@@ -45,12 +53,8 @@ def _netflow(inputs: dict) -> None:
     if not isinstance(ports, list) or not 1 <= len(ports) <= 64:
         raise InvalidOperation("Save the exact list of interfaces in the job.")
     for port in ports:
-        match = re.fullmatch(r"(GigabitEthernet|TenGigabitEthernet)([0-9]{1,3}(?:/[0-9]{1,3}){1,2})", port)
-        if match:
-            parts = [int(n) for n in match[2].split("/")]
-            if max(parts) <= 255 and port == match[1] + "/".join(map(str, parts)):
-                continue
-        raise InvalidOperation("Use full, canonical IOS interface names with numeric components from 0 to 255.")
+        if not canonical_port(port):
+            raise InvalidOperation("Use full, canonical IOS interface names with numeric components from 0 to 255.")
     if not netflow_enable.NETMIKO_AVAILABLE:
         raise InvalidOperation("The live device session library is unavailable.")
 

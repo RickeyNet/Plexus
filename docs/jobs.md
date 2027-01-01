@@ -161,6 +161,34 @@ Admins and API token callers are always allowed. The launch dialog greys out
 and **Run Live** count as a commit. The check is made by the server when the
 job is launched; a refused launch answers `403`.
 
+### Proposed fixes
+
+An enabled rule under `/api/fix-rules` can suggest a saved job for one
+device. A rule matches either an alert type and metric or a
+[diagnosis finding](diagnosis-runbooks.md#proposed-fixes) by runbook, version
+and finding code. Only reviewed operations qualify. The rule starts disabled;
+editing it requires enabling it again. Enabling a rule does not revisit past
+alerts or findings.
+
+Open the alert or the finished diagnosis to see the job version, device,
+resolved inputs, requester, recovery check and expiry. You need **Jobs** and
+access to the saved job and device, plus **Monitoring** for a linked alert.
+The proposal is a preview. It does not queue a job or contact the device.
+
+Reviewers see a single notice linking to **Delegator > Approvals**. The list
+(`GET /api/fix-rules/proposals/pending`) requires `jobs.approve`, write
+access to the device and membership in a reviewer group if the rule names
+one. The requester and anyone who started a linked diagnosis cannot review
+their own proposal.
+
+Acknowledging, clearing or resolving the alert withdraws the suggestion.
+Repeated readings do not create another proposal or extend its 15-minute
+deadline. A new occurrence after a clear can qualify again. The rule uses
+the new reading's severity, even if the previous occurrence escalated.
+Silenced devices and conflicting matches produce no proposal. Plexus allows one pending fix
+per device and at most three new proposals per device and 60 overall in a
+rolling hour. Excess matches are skipped.
+
 ### Approvals
 
 An admin can tick **Require approval before jobs run** on a task. Every job

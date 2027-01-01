@@ -18,6 +18,7 @@ Tables:
     saved_jobs        - a job launch kept under a name, with saved_job_access_groups (who it is shared
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
     fix_rules         - versioned suggestions for a saved job, disabled by default (migration 0287)
+    fix_events, fix_proposals - durable sources and single-device review inbox (migration 0288)
     job_schedules     - a saved job run once or on a calendar as its creator (migration 0265)
     job_schedule_runs - what a schedule decided for each start that came due: a job, or why none
                         (migration 0266), and whether its notice was settled (migration 0267)
@@ -689,6 +690,39 @@ CREATE TABLE IF NOT EXISTS fix_rules (
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_fix_rules_job ON fix_rules (saved_job_id);
+
+CREATE TABLE IF NOT EXISTS fix_events (
+    id BIGINT PRIMARY KEY AUTOINCREMENT,
+    source_key TEXT NOT NULL UNIQUE,
+    host_id INTEGER NOT NULL,
+    alert_id BIGINT,
+    generation BIGINT,
+    run_id INTEGER,
+    observed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    evidence_json TEXT NOT NULL,
+    outcome TEXT NOT NULL DEFAULT '',
+    proposal_id BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS fix_proposals (
+    id BIGINT PRIMARY KEY AUTOINCREMENT,
+    event_id BIGINT NOT NULL UNIQUE,
+    host_id INTEGER NOT NULL,
+    alert_id BIGINT,
+    generation BIGINT,
+    rule_id INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    plan_json TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    ended_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS fix_limits (
+    id INTEGER PRIMARY KEY,
+    overflow BIGINT NOT NULL DEFAULT 0
+);
 
 -- Job schedules: a saved job run once or on a calendar, as the person who
 -- made the schedule (netcontrol/routes/job_schedules.py,
@@ -1572,6 +1606,7 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     threshold       REAL    DEFAULT NULL,
     dedup_key       TEXT    NOT NULL DEFAULT '',
     occurrence_count INTEGER NOT NULL DEFAULT 1,
+    fix_generation  BIGINT NOT NULL DEFAULT 1,
     last_seen_at    TEXT    NOT NULL DEFAULT (datetime('now')),
     acknowledged    INTEGER NOT NULL DEFAULT 0,
     acknowledged_by TEXT    DEFAULT '',
@@ -2164,6 +2199,8 @@ CREATE TABLE IF NOT EXISTS diagnosis_runs (
     host_id         INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
     hostname        TEXT    NOT NULL DEFAULT '',
     alert_id        BIGINT  REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    alert_generation BIGINT,
+    started_by_id   INTEGER,
     path_test_id    INTEGER REFERENCES path_tests(id) ON DELETE SET NULL,
     started_by      TEXT    NOT NULL DEFAULT '',
     server          TEXT    NOT NULL DEFAULT '',
@@ -5684,6 +5721,7 @@ from routes.db.dynamic_groups import *  # noqa: E402,F403
 from routes.db.endpoint_tracking import *  # noqa: E402,F403
 from routes.db.escalation_policies import *  # noqa: E402,F403
 from routes.db.export_templates import *  # noqa: E402,F403
+from routes.db.fix_proposals import *  # noqa: E402,F403
 from routes.db.fix_rules import *  # noqa: E402,F403
 from routes.db.flows import *  # noqa: E402,F403
 from routes.db.geo_aps import *  # noqa: E402,F403
