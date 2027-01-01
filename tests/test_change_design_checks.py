@@ -632,7 +632,8 @@ def test_a_campaign_refuses_a_bad_choice(network):
             "options": {"design_checks": {"enabled": True, "blame": 1}},
         },
     )
-    assert refused.status_code == 400 and "design_checks" in refused.json()["detail"]
+    assert refused.status_code == 400
+    assert "design_checks" in refused.json()["error"]["message"]
 
 
 def test_commit_asks_the_design_checks_again(network, campaign, monkeypatch):
