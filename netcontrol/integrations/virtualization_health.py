@@ -70,6 +70,12 @@ _LOAD_METRICS: dict[tuple[str, str], dict[str, str]] = {
         "cpu_pct": hyperv_metrics.CPU_PCT,
         "memory_mb": hyperv_metrics.MEMORY_ASSIGNED_MB,
     },
+    (PROVIDER_HYPERV, KIND_DATASTORE): {
+        "storage_pct": hyperv_metrics.STORAGE_USED_PCT,
+        "storage_bytes": hyperv_metrics.STORAGE_USED_BYTES,
+        "capacity_bytes": hyperv_metrics.STORAGE_CAPACITY_BYTES,
+        "free_bytes": hyperv_metrics.STORAGE_FREE_BYTES,
+    },
 }
 # What a cluster's load averages over its hosts.
 _CLUSTER_LOAD = ("cpu_pct", "memory_pct")
@@ -186,6 +192,9 @@ def build_health(
         ref = entity_ref(key)
         kind = _kind(row)
         sample = values.get(key)
+        # Silence changes availability without storing a second copy of the last sample.
+        if key[0] == PROVIDER_HYPERV and kind == KIND_DATASTORE and _meta(row, "unread"):
+            sample = None
         found = counts.get(ref, {})
         host_id = row.get("host_id")
         return {

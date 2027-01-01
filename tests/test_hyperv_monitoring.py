@@ -80,6 +80,7 @@ def _row(host_id: int, name: str, report: dict | None = None, **more) -> dict:
         "hostname": name,
         "ip_address": sample.ADDRESSES[name],
         "age_seconds": 30.0,
+        "received_epoch": 1_800_000_000 - (more.get("age_seconds", 30.0) or 0),
         "report": report,
         "cluster_uid": CLUSTER_ID if clustered else f"host:{host_id}",
         "cluster_id": 70 if clustered else 80,
@@ -552,9 +553,64 @@ def test_alert_texts_and_what_clears_an_alert():
     assert metrics.cleared_alerts(_host_row(93.0, 30.0)) == ["host_memory"]
     # A value that was not read clears nothing.
     assert metrics.cleared_alerts(_host_row(None, None)) == []
-    # A busy machine raises no built-in alert: only a server has one.
+    # A busy machine raises no built-in alert.
     rows = metrics.entity_values(_inventory(_rows(n1={"report": _changed(sample.NODE_1, sample.WEB, cpu_percent=100)})))
     assert metrics.alert_checks(next(row for row in rows if row["entity_id"] == WEB)) == []
+
+
+def _volume_report(server: str, **changes) -> dict:
+    report = sample.report(server, storage=True)
+    report["hyperv"]["storage"]["rows"][0].update(changes)
+    return report
+
+
+def test_storage_is_optional_bounded_and_strict():
+    old = VirtualizationReport.model_validate(sample.report(sample.LAB))
+    assert old.hyperv.storage is None and _inventory()["datastores"] == []
+    for bad in ({"free_bytes": -1}, {"capacity_bytes": True}, {"state": "bad"}, {"host_id": N1}):
+        with pytest.raises(ValidationError):
+            VirtualizationReport.model_validate(_volume_report(sample.LAB, **bad))
+    report = _volume_report(sample.LAB)
+    storage = report["hyperv"]["storage"]
+    row = storage["rows"][0]
+    storage["rows"] = [row, {**row, "id": row["id"].upper()}]
+    with pytest.raises(ValidationError):
+        VirtualizationReport.model_validate(report)
+    storage["rows"] = [{**row, "id": str(i)} for i in range(protocol.MAX_HYPERV_VOLUMES + 1)]
+    with pytest.raises(ValidationError):
+        VirtualizationReport.model_validate(report)
+
+
+def test_shared_space_uses_one_current_report_and_never_fills_a_gap_from_another_node():
+    first = _row(N1, sample.NODE_1, _volume_report(sample.NODE_1, state="no_access"), age_seconds=STALE + 1)
+    newer = _volume_report(sample.NODE_2, state="redirected", free_bytes=None)
+    volume = newer["hyperv"]["storage"]["rows"][0]
+    volume["id"] = volume["id"].upper()
+    second = _row(N2, sample.NODE_2, newer)
+    inventory = _inventory([first, second])
+    (shared,) = inventory["datastores"]
+    uid = shared["uid"]
+    assert _states(inventory)[uid] == ("degraded", "redirected access")
+    assert _values(inventory)[uid] == {
+        metrics.STORAGE_CAPACITY_BYTES: 1e12,
+        metrics.STORAGE_FREE_BYTES: None,
+        metrics.STORAGE_USED_BYTES: None,
+        metrics.STORAGE_USED_PCT: None,
+    }
+    assert monitor._reported_by(inventory, {N1})["datastores"] == []
+    stale = _inventory([first])
+    assert _states(stale)[uid][0] == "unknown" and set(_values(stale)[uid].values()) == {None}
+    # A server that has not been admitted to that cluster cannot speak for it.
+    assert not _inventory([{**second, "cluster_uid": f"host:{N2}"}])["datastores"]
+
+
+def test_local_volumes_are_host_specific_and_zero_free_is_full():
+    local = _volume_report(sample.LAB, free_bytes=0)
+    inventory = _inventory([_row(LAB, sample.LAB, local), _row(4, sample.LAB, local)], [])
+    stores = [row for row in metrics.entity_values(inventory) if row["kind"] == "datastore"]
+    assert len({row["entity_id"] for row in stores}) == 2
+    assert all(metrics.alert_checks(row)[0]["severity"] == "critical" for row in stores)
+    assert all(row["values"][metrics.STORAGE_USED_PCT] == 100 for row in stores)
 
 
 # ── Tracking: stored reports, the shared tracker ─────────────────────────────
@@ -1015,6 +1071,180 @@ async def test_values_are_stored_once_per_report_and_a_value_not_read_is_a_gap()
     assert [s["sampled_at"] for s in other[metrics.CPU_PCT]["samples"]] == [T0]
     # The server that was not in either pass has no history yet.
     assert await _history(f"host:{servers[sample.LAB][0]}", T1) == {}
+
+
+async def test_shared_datastore_on_both_pages_with_one_chart_sample(monkeypatch, request):
+    monkeypatch.setattr(app_state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+    one, two = await _server(sample.NODE_1), await _server(sample.NODE_2)
+    for server, report in ((one, _volume_report(sample.NODE_1, free_bytes=0)), (two, _volume_report(sample.NODE_2))):
+        body = VirtualizationReport.model_validate(report).model_dump(mode="json", exclude_none=True)
+        uids, complete = records.sighted(body["hyperv"])
+        assert await store.ingest(server[2], body, uids, complete, 0) == server[0]
+    assert await monitor.run_pass() == 2
+    assert await monitor.run_pass() == 0
+    assert admin.post("/api/sources/sample?provider=vsphere").status_code == 201
+    stores = admin.get("/api/virtualization/health").json()["datastores"]
+    assert {d["provider"] for d in stores} == {"hyperv", "vsphere"}
+    (shared,) = [d for d in stores if d["provider"] == "hyperv"]
+    assert shared["state"] == "up" and shared["alerts"] == 0 and "Blue" in shared["name"]
+    assert shared["load"] == {"storage_pct": 75, "storage_bytes": 750e9, "free_bytes": 250e9, "capacity_bytes": 1e12}
+    uid = shared["entity"].split(":", 3)[3]
+    base = "/api/availability/topology"
+    params = {"provider": "hyperv", "org_ref": ORG, "entity_type": "service", "entity_id": uid}
+    entity = admin.get(f"{base}/entity", params=params).json()["entity"]
+    assert entity["has_values"] and entity["org_name"] == "Microsoft Hyper-V"
+    values = admin.get(f"{base}/metrics", params=params).json()["values"]
+    usage = next(v for v in values if v["metric"] == metrics.STORAGE_USED_PCT)
+    assert usage["unit"] == "%" and [s["value"] for s in usage["samples"]] == [75]
+    # Either node can raise or resolve the same volume's alert.
+    key = f"{_key(uid, 'service')}:value:datastore_full"
+    now = datetime.now(UTC)
+    await _reported(one[2], _volume_report(sample.NODE_1, free_bytes=0))
+    await monitor.record([one[0]], now=store_time(now + timedelta(minutes=5)))
+    assert key in await _open_keys()
+    await _reported(two[2], _volume_report(sample.NODE_2))
+    await monitor.record([two[0]], now=store_time(now + timedelta(minutes=10)))
+    assert key not in await _open_keys()
+    group = (await db.get_host(one[0]))["group_id"]
+    reader = user_client(admin, "volume-reader", features=["virtualization"], read_groups=[group])
+    assert reader.get("/api/virtualization/health").json()["datastores"] == []
+
+
+async def test_datastore_full_and_rule_survive_a_failed_read_and_restart_then_resolve(notices):
+    host, _, digest = await _server(sample.LAB)
+    rule = await db.create_alert_rule("Low free space", metrics.STORAGE_FREE_BYTES, operator="<", value=160e9)
+    await _reported(digest, _volume_report(sample.LAB, free_bytes=150_000_000_000))
+    first = await monitor.record([host], now=T0)
+    assert first["values"]["raised"] == 2
+    (uid,) = [key for key in await _stored() if key.startswith("datastore:")]
+    key = _key(uid, "service")
+    full, low = f"{key}:value:datastore_full", f"{key}:rule:{rule}"
+    assert await _open_keys() == {full, low}
+    (alert,) = await db.get_monitoring_alerts(dedup_keys=[full], limit=None)
+    assert alert["host_id"] is None and alert["severity"] == "warning" and alert["value"] == 85
+    assert "filling up" in alert["message"]
+    monitor._LAST = None
+    assert (await monitor.record(now=T1))["values"]["stored"] == 0
+    await _reported(digest, sample.report(sample.LAB))
+    legacy = await monitor.record([host], now="2026-01-11 12:00:00")
+    assert legacy["values"]["raised"] == legacy["values"]["resolved"] == 0
+    assert (await _stored())[uid]["state"] == "up"
+    assert await _open_keys() == {full, low}
+    failed = sample.report(sample.LAB)
+    failed["hyperv"]["storage"] = {"status": "failed"}
+    await _reported(digest, failed)
+    await monitor.record([host], now=T2)
+    assert (await _stored())[uid]["state"] == "unknown" and await _open_keys() == {full, low}
+    await _reported(digest, _volume_report(sample.LAB))
+    assert (await monitor.record([host], now=T3))["values"]["resolved"] == 2
+    assert not await _open_keys()
+    history = await db.get_topology_entity_value_history("hyperv", ORG, "service", uid, 7, now=T3)
+    assert [s["value"] for s in history[metrics.STORAGE_USED_PCT]["samples"]] == [85, None, 75]
+
+
+async def test_omitted_storage_keeps_the_original_state_and_space_until_it_expires(monkeypatch, request):
+    monkeypatch.setattr(app_state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+    host, _, digest = await _server(sample.LAB)
+    await _reported(digest, _volume_report(sample.LAB))
+    await _report_aged(host, 300)
+    await monitor.record([host], now=store_time(datetime.now(UTC) - timedelta(minutes=5)))
+    (before,) = admin.get("/api/virtualization/health").json()["datastores"]
+    uid = before["entity"].split(":", 3)[3]
+    observed = (await _stored())[uid]["meta"]["observed_epoch"]
+    await _reported(digest, sample.report(sample.LAB))
+    monitor._LAST = None
+    await monitor.record([host])
+    (after,) = admin.get("/api/virtualization/health").json()["datastores"]
+    assert after["state"] == before["state"] == "up"
+    assert after["load"] == before["load"] and after["load"]["storage_pct"] == 75
+    assert after["sampled_at"] == before["sampled_at"]
+    previous = (await _stored())[uid]
+    assert previous["meta"]["observed_epoch"] == observed
+    # Another report without storage arrives just past the original expiry.
+    row = _row(host, sample.LAB, age_seconds=0, received_epoch=observed + STALE + 1)
+    aged = availability.build_inventory(
+        [row], [], stale_seconds=STALE, health_stale_seconds=protocol.OFFLINE_SECONDS,
+        misses_limit=protocol.VIRTUALIZATION_MISSES, previous_services=[previous],
+    )
+    assert _states(aged)[uid] == ("unknown", "no recent report")
+    assert monitor._reported_by(aged, {host})["datastores"] == []
+
+
+@pytest.mark.parametrize("new_state", ["online", "no_access"])
+@pytest.mark.parametrize("failed", [False, True])
+async def test_old_peer_cannot_reverse_a_newer_volume_decision_after_restart(new_state, failed, notices):
+    one, two = await _server(sample.NODE_1), await _server(sample.NODE_2)
+    old_state = "no_access" if new_state == "online" else "online"
+    await _reported(one[2], _volume_report(sample.NODE_1, state=old_state))
+    await monitor.record([one[0]], now=T0)
+    await _reported(two[2], _volume_report(sample.NODE_2, state=new_state))
+    await monitor.record([two[0]], now=T1)
+    (uid,) = [key for key in await _stored() if key.startswith("datastore:")]
+    expected = "up" if new_state == "online" else "down"
+    assert (await _stored())[uid]["state"] == expected
+    key = _key(uid, "service")
+    assert (key in await _open_keys()) == (expected == "down")
+    notices.clear()
+    report = sample.report(sample.NODE_2)
+    if failed:
+        report["hyperv"]["storage"] = {"status": "failed"}
+    await _reported(two[2], report)
+    monitor._LAST = None
+    await monitor.record([two[0]], now=T2)
+    assert (await _stored())[uid]["state"] == ("unknown" if failed else expected)
+    assert (key in await _open_keys()) == (expected == "down")
+    assert not [event for _, event in notices if event["dedup_key"] == key]
+
+
+async def test_only_a_newer_complete_list_retires_a_shared_volume(notices):
+    one, two = await _server(sample.NODE_1), await _server(sample.NODE_2)
+    empty = sample.report(sample.NODE_1)
+    empty["hyperv"]["storage"] = {"status": "ok", "rows": []}
+    await _reported(one[2], empty)
+    await monitor.record([one[0]], now=T0)
+    full = _volume_report(sample.NODE_2, free_bytes=40_000_000_000)
+    await _reported(two[2], full)
+    await monitor.record([two[0]], now=T1)
+    (uid,) = [key for key in await _stored() if key.startswith("datastore:")]
+    key = f"{_key(uid, 'service')}:value:datastore_full"
+    assert key in await _open_keys()
+    failed = sample.report(sample.NODE_2)
+    failed["hyperv"]["storage"] = {"status": "failed"}
+    await _reported(two[2], failed)
+    monitor._LAST = None
+    await monitor.record([two[0]], now=T2)
+    assert (await _stored())[uid]["state"] == "unknown" and key in await _open_keys()
+    await _reported(two[2], full)
+    await monitor.record([two[0]], now=T3)
+    await _reported(one[2], empty)
+    await monitor.record([one[0]], now="2026-01-13 00:05:00")
+    assert uid not in await _stored() and key not in await _open_keys()
+    await _reported(one[2], sample.report(sample.NODE_1))
+    monitor._LAST = None
+    await monitor.record([one[0]], now="2026-01-13 00:10:00")
+    assert uid not in await _stored()
+
+
+async def test_datastore_outage_counts_against_service_uptime_sla(notices):
+    host, _, digest = await _server(sample.NODE_1)
+    for at, state in ((T0, "online"), (T1, "no_access"), (T2, "online")):
+        await _reported(digest, _volume_report(sample.NODE_1, state=state))
+        await monitor.record([host], now=at)
+    (uid,) = [key for key in await _stored() if key.startswith("datastore:")]
+    outages = await db.get_topology_outages("hyperv", ORG, "service", uid, days=2, now=T2)
+    assert [o["duration_seconds"] for o in outages] == [86400]
+    target = await db.create_sla_target(
+        "Volume uptime", "uptime", 99.0, 95.0, window_days=2, provider="hyperv", org_ref=ORG, entity_type="service"
+    )
+    try:
+        await monitoring_routes.run_sla_cycle(datetime(2026, 1, 12, tzinfo=UTC))
+        rows = await db.get_topology_sla_compliance(provider="hyperv", org_ref=ORG, target_id=target)
+        volume = next(row for row in rows if row["entity_id"] == uid)
+        assert volume["status"] == "breach" and volume["value"] == pytest.approx(50)
+    finally:
+        await db.delete_sla_target(target)
 
 
 async def test_a_server_short_of_cpu_alerts_on_its_host_escalates_and_resolves(notices):

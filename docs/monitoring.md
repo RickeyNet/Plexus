@@ -4253,10 +4253,10 @@ of these values. A rule on these metrics has no baseline.
 A rule on one of these metrics is not checked at a poll either. It is
 checked each time a
 [Microsoft Hyper-V server](virtualization.md#usage-history-and-alerts-of-hyper-v-servers)
-reports (every 5 minutes), once for that server and each machine it holds
-that has the value, with one alert per rule and entity (dedup key
-`topo:hyperv:1:device:<entity id>:rule:<rule id>`; the entity id is
-`host:<inventory host id>` or `vm:<the machine's Hyper-V identity>`):
+reports (every 5 minutes), once per server, machine or datastore with the
+value. There is one alert per rule and entity (dedup key
+`topo:hyperv:1:<type>:<entity id>:rule:<rule id>`; type `device` for
+servers and machines, `service` for datastores):
 
 | Metric | Value | Unit |
 |---|---|---|
@@ -4264,13 +4264,17 @@ that has the value, with one alert per rule and entity (dedup key
 | `hyperv_memory_pct` | Memory a server uses, of its memory | % |
 | `hyperv_memory_assigned_mb` | Memory assigned to a running virtual machine, or to all running machines of a server | MB |
 | `hyperv_running_machines` | How many virtual machines of a server run | count |
+| `hyperv_storage_used_pct` | Datastore space used as a share of capacity | % |
+| `hyperv_storage_used_bytes` | Datastore space used | bytes |
+| `hyperv_storage_free_bytes` | Datastore free space | bytes |
+| `hyperv_storage_capacity_bytes` | Datastore capacity | bytes |
 
 The rules of the vSphere metrics above hold: a value that was not read (a
 machine that does not run, a server whose report is old) neither fires nor
 resolves a **Value** rule; a rule with no scope takes in every Hyper-V
-server and virtual machine, a rule with a host, group, site, tag or device
+server, virtual machine and datastore, a rule with a host, group, site, tag or device
 type only the servers in that scope (a server is always an inventory host;
-a virtual machine is none); a muted or not monitored entity raises nothing;
+a virtual machine or datastore is not); a muted or not monitored entity raises nothing;
 and the alert closes without a recovery notice when the rule, the machine or
 the server's agent is gone. The same limits apply, with a report every 5
 minutes in place of a collection.

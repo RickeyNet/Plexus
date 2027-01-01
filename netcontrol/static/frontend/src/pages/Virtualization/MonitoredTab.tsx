@@ -24,7 +24,7 @@ const KINDS = {
     one: 'datastore',
     many: 'datastores',
     empty: 'No datastores are reported yet.',
-    how: 'The datastores of a VMware vSphere source (Topology > Sources) appear here with their state, the space used and their alerts. Hyper-V reports none.',
+    how: 'Add a VMware vSphere source or install the Windows agent on a Hyper-V server to see datastores, Cluster Shared Volumes and local volumes used by virtual machines.',
   },
 } as const;
 

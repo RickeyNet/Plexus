@@ -414,6 +414,10 @@ Describe 'Windows server agent' {
             $disk = 'Microsoft:Hyper-V:Virtual Hard Disk'
             # One node of a failover cluster: itself, a running machine with a
             # checkpoint and a machine that is switched off.
+            $csv = '\\?\Volume{44444444-aaaa-4bbb-8ccc-000000000001}\'
+            $global:PlexusTestVolumes += [pscustomobject]@{
+                DeviceID = $csv; Name = 'C:\ClusterStorage\Blue\'; Capacity = [uint64]1000000000000; FreeSpace = [uint64]250000000000
+            }
             $global:PlexusTestHyperV = @{
                 Msvm_ComputerSystem = @(
                     [pscustomobject]@{ Name = 'HV-NODE-01'; ElementName = 'HV-NODE-01'; EnabledState = [uint16]2; HealthState = [uint16]5; OperationalStatus = @([uint16]2) }
@@ -474,6 +478,9 @@ Describe 'Windows server agent' {
                     [pscustomobject]@{ Name = '33333333-AAAA-4BBB-8CCC-000000000001'; ElementName = 'External'; HealthState = [uint16]5 }
                 )
                 MSCluster_Cluster = @([pscustomobject]@{ Name = 'hv-prod' })
+                MSCluster_ClusterSharedVolume = @([pscustomobject]@{
+                    Name = 'C:\ClusterStorage\Blue'; VolumeName = $csv; FaultState = [uint32]0
+                })
                 MSCluster_Node = @(
                     [pscustomobject]@{ Name = 'HV-NODE-02'; State = [uint32]1 }
                     [pscustomobject]@{ Name = 'HV-NODE-01'; State = [uint32]0 }
@@ -508,6 +515,56 @@ Describe 'Windows server agent' {
             $hyperv.status | Should -BeExactly 'ok'
             $hyperv.cluster.status | Should -BeExactly 'absent'
             $hyperv.machines.rows.Count | Should -Be 2
+        }
+
+        It 'reports only local volumes holding current VM settings or virtual disks, preferring folder mounts' {
+            $global:PlexusTestFail = @('MSCluster_Cluster')
+            $global:PlexusTestAbsent = $true
+            $global:PlexusTestVolumes = @(
+                [pscustomobject]@{ Name = 'C:\'; DeviceID = 'boot'; Capacity = 500; FreeSpace = 200 }
+                [pscustomobject]@{ Name = 'C:\Guests\'; DeviceID = 'guests'; Capacity = 500; FreeSpace = 0 }
+                [pscustomobject]@{ Name = 'D:\'; DeviceID = 'images'; Capacity = 1000; FreeSpace = $null }
+                [pscustomobject]@{ Name = 'E:\'; DeviceID = 'unused'; Capacity = 500; FreeSpace = 200 }
+            )
+            $hv = $global:PlexusTestHyperV
+            foreach ($settings in $hv.Msvm_VirtualSystemSettingData) {
+                $settings | Add-Member NoteProperty ConfigurationDataRoot 'c:\guests\settings'
+            }
+            $hv.Msvm_StorageAllocationSettingData[0] | Add-Member NoteProperty HostResource @('D:\VM\example.vhdx')
+            $hv.Msvm_StorageAllocationSettingData[1] | Add-Member NoteProperty HostResource @('E:\snapshot.avhdx')
+            $hv.Msvm_StorageAllocationSettingData[3] | Add-Member NoteProperty HostResource @('\\files.example.com\vm\files.vhdx')
+            $storage = (Get-PlexusHyperV).storage
+            $storage.rows.id | Should -Be @('guests', 'images')
+            $storage.rows[0].free_bytes | Should -Be 0
+            $storage.rows[1].free_bytes | Should -BeNullOrEmpty
+            $storage.rows[1].state | Should -BeExactly 'unknown'
+            ConvertTo-PlexusJson $storage | Should -Not -Match 'vhdx|avhdx|example.com'
+        }
+
+        It 'uses the same shared volume identity with only a mount match and skips an unidentified volume' {
+            $original = (Get-PlexusHyperV).storage.rows[0]
+            $global:PlexusTestHyperV.MSCluster_ClusterSharedVolume[0].VolumeName = $null
+            $matched = (Get-PlexusHyperV).storage
+            $matched.rows[0].id | Should -BeExactly $original.id
+            $matched.rows[0].free_bytes | Should -Be $original.free_bytes
+            $global:PlexusTestFail = @('Win32_Volume')
+            $unidentified = (Get-PlexusHyperV).storage
+            $unidentified.status | Should -BeExactly 'partial'
+            $unidentified.rows.Count | Should -Be 0
+        }
+
+        It 'keeps shared volume state when space cannot be read and keeps machines when the volume list fails' {
+            $global:PlexusTestFail = @('Win32_Volume')
+            $global:PlexusTestHyperV.MSCluster_ClusterSharedVolume[0].FaultState = [uint32]1
+            $volume = (Get-PlexusHyperV).storage.rows[0]
+            $volume.state | Should -BeExactly 'redirected'
+            $volume.capacity_bytes | Should -BeNullOrEmpty
+            $volume.free_bytes | Should -BeNullOrEmpty
+            $global:PlexusTestFail = @('MSCluster_ClusterSharedVolume')
+            $report = Get-PlexusHyperV
+            $report.storage.status | Should -BeExactly 'failed'
+            $report.machines.rows.Count | Should -Be 2
+            $report.cluster.status | Should -BeExactly 'ok'
         }
 
         It 'says the failover cluster was not read, never that there is none, when its read is refused' {

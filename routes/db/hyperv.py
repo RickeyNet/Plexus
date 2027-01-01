@@ -138,7 +138,8 @@ async def summary(host_id: int) -> dict | None:
 async def domain_reports() -> list[dict]:
     """Every stored report with what monitoring needs beside it: the
     inventory host (``hostname``, ``ip_address``), how long ago the report
-    came (``age_seconds``, by the database's clock, so a restart or a clock
+    came (``age_seconds``) and the original receipt time (``received_epoch``,
+    both by the database's clock, so a restart or a clock
     step of the application changes nothing), where the sync placed the
     server (``cluster_uid``, ``cluster_id``, ``cluster_name``: the record's
     name) and the agent's latest health and posture reports with the age of
@@ -147,6 +148,7 @@ async def domain_reports() -> list[dict]:
     async with connection(read_only=True) as db:
         cursor = await db.execute(
             """SELECT r.host_id, r.received_at, r.report_json, r.cluster_uid, r.cluster_id,
+                      EXTRACT(EPOCH FROM r.received_at) AS received_epoch,
                       EXTRACT(EPOCH FROM (NOW() - r.received_at)) AS age_seconds,
                       h.hostname, h.ip_address, c.name AS cluster_name,
                       a.health_json, a.posture_json,
@@ -163,7 +165,7 @@ async def domain_reports() -> list[dict]:
         for column in ("health_json", "posture_json"):
             value = row.pop(column)
             row[column.removesuffix("_json")] = json.loads(value) if value else None
-        for column in ("age_seconds", "health_age_seconds"):
+        for column in ("received_epoch", "age_seconds", "health_age_seconds"):
             row[column] = float(row[column]) if row[column] is not None else None
     return rows
 

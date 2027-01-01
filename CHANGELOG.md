@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Virtualization: **Datastores** now shows Hyper-V Cluster Shared Volumes and local volumes holding virtual machines alongside vSphere datastores. Update the Windows agent to 0.9.0 for uptime, SLA targets, space history, alert rules and a warning at 85% used (critical at 95%). See [Hyper-V storage](docs/virtualization.md#hyper-v-storage).
 - Fixed: The **Hosts** and **Datastores** tabs in [Virtualization](docs/virtualization.md) no longer list hosts and datastores as **Unknown** after their source stops reporting them.
 - Fixed: [Virtualization](docs/virtualization.md) shows health for every virtual machine reported by vSphere or Hyper-V. Previously, machines after the first 5,000 by name could show **Not monitored**.
 - Fixed: [Path trace](docs/path-trace.md) uses a cloud service's collected DNS name and address even when several virtual machines share that name. Previously, the trace asked you to enter an IP address instead.

@@ -1,5 +1,5 @@
 """Availability of what the Windows agents of Hyper-V servers report: the
-servers, their failover clusters and their virtual machines.
+servers, their failover clusters, datastores and virtual machines.
 
 Pure mapping, no storage. Every server reports only itself, so the picture
 is put together first: ``build_inventory`` takes the stored report of every
@@ -43,6 +43,7 @@ apart from their server.
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 from netcontrol.integrations.hyperv import records
@@ -58,6 +59,7 @@ INVENTORY_KEY = "inventory"
 KIND_HOST = "host"
 KIND_VM = "virtual_machine"
 KIND_CLUSTER = "cluster"
+KIND_DATASTORE = "datastore"
 
 _CLUSTER_PREFIX = "cluster:"
 _RELEASE_LABEL = "Windows Server"
@@ -112,6 +114,122 @@ def _os(row: dict[str, Any]) -> dict[str, str]:
     }
 
 
+_VOLUME_STATES = {
+    "online": ("up", "online"),
+    "redirected": ("degraded", "redirected access"),
+    "degraded": ("degraded", "degraded"),
+    "no_access": ("down", "no access"),
+    "failed": ("down", "failed"),
+    "maintenance": ("unknown", "in maintenance"),
+}
+
+
+def _datastores(
+    reports: list[dict[str, Any]],
+    hosts: dict[int, dict[str, Any]],
+    clusters: list[dict[str, Any]],
+    previous: list[dict[str, Any]],
+    stale_seconds: int,
+) -> list[dict[str, Any]]:
+    """Compare receipt times, never tracker write times. A node's latest
+    report can replace its storage section with silence or a failed read.
+    Neither lets a peer's earlier report undo a newer decision."""
+    found: dict[str, dict[str, Any]] = {}
+    complete: dict[str, float] = {}
+    for old in previous:
+        meta = _dict(old.get("meta"))
+        uid = _text(old.get("entity_id"))
+        if meta.get("kind") == KIND_CLUSTER and meta.get("storage_complete_epoch"):
+            complete[uid] = float(meta["storage_complete_epoch"])
+        if meta.get("kind") != KIND_DATASTORE or old.get("missing"):
+            continue
+        # Retain the state, not a new sample. Health reads the existing
+        # measurement from history until the original observation expires.
+        found[uid] = {
+            "uid": uid,
+            "owner": meta["owner"],
+            "name": old["name"],
+            "reporter_id": None,
+            "observed_epoch": float(meta.get("observed_epoch") or 0),
+            "state": (old["state"], old["raw_status"]),
+            "unread": bool(meta.get("unread")),
+        }
+
+    owners: set[str] = set()
+    attempted: dict[str, tuple[float, int]] = {}
+    now = 0.0
+    for row in reports:
+        host_id = int(row["host_id"])
+        host = hosts.get(host_id)
+        owner = _text(row.get("cluster_uid"))
+        if not host or not owner or row.get("cluster_id") is None:
+            continue
+        owners.add(owner)
+        stamp = float(row["received_epoch"])
+        # Receipt plus age is the database clock at the inventory read,
+        # including when a newer agent report says nothing about storage.
+        now = max(now, stamp + float(row.get("age_seconds") or 0))
+        hyperv = host["hyperv"]
+        storage = _dict(hyperv.get("storage"))
+        if not storage:
+            continue  # omission has no observation time of its own
+        claim = records.claimed_cluster(host_id, hyperv)
+        if not claim or claim[0] != owner:
+            storage = {"status": "failed"}
+        if host["fresh"] and (owner not in attempted or stamp > attempted[owner][0]):
+            attempted[owner] = (stamp, host_id)
+        if storage.get("status") == "ok" and host["fresh"]:
+            complete[owner] = max(complete.get(owner, 0), stamp)
+        if storage.get("status") not in ("ok", "partial"):
+            continue
+        for volume in _rows(storage, "rows"):
+            identity = _text(volume.get("id")).casefold().rstrip("\\")
+            if not identity:
+                continue
+            # Bound the key and keep Windows device paths out of alert keys and URLs.
+            uid = "datastore:" + hashlib.sha256(f"{owner}\0{identity}".encode()).hexdigest()
+            if uid in found and found[uid]["observed_epoch"] > stamp:
+                continue
+            reading = volume if host["fresh"] else {}
+            state = _VOLUME_STATES.get(_text(reading.get("state")), ("unknown", "volume state not read"))
+            found[uid] = {
+                "uid": uid,
+                "owner": owner,
+                "name": f"{host['cluster'] or host['name']} · {_text(volume.get('name')) or identity}",
+                "reporter_id": host_id,
+                "observed_epoch": stamp,
+                "state": state if host["fresh"] else ("unknown", "no recent report"),
+                "unread": not host["fresh"],
+                "capacity_bytes": reading.get("capacity_bytes"),
+                "free_bytes": reading.get("free_bytes"),
+            }
+    # Remember a complete list even after it removed the last volume. An
+    # older node must not bring it back if the next list cannot be read.
+    for cluster in clusters:
+        if cluster["uid"] in complete:
+            cluster["storage_complete_epoch"] = complete[cluster["uid"]]
+    result = []
+    for uid in sorted(found):
+        item = found[uid]
+        owner, observed = item["owner"], item["observed_epoch"]
+        if owner not in owners or complete.get(owner, 0) > observed:
+            continue
+        attempt = attempted.get(owner)
+        if attempt and attempt[0] > observed:
+            # A newer incomplete list didn't read this volume. Record a
+            # gap once for its witness, and keep any open breach.
+            item["observed_epoch"], item["reporter_id"] = attempt
+            item.update(state=("unknown", "volumes not read"), unread=True, capacity_bytes=None, free_bytes=None)
+        elif attempt and attempt[0] == observed and item["unread"] and item["reporter_id"] is None:
+            # A state-only pass may have recorded the failure before the
+            # sync claimed this report. Only its claimant stores the gap.
+            item["reporter_id"] = attempt[1]
+        elif now - observed > stale_seconds:
+            item.update(state=("unknown", "no recent report"), unread=True, capacity_bytes=None, free_bytes=None)
+        result.append(item)
+    return result
+
+
 def build_inventory(
     reports: list[dict[str, Any]],
     machines: list[dict[str, Any]],
@@ -119,6 +237,7 @@ def build_inventory(
     stale_seconds: int,
     health_stale_seconds: int,
     misses_limit: int,
+    previous_services: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """One inventory of every Hyper-V server that reports.
 
@@ -127,7 +246,9 @@ def build_inventory(
     server whose report says it has the role, or whose role could not be
     read after the sync placed it), ``clusters`` (the failover clusters the
     sync placed servers in) and ``virtual_machines`` (every bound machine a
-    reporting server holds that the sync has not counted gone).
+    reporting server holds that the sync has not counted gone), and
+    ``datastores`` (cluster or standalone volumes, with known identities
+    from ``previous_services`` when enumeration fails).
 
     A report older than ``stale_seconds`` is kept and marked not ``fresh``:
     what it says is no longer evidence. A server without the role, a server
@@ -225,9 +346,15 @@ def build_inventory(
                 "reported": listed[0] if len(listed) == 1 else None,
             }
         )
+    datastores = _datastores(reports, hosts, clusters, previous_services or [], stale_seconds)
     for host in hosts.values():
         del host["hyperv"], host["inventory"]
-    return {"hosts": [hosts[key] for key in sorted(hosts)], "clusters": clusters, "virtual_machines": virtual_machines}
+    return {
+        "hosts": [hosts[key] for key in sorted(hosts)],
+        "clusters": clusters,
+        "virtual_machines": virtual_machines,
+        "datastores": datastores,
+    }
 
 
 def _node_verdict(states: list[str]) -> str:
@@ -317,7 +444,7 @@ def host_model(host: dict[str, Any]) -> str:
 def entity_records(inventory: object) -> list[dict[str, Any]]:
     """The tracked entities of one inventory, each ``entity_type``
     (``device`` for a server or a virtual machine, ``service`` for a
-    failover cluster), ``entity_id`` (``host:<inventory host id>``,
+    failover cluster or datastore), ``entity_id`` (``host:<inventory host id>``,
     ``cluster:<name>``, ``vm:<Hyper-V identity>``), ``name``, ``state``,
     ``raw_status``, ``site`` (none: Hyper-V names no place), ``model``,
     ``host_id`` (the inventory host a server is) and ``meta``."""
@@ -363,7 +490,20 @@ def entity_records(inventory: object) -> list[dict[str, Any]]:
                 cluster_state(cluster),
                 model="Failover cluster",
                 kind=KIND_CLUSTER,
+                storage_complete_epoch=cluster.get("storage_complete_epoch"),
             )
+    for volume in _rows(inventory, "datastores"):
+        add(
+            "service",
+            volume["uid"],
+            volume["name"],
+            volume["state"],
+            model="Cluster Shared Volume" if volume["owner"].startswith(_CLUSTER_PREFIX) else "Local volume",
+            kind=KIND_DATASTORE,
+            owner=volume["owner"],
+            observed_epoch=volume["observed_epoch"],
+            unread=volume["unread"],
+        )
     for vm in _rows(inventory, "virtual_machines"):
         uid = _text(vm.get("uid"))
         if not uid:
