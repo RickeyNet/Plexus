@@ -627,6 +627,27 @@ async def test_an_alert_rule_on_a_value_is_raised_and_resolved(notices):
     assert notices[-1][0] == "resolved" and notices[-1][1]["dedup_key"] == key
 
 
+@pytest.mark.parametrize(("consecutive", "duration_minutes"), [(2, 0), (1, 60)])
+async def test_rule_hold_survives_a_restart_between_collections(consecutive, duration_minutes):
+    rule_id = await db_module.create_alert_rule(
+        "Slow disks",
+        metrics.DISK_LATENCY_MS,
+        operator=">=",
+        value=20,
+        consecutive=consecutive,
+        duration_minutes=duration_minutes,
+    )
+    slow = _raw()
+    _named(slow, "virtual_machines", "web-01").update(disk_latency_ms=31.0)
+    key = _rule_key(87, "device", WEB, rule_id)
+    await _collect(87, slow, T0)
+    assert key not in await _open_keys()
+
+    entity_values._RULE_STATES.clear()
+    await _collect(87, slow, T1)
+    assert {k for k in await _open_keys() if k.endswith(f":rule:{rule_id}")} == {key}
+
+
 async def test_a_rule_neither_fires_nor_resolves_on_a_value_that_was_not_read():
     rule_id = await db_module.create_alert_rule("Busy host", metrics.CPU_PCT, operator=">", value=80)
     key = _rule_key(82, "device", HOST_A, rule_id)
@@ -638,7 +659,7 @@ async def test_a_rule_neither_fires_nor_resolves_on_a_value_that_was_not_read():
     _named(blind, "hosts", "esx-prod-01.example.com").update(cpu_usage_mhz=None)
     counts = await _collect(82, blind, T1)
     assert counts == {"stored": counts["stored"], "raised": 0, "resolved": 0} and key in await _open_keys()
-    # A restart forgets how long a rule has held, not the alert it raised.
+    # A missing reading after a restart still leaves the alert open.
     entity_values._RULE_STATES.clear()
     await _collect(82, blind, T2)
     assert key in await _open_keys()

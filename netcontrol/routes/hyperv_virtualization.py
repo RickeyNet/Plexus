@@ -313,14 +313,15 @@ async def retire_unreported_machines() -> int:
     return summary["offline"]
 
 
-async def sync_hyperv_host(host_id: int) -> dict[str, int]:
+async def sync_hyperv_host(host_id: int, *, claimed: dict[int, str] | None = None) -> dict[str, int]:
     """Mirror the stored report of the server ``host_id`` as its cluster,
     its membership and its virtual machines; see the module docstring. A
     machine that fails is logged and skipped. Returns counts
     (``clusters_created``, ``hosts_linked``, ``hosts_unlinked``,
     ``unconfirmed_cluster``, ``created``, ``updated``, ``unchanged``,
     ``kept_manual``, ``moved``, ``held``, ``offline``, ``skipped``,
-    ``failed``), or ``{}`` when the server has no stored report."""
+    ``failed``), or ``{}`` when the server has no stored report. Add the
+    report to ``claimed`` only if this pass won the right to measure it."""
     async with _SYNCING:
         stored = await store.get_report(host_id)
         host = await db.get_host(host_id)
@@ -330,19 +331,23 @@ async def sync_hyperv_host(host_id: int) -> dict[str, int]:
         cluster_id = await _place(host, stored, summary)
         await _machines(host_id, cluster_id, stored, summary)
         await _retire_unreported(summary)
-        await store.mark_synced(host_id, stored["received_at"], summary)
+        won = await store.mark_synced(host_id, stored["received_at"], summary)
+        if won and claimed is not None:
+            claimed[host_id] = stored["received_at"]
     LOGGER.info("virtualization: Hyper-V sync of host %s %s", host_id, summary)
     return summary
 
 
-async def sync_pending() -> int:
+async def sync_pending(*, claimed: dict[int, str] | None = None) -> int:
     """Sync every report that still waits, oldest first; one server's
-    failure does not stop the others. Returns how many were synced."""
-    done = 0
+    failure does not stop the others. Return the number this pass synced
+    and, when requested, their exact host and receipt times in ``claimed``."""
+    synced: dict[int, str] = {}
     for host_id in await store.pending():
         try:
-            await sync_hyperv_host(host_id)
-            done += 1
+            await sync_hyperv_host(host_id, claimed=synced)
         except Exception as exc:  # noqa: BLE001 - the report keeps waiting and is tried again
             LOGGER.warning("virtualization: Hyper-V sync of host %s failed (%s)", host_id, type(exc).__name__)
-    return done
+    if claimed is not None:
+        claimed.update(synced)
+    return len(synced)

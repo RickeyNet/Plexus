@@ -27,10 +27,12 @@ Timestamps are UTC ``YYYY-MM-DD HH:MM:SS`` text.
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import AsyncIterator, Collection, Iterable, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from netcontrol.alert_rule_conditions import HoldState
 from netcontrol.integrations.availability import METRIC_KEYS
 
 import routes.database as _dbcore
@@ -72,6 +74,7 @@ __all__ = [
     "get_topology_entity_metric_history",
     "purge_topology_entity_metrics",
     "record_topology_entity_values",
+    "topology_rule_holds",
     "get_topology_entity_value_history",
     "list_topology_entities_with_values",
     "latest_topology_entity_values",
@@ -1600,6 +1603,72 @@ async def purge_topology_entity_metrics(raw_retention_days: int, rollup_retentio
 # stored as a raw row with no value: a gap in the history. Raw rows are
 # purged with the monitoring retention, daily rows with the SLA retention
 # (``purge_topology_entity_metrics``).
+
+
+@asynccontextmanager
+async def topology_rule_holds(
+    provider: str,
+    org_ref: int,
+) -> AsyncIterator[dict[tuple[str, int], tuple[datetime, HoldState]]]:
+    """Edit one source's holds in a short transaction, before delivering alerts.
+
+    Serialize collectors even on the first reading, when there are no rows
+    to lock. Each changed entry carries its collection time, including for
+    rate rules whose previous reading can be older than that collection.
+    """
+    db = await _dbcore.get_db()
+    try:
+        async with db.atomic():
+            await db.execute("SELECT pg_advisory_xact_lock(?, hashtext(?))", (0x484F4C44, f"{provider}:{org_ref}"))
+            cursor = await db.execute(
+                "SELECT * FROM topology_rule_holds WHERE provider = ? AND org_ref = ? FOR UPDATE", (provider, org_ref)
+            )
+            holds = {}
+            for row in await cursor.fetchall():
+                previous = None
+                if row["previous_at"]:
+                    previous = (row["previous_value"], datetime.fromisoformat(row["previous_at"]))
+                since = datetime.fromisoformat(row["since"]) if row["since"] else None
+                holds[row["entity_key"], row["rule_id"]] = (
+                    datetime.fromisoformat(row["sampled_at"]),
+                    HoldState(row["streak"], since, previous),
+                )
+            original = {key: at for key, (at, _) in holds.items()}
+            yield holds
+            removed = original.keys() - holds.keys()
+            if removed:
+                await db.executemany(
+                    """DELETE FROM topology_rule_holds
+                       WHERE provider = ? AND org_ref = ? AND entity_key = ? AND rule_id = ?""",
+                    [(provider, org_ref, *key) for key in removed],
+                )
+            changed = [
+                (
+                    provider,
+                    org_ref,
+                    *key,
+                    at.isoformat(),
+                    held.streak,
+                    held.since.isoformat() if held.since else None,
+                    held.previous[0] if held.previous else None,
+                    held.previous[1].isoformat() if held.previous else None,
+                )
+                for key, (at, held) in holds.items()
+                if at != original.get(key)
+            ]
+            if changed:
+                await db.executemany(
+                    """INSERT INTO topology_rule_holds
+                       (provider, org_ref, entity_key, rule_id, sampled_at, streak, since, previous_value, previous_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT (provider, org_ref, entity_key, rule_id) DO UPDATE SET
+                           sampled_at = excluded.sampled_at, streak = excluded.streak, since = excluded.since,
+                           previous_value = excluded.previous_value, previous_at = excluded.previous_at""",
+                    changed,
+                )
+        await db.commit()
+    finally:
+        await db.close()
 
 
 async def record_topology_entity_values(

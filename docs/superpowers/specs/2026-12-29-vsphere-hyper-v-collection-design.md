@@ -5,12 +5,15 @@ one VM, its current host, when it moved, and how long it has been running.
 If they changed its record, they see the reported values beside their own.
 An unavailable collector must be distinguishable from a stopped VM.
 
-This is a proposal. Neither provider currently feeds the Plexus availability,
-SLA or software pipelines. The first targets are vCenter 8 managing ESXi
-(including standalone compute resources in that inventory) and Windows
-Server 2019, 2022 and 2025 Hyper-V hosts running the Windows server agent.
-Direct connections to individual ESXi servers are out of scope. No guest
-login, configuration writes, snapshots of guest disks or migration commands.
+Plexus reads vSphere inventory through vCenter 8 or directly from a single
+ESXi host. It collects the data centers, clusters, standalone compute
+resources, hosts, virtual machines, datastores and virtual switches the
+source reports. Virtual switches include standard and distributed switches.
+
+For Hyper-V, this proposal targets Windows Server 2019, 2022 and 2025 hosts
+running the Windows server agent. Collection is read-only for both providers:
+no guest login, configuration writes, snapshots of guest disks or migration
+commands.
 
 The links below identify the vendor contracts. Intervals, budgets, keys in
 Plexus, state translations and reconciliation rules are design decisions,

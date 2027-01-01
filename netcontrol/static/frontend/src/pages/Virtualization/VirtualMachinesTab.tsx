@@ -192,7 +192,14 @@ export function VirtualMachinesTab() {
                       </td>
                     </>
                   )}
-                  <td>{vm.cluster_name}</td>
+                  <td>
+                    {vm.cluster_name}
+                    {vm.current_host && (
+                      <div className="text-muted" style={{ overflowWrap: 'anywhere' }}>
+                        Host: {vm.current_host}
+                      </div>
+                    )}
+                  </td>
                   {!phone && (
                     <>
                       <td style={MONO}>{vm.primary_ip4 || vm.primary_ip6 || <Dash />}</td>
