@@ -814,10 +814,67 @@ A task of your own gets the two inputs and the same session by using
 `run_device_session` (see
 [Writing playbooks](writing-playbooks.md#device-sessions)).
 
+## Isolated Ansible runs
+
+An Ansible task can run in a container of its own, apart from the Plexus
+server. The container holds Ansible, the
+[collections](#ansible-collections-in-the-image) and the playbook's own job,
+and nothing of Plexus.
+
+**What a playbook can no longer reach.** An isolated run cannot read
+Plexus's encryption key or session key, its database address and password,
+any other setting of the server, the server's files, or the files of another
+run. It is not on the Plexus network, so the database does not answer it, and
+two runs cannot talk to each other. It runs as an unprivileged user on a
+read-only file system with two folders in memory (`/runner` and `/tmp`).
+
+**What stays the same.** The log fills while the playbook runs, secrets are
+masked before a line is stored or shown, a dry run changes nothing, and the
+job ends with the same counts and summary. The log's first lines say that the
+run is isolated and name the environment.
+
+**What is new.**
+
+| | |
+|---|---|
+| Cancel | **Cancel** stops the playbook and removes its container. A device session is cut where it is, so a device may be left half changed. |
+| Time limit | A run is stopped after 60 minutes. The job fails and says so. |
+| Memory | A run may use 1 GiB. A run that needs more is stopped and the job says so. |
+| A run that dies | When the container, the runner service or the server stops during a run, the job fails with a line naming the cause. Nothing is retried: check the devices, then run the task again. A workflow holds at that step. |
+| Clean-up | The run's files live in memory inside its container and go with it. If Docker stops responding, the playbook may keep running until the service can remove its container. The service retries automatically and checks for leftovers on restart. |
+| `localhost` tasks | A task that runs on `localhost` runs inside the run's container, not on the Plexus server. |
+
+**Turning it on.** The runs are started by a small service on the Docker
+host, `plexus-runner-broker`, which `deploy/bootstrap.sh` installs together
+with the image the runs start from. Plexus itself never gets control of
+Docker: it can only ask this service to run a playbook. On a server installed
+before this existed, run `sudo bash deploy/bootstrap.sh` once and then
+`docker compose up -d`.
+
+The setting `APP_ANSIBLE_ISOLATION` decides what happens when the service
+does not answer:
+
+| Value | Service answers | Service does not answer |
+|---|---|---|
+| `auto` (when unset) | Isolated | The playbook runs inside the Plexus server, as before, with a warning on Compose installs |
+| `required` (new installs with `bootstrap.sh`) | Isolated | The job fails and says the playbook was not started |
+
+The limits are the host's, in `state/runner-status/broker.conf` (owned by
+root; one `name = value` per line, then
+`sudo systemctl restart plexus-runner-broker`): `default_time_seconds`,
+`max_time_seconds`, `default_memory_mb`, `max_memory_mb`, `tmpfs_mb`, `pids`,
+`cpus`, `max_output_mb` and `max_runs` (8 runs at once).
+
+Not yet part of this: an isolated run can still open connections to any
+address the Docker host can reach except other runs and the Plexus network,
+an offline (air-gap) install and an install updated from a registry image
+do not get the run image and the service by themselves, and every task
+uses the one built-in environment.
+
 ## Ansible collections in the image
 
-An Ansible task runs on the Plexus host with the Ansible installed in the
-Plexus image. Ansible itself carries only its built-in modules
+The Built-in environment and the Plexus image use the same collection
+versions. Ansible itself carries only its built-in modules
 (`ansible.builtin`); the modules and connection plugins for network devices
 come in collections. The image holds the collections below at fixed versions,
 readable by the user Plexus runs as, so a job starts with no download, also

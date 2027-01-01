@@ -1,14 +1,10 @@
 # Known issues
 
-Known, unfixed bugs, gaps and stale docs. Check before reporting or
-fixing a finding.
-Delete an entry in the change that fixes it; add what you find and will not
-fix. Security findings are tracked privately, not here.
+Check before reporting. Add unfixed gaps; delete on fix. Track security privately.
 
 `TODO.md` (roadmap) and `DONE.md` (history) list no bugs.
 
-Path trace (Path Mode) entries are in
-[known-issues-path-trace.md](known-issues-path-trace.md).
+[Path Mode](known-issues-path-trace.md) · [Ansible gaps](backend/ansible-isolation.md#not-built-yet)
 
 ## Bugs and parity gaps
 

@@ -189,6 +189,9 @@ class PlaybookResult:
     # named them. ``None``: the run did not say which devices they were.
     ok_hosts: list[str] | None = None
     failed_hosts: list[str] | None = None
+    # Set when the run did not end by itself: ``not_started`` (nothing was
+    # sent to a device) or ``interrupted`` (how far it got is not known).
+    end_reason: str | None = None
 
 
 def _first_line(message: str) -> str:

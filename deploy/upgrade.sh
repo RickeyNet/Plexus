@@ -638,6 +638,12 @@ apply_git() {
     stage build
     log "Building plexus image"
     run "compose build plexus"
+    # An existing runner image may still be tagged if this build fails.
+    log "Building the Ansible run image"
+    run "compose --profile environment build runner-environment" || warn "The Ansible run image did not build"
+    if [[ ! -S state/runner/broker.sock ]]; then
+        warn "For isolated Ansible runs, run sudo bash deploy/bootstrap.sh on the host to install the runner service"
+    fi
 }
 
 apply_image() {

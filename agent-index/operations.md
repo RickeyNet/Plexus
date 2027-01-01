@@ -91,7 +91,7 @@ The app has no Docker socket: apply writes `request.json` into `PLEXUS_UPDATES_D
 Set outside `.env.example`: `APP_ENV` (`dev` from `scripts/dev-env.*`), `APP_SESSION_KEY_FILE`,
 `APP_ENCRYPTION_KEY_FILE`, `PLEXUS_VERSION`, `PLEXUS_GIT_SHA`, `PLEXUS_UPDATES_DIR`, `PLEXUS_UPDATE_STATUS_DIR`,
 `PLEXUS_SOFTWARE_IMAGES_DIR`, `FORWARDED_ALLOW_IPS`, `APP_HOST_MONITOR_DIR`, `PLEXUS_TEST_PG_URL` (tests), `PLEXUS_LOAD_PG_URL` (`tools/load_scratch.py`),
-`PLEXUS_BACKEND_URL` (Vite proxy target). Grep `os.getenv("NAME"` for the authoritative default of any variable.
+`PLEXUS_BACKEND_URL` (Vite proxy), `APP_ANSIBLE_ISOLATION`, `APP_ANSIBLE_BROKER_SOCKET`, `PLEXUS_RUNNER_IMAGE` (see `deploy/DEPLOYMENT.md`).
 
 ## Key files
 

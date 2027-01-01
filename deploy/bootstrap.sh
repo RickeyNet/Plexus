@@ -123,6 +123,8 @@ cd "${INSTALL_DIR}"
 
 # ── 6. Run setup.sh (generates .env + self-signed cert) ───────────────
 log "Running setup.sh (generates .env and self-signed TLS cert)"
+NEW_INSTALL=false
+if [[ ! -f .env ]]; then NEW_INSTALL=true; fi
 SETUP_ARGS=()
 case "${PLEXUS_ENABLE_API_TOKEN:-}" in
     1|true|TRUE|True|yes|YES|on|ON) SETUP_ARGS+=(--with-api-token) ;;
@@ -173,6 +175,36 @@ if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
     touch state/update-status/.agent-installed
 else
     log "systemd not available - skipping plexus-updater (in-app Install stays disabled)"
+fi
+
+# ── 6c. Install the runner service (isolated Ansible runs) ────────────
+# An Ansible task runs in a container of its own, started by this host
+# service; the app only holds its socket (state/runner, mounted read-only).
+# Without it Ansible tasks keep running inside the app (APP_ANSIBLE_ISOLATION).
+log "Installing plexus-runner-broker systemd unit"
+if $NEW_INSTALL; then
+    # Existing installs keep their setting, or auto when it was absent.
+    printf '\nAPP_ANSIBLE_ISOLATION=required\n' >> .env
+fi
+install -d -m 0755 -o root -g root state/runner
+install -d -m 0755 -o root -g root state/runner-status
+if [[ -f state/runner-status/broker.conf ]]; then
+    chown root:root state/runner-status/broker.conf
+fi
+if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]] && command -v python3 >/dev/null 2>&1; then
+    log "Building the Ansible run image (docker compose --profile environment build)"
+    if ! sudo -u "${TARGET_USER}" docker compose --profile environment build runner-environment; then
+        log "The Ansible run image did not build - isolated runs need a built image (run this script again)"
+    fi
+    sed -e "s|@INSTALL_DIR@|${INSTALL_DIR}|g" \
+        deploy/systemd/plexus-runner-broker.service > /etc/systemd/system/plexus-runner-broker.service.tmp
+    chmod 0644 /etc/systemd/system/plexus-runner-broker.service.tmp
+    mv -f /etc/systemd/system/plexus-runner-broker.service.tmp /etc/systemd/system/plexus-runner-broker.service
+    systemctl daemon-reload
+    systemctl enable plexus-runner-broker.service
+    systemctl restart plexus-runner-broker.service
+else
+    log "systemd or python3 not available - skipping plexus-runner-broker (isolated runs unavailable)"
 fi
 
 # ── 7. Start the stack ────────────────────────────────────────────────

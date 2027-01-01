@@ -302,6 +302,7 @@ jobs:
         run: |
           docker compose config --no-env-resolution --quiet
           docker compose --profile geoip config --no-env-resolution --quiet
+          docker compose --profile environment config --no-env-resolution --quiet
           docker compose -f docker-compose.yml -f deploy/ubuntu-host-monitor.compose.yml config --no-env-resolution --quiet
 
       # The deploy scripts run as root on the host (install, update,
@@ -447,6 +448,88 @@ jobs:
         if: needs.changes.outputs.backend != 'true'
         run: pytest tests/test_build_agent_index.py tests/test_agent_index_runtime.py tests/test_agent_index_hooks.py tests/test_agent_index_impact.py tests/test_check_rules.py tests/test_build_wiki.py tests/test_help_docs.py tests/test_aws_services.py
 
+  # An Ansible task in an isolated environment, for real: builds the run
+  # image (deploy/runner/Dockerfile), checks the collections installed in it,
+  # and runs tests/test_ansible_isolated_live.py, which starts the runner
+  # service (deploy/plexus-runner-broker.py) and real playbooks in real
+  # containers: a run cannot read Plexus's key file, its database address or
+  # another run's files, and cancel, a time limit and a runner that dies end
+  # the run and leave nothing behind. Backend changes only.
+  ansible-isolation:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+
+    # Check the stored job and its masked log as well as the run itself.
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:1d5b02d3a9941fbd52437db4107f8c52d6297dac553ca1e5c299ebb3756b4857
+        env:
+          # CI-only ephemeral credentials - not used in any deployed environment
+          POSTGRES_DB: plexus
+          POSTGRES_USER: plexus
+          POSTGRES_PASSWORD: plexus
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U plexus -d plexus"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PLEXUS_TEST_PG_URL: postgresql://plexus:plexus@localhost:5432/plexus_test
+      PLEXUS_TEST_RUNNER_IMAGE: plexus-environment/builtin:ci
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install system dependencies (python-ldap build headers)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libldap2-dev libsasl2-dev libssl-dev
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-dev.txt
+
+      - name: Build the Ansible run image
+        run: docker build -f deploy/runner/Dockerfile --build-arg PLEXUS_VERSION=ci -t "$PLEXUS_TEST_RUNNER_IMAGE" .
+
+      # The collections really installed in the run image, against the pins
+      # and the device types Plexus maps (as the app image's own build does).
+      - name: Collections installed in the run image
+        run: >-
+          docker run --rm --network none --entrypoint python -v "$PWD:/src:ro" -w /src
+          "$PLEXUS_TEST_RUNNER_IMAGE"
+          tools/check_ansible_collections.py --installed /usr/share/ansible/collections
+
+      # The runner service runs on the host's python3, which may be older
+      # than the app's: it must at least compile there.
+      - name: The runner service compiles on the host's python3
+        run: /usr/bin/python3 -m py_compile deploy/plexus-runner-broker.py
+
+      # pipefail: the step fails when pytest does, not only when tee does.
+      # A skipped test here would pass silently: every one must have run.
+      - name: Real playbooks in isolated runs
+        shell: bash
+        run: |
+          set -eo pipefail
+          pytest tests/test_ansible_isolated_live.py tests/test_ansible_stream.py -v -rs 2>&1 | tee isolated-runs.txt
+          if grep -qiE '[0-9]+ skipped| SKIPPED([ (]|$)' isolated-runs.txt; then
+            echo "A test of the isolated runs was skipped."
+            exit 1
+          fi
+
   frontend:
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
@@ -542,7 +625,7 @@ jobs:
   # keep it fast; tagged releases (release.yml) build multi-arch and run the
   # trivy gate.
   publish-edge:
-    needs: [changes, secret-scan, build-test, frontend, windows-agent]
+    needs: [changes, secret-scan, build-test, ansible-isolation, frontend, windows-agent]
     # !failure() so a frontend job skipped for a backend-only change does
     # not skip the publish; any failed or cancelled job still blocks it.
     if: ${{ !failure() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}

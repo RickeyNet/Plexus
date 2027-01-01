@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jobs: [Isolated Ansible runs](docs/jobs.md#isolated-ansible-runs) keep playbooks away from Plexus keys, settings and other jobs’ files. Each run has its own container, a one-hour time limit and 1 GiB of memory by default. **Cancel** stops the container, and the runner removes leftover containers after a crash. On existing servers, [install the runner](deploy/DEPLOYMENT.md#isolated-ansible-runs) and set `APP_ANSIBLE_ISOLATION=required` to prevent fallback to running inside Plexus.
 - Monitoring: **Readings** and the device **Overview** now show whether [Windows Server](docs/windows-server-monitoring.md) is configured to install updates automatically. Update the Windows service to 0.8.0 or later for this reading. Older services and unreadable settings show **Unknown**.
 - Fixed: Opening a device’s **Overview** as an administrator no longer logs a 404 when the device has no server agent. Enrolled devices still show their readings.
 - Fixed: [Windows Server](docs/windows-server-monitoring.md) health reports continue when Plexus rejects a report with log events. The service retries once without events and keeps them for the next run.

@@ -1,0 +1,534 @@
+"""Real isolated Ansible runs: the runner service, Docker and a real playbook.
+
+Nothing is mocked. Each test starts the runner service of this checkout
+(``deploy/plexus-runner-broker.py``) on a socket of its own, and
+``execute_ansible_playbook`` hands it a playbook, which runs in a container of
+the run image (``deploy/runner/Dockerfile``) against the container itself
+(connection ``local``).
+
+The tests need Docker and the built image, named in
+``PLEXUS_TEST_RUNNER_IMAGE``. The CI job ``ansible-isolation`` builds the
+image and sets it; everywhere else these tests are skipped.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import glob
+import hashlib
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import pytest
+
+from shell_harness import write_script
+
+_IMAGE = os.environ.get("PLEXUS_TEST_RUNNER_IMAGE", "").strip()
+
+pytestmark = pytest.mark.skipif(
+    sys.platform != "linux" or not _IMAGE,
+    reason="Needs Linux, Docker and the Ansible run image named in PLEXUS_TEST_RUNNER_IMAGE "
+    "(the CI job ansible-isolation).",
+)
+
+_REPO = Path(__file__).resolve().parent.parent
+_BROKER = _REPO / "deploy" / "plexus-runner-broker.py"
+
+_HOSTS = [{"hostname": "plexus-check", "ip_address": "127.0.0.1", "device_type": "linux"}]
+_CREDENTIALS = {"username": "plexus-check", "password": "not-used-by-a-local-run"}
+# The inventory gives a Linux host the ssh connection; run in the container.
+_LOCAL = {"ansible_connection": "local", "ansible_python_interpreter": "/usr/local/bin/python3"}
+# What only Plexus may know. Set for the app (this process) and, to prove
+# that the runner service hands nothing on, for the service as well.
+_DATABASE_ADDRESS = "postgresql://plexus:plexus@only-plexus-knows-this.example.com:5432/plexus"
+_KEY_TEXT = "only-plexus-holds-this-key"
+_UP_LINE = "OK: Say the run is up"
+
+_LOOK_PLAYBOOK = """\
+- name: Look for what belongs to Plexus
+  hosts: plexus_targets
+  gather_facts: false
+  tasks:
+    - name: Run a module in the run
+      ansible.builtin.ping:
+
+    - name: Look around
+      ansible.builtin.shell: |
+        echo "DB=[${APP_DATABASE_URL:-}]"
+        if cat "{{ key_path }}" 2>/dev/null; then echo "KEY=readable"; else echo "KEY=unreadable"; fi
+        if ls /app >/dev/null 2>&1; then echo "APP=present"; else echo "APP=absent"; fi
+        echo "PLEXUS_VARIABLES=$(env | grep -c -E '^(APP_|PLEXUS_)' || true)"
+        echo "USER=$(id -u)"
+        if touch /usr/plexus-write-check 2>/dev/null; then echo "ROOT=writable"; else echo "ROOT=read-only"; fi
+      changed_when: false
+"""
+
+_DRY_RUN_PLAYBOOK = """\
+- name: A dry run changes nothing
+  hosts: plexus_targets
+  gather_facts: false
+  tasks:
+    - name: Run a module in the run
+      ansible.builtin.ping:
+
+    - name: Change something
+      ansible.builtin.command: touch /tmp/changed-by-the-run
+"""
+
+_WAITING_PLAYBOOK = """\
+- name: A playbook that does not end by itself
+  hosts: plexus_targets
+  gather_facts: false
+  tasks:
+    - name: Say the run is up
+      ansible.builtin.debug:
+        msg: "up"
+
+    - name: Wait
+      ansible.builtin.command: sleep 600
+"""
+
+_MASK_PLAYBOOK = """\
+- name: A job that prints its own credential
+  hosts: plexus_targets
+  gather_facts: false
+  tasks:
+    - name: Print a secret
+      ansible.builtin.command: echo "masked={{ ansible_password }}"
+      changed_when: false
+
+    - name: Wait
+      ansible.builtin.command: sleep 600
+"""
+
+_FIRST_RUN_PLAYBOOK = """\
+- name: A run that keeps a file
+  hosts: plexus_targets
+  gather_facts: false
+  tasks:
+    - name: Write files
+      ansible.builtin.shell: |
+        echo "kept-by-the-first-run" > /tmp/first-run-marker
+        echo "kept-by-the-first-run" > /runner/first-run-marker
+      changed_when: false
+
+    - name: Say the run is up
+      ansible.builtin.debug:
+        msg: "up"
+
+    - name: Wait
+      ansible.builtin.command: sleep 600
+"""
+
+_SECOND_RUN_PLAYBOOK = """\
+- name: A run that looks for the other run's files
+  hosts: plexus_targets
+  gather_facts: false
+  tasks:
+    - name: Search every folder
+      ansible.builtin.shell: |
+        echo "FOUND=$(find / -name 'first-run-marker' 2>/dev/null | grep -c . || true)"
+        if [ -f /runner/inventory/hosts.json ]; then echo "OWN=present"; fi
+      changed_when: false
+"""
+
+
+def _docker(*args: str) -> str:
+    # In particular, a failed `ps` is not evidence that cleanup succeeded.
+    done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=120, check=True)
+    return done.stdout.strip()
+
+
+class _Service:
+    """The runner service of one test: a folder, a socket and a process."""
+
+    def __init__(self, folder: str, docker: str = "docker", **settings: int):
+        self.folder = folder
+        self.docker = docker
+        self.socket = os.path.join(folder, "broker.sock")
+        self.conf = os.path.join(folder, "broker.conf")
+        with open(self.conf, "w", encoding="utf-8") as handle:
+            handle.write(f"image = {_IMAGE}\n")
+            for name, value in settings.items():
+                handle.write(f"{name} = {value}\n")
+        self.process: subprocess.Popen | None = None
+        self.install = ""
+
+    def start(self) -> None:
+        self.process = subprocess.Popen(
+            [
+                sys.executable, str(_BROKER), "--install-dir", self.folder, "--socket", self.socket,
+                "--conf", self.conf, "--docker", self.docker,
+            ]
+        )
+        deadline = time.monotonic() + 30
+        while True:
+            assert self.process.poll() is None, "the runner service ended at once"
+            assert time.monotonic() < deadline, "the runner service did not open its socket"
+            # A dead broker leaves a socket path. Its replacement must
+            # sweep, replace that socket and actually accept connections.
+            with socket.socket(socket.AF_UNIX) as probe:
+                try:
+                    probe.connect(self.socket)
+                    return
+                except (FileNotFoundError, ConnectionRefusedError, PermissionError):
+                    time.sleep(0.1)
+
+    def kill(self) -> None:
+        assert self.process is not None
+        self.process.kill()
+        self.process.wait(30)
+
+    def stop(self) -> None:
+        if self.process is not None and self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(90)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(30)
+
+    def containers(self) -> list[str]:
+        """The run containers of this service, running or not."""
+        return _docker("ps", "-aq", "--filter", f"label=plexus.install={self.install}").split()
+
+    def wait_until_no_container(self, seconds: float = 40) -> None:
+        deadline = time.monotonic() + seconds
+        while self.containers():
+            assert time.monotonic() < deadline, f"run containers are still there: {self.containers()}"
+            time.sleep(0.5)
+
+
+@pytest.fixture
+def service_factory(monkeypatch):
+    """Starts runner services; each is stopped, and its network removed,
+    after the test."""
+    monkeypatch.setenv("APP_ANSIBLE_ISOLATION", "required")
+    started: list[_Service] = []
+
+    def make(*, docker: str = "docker", **settings: int) -> _Service:
+        # A short path: a unix socket's name is limited to about 100 bytes.
+        folder = os.path.realpath(tempfile.mkdtemp(prefix="plx-run-"))
+        service = _Service(folder, docker=docker, **settings)
+        service.install = hashlib.sha256(folder.encode("utf-8")).hexdigest()[:12]
+        monkeypatch.setenv("APP_ANSIBLE_BROKER_SOCKET", service.socket)
+        started.append(service)
+        service.start()
+        return service
+
+    yield make
+    for service in started:
+        service.stop()
+        ids = service.containers()
+        if ids:
+            _docker("rm", "-f", "-v", *ids)
+        _docker("network", "rm", "--force", f"plexus-runs-{service.install}")
+        shutil.rmtree(service.folder, ignore_errors=True)
+
+
+class _Log:
+    """The lines of a run, and a signal for the line that says it is up."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+        self.up = asyncio.Event()
+
+    async def on_event(self, event) -> None:
+        self.lines.append(event.message)
+        if event.message.startswith(_UP_LINE):
+            self.up.set()
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.lines)
+
+
+async def _run(playbook: str, log: _Log, **more):
+    from routes import ansible_runner_backend as backend
+
+    extra_vars = {**_LOCAL, **more.pop("extra_vars", {})}
+    return await backend.execute_ansible_playbook(
+        playbook, hosts=_HOSTS, credentials=_CREDENTIALS, extra_vars=extra_vars, event_callback=log.on_event, **more
+    )
+
+
+def _run_dirs() -> set[str]:
+    from routes import ansible_runner_backend as backend
+
+    return set(glob.glob(os.path.join(tempfile.gettempdir(), backend.RUN_DIR_PREFIX + "*")))
+
+
+async def test_a_real_playbook_runs_apart_from_plexus(service_factory, monkeypatch, tmp_path):
+    # Both the app and the service inherit these, but the run must not.
+    key_path = tmp_path / "state" / "netcontrol.key"
+    key_path.parent.mkdir()
+    key_path.write_text(_KEY_TEXT, encoding="utf-8")
+    monkeypatch.setenv("APP_DATABASE_URL", _DATABASE_ADDRESS)
+    monkeypatch.setenv("APP_ENCRYPTION_KEY_FILE", str(key_path))
+    service = service_factory()
+    run_dirs_before = _run_dirs()
+    log = _Log()
+
+    result = await _run(_LOOK_PLAYBOOK, log, extra_vars={"key_path": str(key_path)}, job_id=7)
+
+    assert result.status == "success", log.text
+    assert (result.hosts_ok, result.hosts_failed, result.hosts_skipped) == (1, 0, 0), log.text
+    assert result.ok_hosts == ["plexus-check"] and result.end_reason is None
+    # The same lines as a run inside the server, in the order Ansible gave them.
+    assert log.lines[0].startswith("Launching Ansible playbook (1 host(s)"), log.text
+    assert any(line.startswith("Isolated run: environment Built-in") for line in log.lines), log.text
+    assert any(line.startswith("OK: Run a module in the run") for line in log.lines), log.text
+    assert any(line.startswith("Playbook finished: successful (ok=1 failed=0 skipped=0)") for line in log.lines)
+    # The run saw nothing of Plexus: not its database address, not its key
+    # file, not its folder, not one of its variables.
+    assert "DB=[]" in log.text, log.text
+    assert "KEY=unreadable" in log.text, log.text
+    assert "APP=absent" in log.text, log.text
+    assert "PLEXUS_VARIABLES=0" in log.text, log.text
+    assert _KEY_TEXT not in log.text and "only-plexus-knows-this" not in log.text
+    # It ran as an unprivileged user on a read-only file system.
+    assert "USER=1000" in log.text and "ROOT=read-only" in log.text, log.text
+    # Nothing is left: no run directory on the app's disk, no container.
+    assert _run_dirs() == run_dirs_before
+    service.wait_until_no_container()
+
+
+async def test_a_dry_run_changes_nothing(service_factory):
+    service_factory()
+    log = _Log()
+
+    result = await _run(_DRY_RUN_PLAYBOOK, log, dry_run=True)
+
+    assert result.status == "success", log.text
+    assert "check_mode=True" in log.lines[0]
+    assert any(line.startswith("SKIPPED: Change something") for line in log.lines), log.text
+    assert not any(line.startswith("CHANGED:") for line in log.lines), log.text
+
+
+async def test_a_run_cannot_read_another_runs_files(service_factory):
+    service = service_factory()
+    first_log, second_log = _Log(), _Log()
+    first = asyncio.ensure_future(_run(_FIRST_RUN_PLAYBOOK, first_log))
+    try:
+        await asyncio.wait_for(first_log.up.wait(), 45)
+        (container,) = service.containers()
+        for folder in ("/tmp", "/runner"):
+            assert _docker("exec", container, "cat", f"{folder}/first-run-marker") == "kept-by-the-first-run"
+
+        result = await _run(_SECOND_RUN_PLAYBOOK, second_log)
+
+        assert result.status == "success", second_log.text
+        # Its own files are there; the first run's are nowhere.
+        assert "FOUND=0" in second_log.text, second_log.text
+        assert "OWN=present" in second_log.text, second_log.text
+        assert not first.done(), first_log.text
+    finally:
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+    service.wait_until_no_container()
+
+
+@pytest.mark.parametrize("callback_fails", [False, True], ids=["healthy-log", "first-event-raises"])
+async def test_cancel_stops_the_playbook_and_removes_the_run(service_factory, callback_fails):
+    service = service_factory()
+
+    class CancelLog(_Log):
+        async def on_event(self, event) -> None:
+            await super().on_event(event)
+            if callback_fails and event.message.startswith(_UP_LINE):
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError as exc:
+                    raise RuntimeError("log unavailable during cancellation") from exc
+
+    log = CancelLog()
+    run = asyncio.ensure_future(_run(_WAITING_PLAYBOOK, log))
+    await asyncio.wait_for(log.up.wait(), 45)
+    assert len(service.containers()) == 1
+
+    cancelled_at = time.monotonic()
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+    if callback_fails:
+        assert log.lines[-1] == _UP_LINE
+    # The job's own wait for a cancelled runner is 5 seconds.
+    assert time.monotonic() - cancelled_at < 5, "the cancel held the job longer than its wind-down wait"
+    # The playbook really stopped: its container is gone, not left to finish.
+    service.wait_until_no_container(30)
+
+
+async def test_a_failed_log_stops_an_isolated_run_without_another_callback(service_factory):
+    service = service_factory()
+
+    class BrokenLog(_Log):
+        async def on_event(self, event) -> None:
+            await super().on_event(event)
+            if self.up.is_set():
+                raise RuntimeError("log unavailable")
+
+    log = BrokenLog()
+    result = await asyncio.wait_for(_run(_WAITING_PLAYBOOK, log), 45)
+    assert result.status == "failed" and result.end_reason == "interrupted"
+    assert log.lines[-1] == _UP_LINE
+    service.wait_until_no_container(30)
+
+
+async def test_isolated_job_masks_live_and_saved_output_before_cancellation(service_factory, monkeypatch):
+    import routes.database as db
+    from netcontrol.routes import jobs
+
+    service = service_factory()
+    await db.init_db()
+    playbook = await db.create_playbook("isolated-log", "isolated-log.yml", content=_MASK_PLAYBOOK, type="ansible")
+    job_id = await db.create_job(playbook, None, dry_run=False)
+    await db.start_job(job_id)
+    await jobs._open_job_backlog(job_id)
+    backlog = jobs._job_live_backlogs[job_id]
+    secret = _CREDENTIALS["password"]
+    task = asyncio.create_task(
+        jobs._run_ansible_job(job_id, _MASK_PLAYBOOK, _HOSTS, _CREDENTIALS, "plexus_targets", False, _LOCAL, {secret})
+    )
+    monkeypatch.setitem(jobs._running_job_tasks, job_id, task)
+    try:
+        async with asyncio.timeout(45):
+            while not any("masked=" in e["message"] for e in backlog):
+                assert not task.done(), list(backlog)
+                await asyncio.sleep(0.05)
+        live = "".join(e["message"] for e in backlog)
+        assert secret not in live and "masked=********" in live
+        assert await jobs._cancel_job(job_id, "operator")
+        await task
+        assert not await jobs._cancel_job(job_id, "other-operator")
+        job = await db.get_job(job_id)
+        assert job and job["status"] == "cancelled"
+        saved = "".join(e["message"] for e in await db.get_job_events(job_id))
+        assert secret not in saved and "masked=********" in saved
+        assert saved.endswith(jobs._JOB_CANCELLED_LINE)
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    service.wait_until_no_container()
+
+
+async def test_a_run_past_its_time_limit_is_stopped(service_factory):
+    service = service_factory(default_time_seconds=8)
+    log = _Log()
+
+    result = await asyncio.wait_for(_run(_WAITING_PLAYBOOK, log), 60)
+
+    assert result.status == "failed" and result.end_reason == "interrupted", log.text
+    assert "The run passed its time limit of 8 seconds and was stopped." in log.lines, log.text
+    assert any(line.startswith("Playbook interrupted") for line in log.lines), log.text
+    service.wait_until_no_container()
+
+
+async def test_a_run_whose_container_dies_fails_and_leaves_nothing(service_factory):
+    service = service_factory()
+    log = _Log()
+    run = asyncio.ensure_future(_run(_WAITING_PLAYBOOK, log))
+    await asyncio.wait_for(log.up.wait(), 45)
+    (container,) = service.containers()
+
+    _docker("kill", container)
+    result = await asyncio.wait_for(run, 30)
+
+    assert result.status == "failed" and result.end_reason == "interrupted", log.text
+    assert result.hosts_ok == 0 and result.failed_hosts == ["plexus-check"]
+    assert any(line.startswith("The run's container stopped before the playbook finished") for line in log.lines)
+    service.wait_until_no_container()
+
+
+async def test_cleanup_retries_after_docker_recovers_without_stopping_another_run(service_factory, tmp_path):
+    # Simulate an outage for this broker only. Killing the attached CLI
+    # leaves the real run alive, as with Docker live restore.
+    client = tmp_path / "docker-client"
+    outage = tmp_path / "offline"
+    attempts = tmp_path / "attempts"
+    write_script(
+        client,
+        """#!/bin/sh
+dir=$(dirname "$0")
+if [ -f "$dir/offline" ]; then
+    case "$1" in
+        ps|rm) echo "$1" >> "$dir/attempts" ;;
+    esac
+    exit 1
+fi
+if [ "$1" = run ]; then echo "$$" > "$dir/attached"; fi
+exec docker "$@"
+""",
+    )
+    service = service_factory(docker=str(client))
+    assert service.process is not None
+    other_log, log = _Log(), _Log()
+    other = asyncio.create_task(_run(_WAITING_PLAYBOOK, other_log))
+    tasks = [other]
+    try:
+        await asyncio.wait_for(other_log.up.wait(), 35)
+        (survivor,) = service.containers()
+        run = asyncio.create_task(_run(_WAITING_PLAYBOOK, log))
+        tasks.append(run)
+        await asyncio.wait_for(log.up.wait(), 35)
+        (abandoned,) = set(service.containers()) - {survivor}
+        outage.touch()
+        os.kill(int((tmp_path / "attached").read_text()), signal.SIGKILL)
+        result = await asyncio.wait_for(run, 10)
+        assert result.status == "failed" and result.end_reason == "interrupted", log.text
+        async with asyncio.timeout(10):
+            while not attempts.exists() or len(attempts.read_text().splitlines()) < 3:
+                assert service.process.poll() is None, "the broker exited during the outage"
+                await asyncio.sleep(0.1)
+        assert _docker("inspect", "--format", "{{.State.Running}}", abandoned) == "true"
+        outage.unlink()
+        async with asyncio.timeout(15):
+            while abandoned in service.containers():
+                assert not other.done(), other_log.text
+                await asyncio.sleep(0.25)
+        assert service.containers() == [survivor]
+        assert _docker("inspect", "--format", "{{.State.Running}}", survivor) == "true"
+        assert not other.done()
+    finally:
+        outage.unlink(missing_ok=True)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+    service.wait_until_no_container()
+
+
+async def test_a_dead_runner_service_fails_the_run_and_its_restart_cleans_up(service_factory):
+    service = service_factory()
+    log = _Log()
+    run = asyncio.ensure_future(_run(_WAITING_PLAYBOOK, log))
+    await asyncio.wait_for(log.up.wait(), 45)
+    assert len(service.containers()) == 1
+
+    service.kill()
+    result = await asyncio.wait_for(run, 30)
+
+    assert result.status == "failed" and result.end_reason == "interrupted", log.text
+    assert "The runner service stopped before the run finished." in log.lines, log.text
+    # The service removes what a crash left behind before it listens again.
+    service.start()
+    assert service.containers() == []
+
+
+async def test_without_the_runner_service_a_required_run_is_not_started(monkeypatch, tmp_path):
+    monkeypatch.setenv("APP_ANSIBLE_ISOLATION", "required")
+    monkeypatch.setenv("APP_ANSIBLE_BROKER_SOCKET", str(tmp_path / "nobody-listens.sock"))
+    log = _Log()
+
+    result = await _run(_WAITING_PLAYBOOK, log)
+
+    assert result.status == "failed" and result.end_reason == "not_started"
+    assert len(log.lines) == 1 and "the runner service does not answer on this server" in log.lines[0]

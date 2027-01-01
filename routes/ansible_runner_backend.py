@@ -16,14 +16,23 @@ import threading
 import time
 
 import ansible_runner
+from netcontrol import ansible_isolation as isolation
 from netcontrol.ansible_device_types import (
     DEVICE_TYPE_MAP,
     ansible_connection,
     map_network_os,
     unsupported_notices,
 )
+from netcontrol.ansible_stream import (
+    FRAME_BROKER,
+    StreamError,
+    WorkerStreamReader,
+    build_transmit_stream,
+    decode_broker_message,
+)
 from netcontrol.executors import run_long_blocking
 
+from routes.database import JOB_END_INTERRUPTED, JOB_END_NOT_STARTED
 from routes.runner import LogEvent, PlaybookResult
 
 _LOGGER = logging.getLogger("plexus.ansible")
@@ -224,34 +233,35 @@ def _translate_event(event: dict) -> LogEvent | None:
     return None
 
 
-def _host_results(events: list[dict]) -> tuple[set[str], set[str], set[str]]:
-    """
-    The inventory names of the hosts that ended ok, failed and skipped, from
-    ansible-runner events; unreachable hosts count as failed.
-    """
-    hosts_ok = set()
-    hosts_failed = set()
-    hosts_unreachable = set()
-    hosts_skipped = set()
+class _HostResults:
+    """Keep only names, never the entire isolated run's output in memory."""
 
-    for ev in events:
-        etype = ev.get("event", "")
-        host = ev.get("event_data", {}).get("host", "")
+    def __init__(self) -> None:
+        self.ok: set[str] = set()
+        self.failed: set[str] = set()
+        self.skipped: set[str] = set()
+
+    def record(self, event: dict) -> None:
+        etype = event.get("event", "")
+        host = event.get("event_data", {}).get("host", "")
         if not host:
-            continue
+            return
         if etype == "runner_on_ok":
-            hosts_ok.add(host)
-        elif etype == "runner_on_failed":
-            hosts_failed.add(host)
-        elif etype == "runner_on_unreachable":
-            hosts_unreachable.add(host)
+            self.ok.add(host)
+        elif etype in ("runner_on_failed", "runner_on_unreachable"):
+            self.failed.add(host)
         elif etype == "runner_on_skipped":
-            hosts_skipped.add(host)
+            self.skipped.add(host)
 
-    # Hosts that failed or were unreachable should not be counted as ok
-    pure_ok = hosts_ok - hosts_failed - hosts_unreachable
-    failed = hosts_failed | hosts_unreachable
-    return pure_ok, failed, hosts_skipped - pure_ok - failed
+    def names(self) -> tuple[set[str], set[str], set[str]]:
+        return self.ok - self.failed, self.failed, self.skipped - self.ok - self.failed
+
+
+def _host_results(events: list[dict]) -> tuple[set[str], set[str], set[str]]:
+    results = _HostResults()
+    for event in events:
+        results.record(event)
+    return results.names()
 
 
 def _extract_stats(events: list[dict]) -> tuple[int, int, int]:
@@ -266,31 +276,39 @@ def _extract_stats(events: list[dict]) -> tuple[int, int, int]:
 # ── Main executor ────────────────────────────────────────────────────────────
 
 
+# Host key checking off for lab/automation use.
+_ANSIBLE_CFG = (
+    "[defaults]\n"
+    "host_key_checking = False\n"
+    "timeout = 30\n"
+    "gathering = explicit\n"
+    "\n[persistent_connection]\n"
+    "connect_timeout = 30\n"
+    "command_timeout = 30\n"
+)
+_INVENTORY_FILE = "inventory/hosts.json"
+
+
+def _run_file_contents(playbook_content: str, inventory: dict) -> dict[str, str]:
+    """The files of an ansible-runner run folder, by their path inside it:
+    the playbook, ansible.cfg and the inventory. The same for a run in the
+    app (written to a run directory) and an isolated run (sent in memory)."""
+    return {
+        "project/playbook.yml": playbook_content,
+        "project/ansible.cfg": _ANSIBLE_CFG,
+        _INVENTORY_FILE: json.dumps(inventory, indent=2),
+    }
+
+
 def _write_run_files(tmpdir: str, playbook_content: str, inventory: dict) -> str:
     """Lay out the ansible-runner project under ``tmpdir``: the playbook,
     the inventory and ansible.cfg. Returns the inventory path."""
-    project_dir = os.path.join(tmpdir, "project")
-    inventory_dir = os.path.join(tmpdir, "inventory")
-    os.makedirs(project_dir, exist_ok=True)
-    os.makedirs(inventory_dir, exist_ok=True)
-
-    with open(os.path.join(project_dir, "playbook.yml"), "w", encoding="utf-8") as f:
-        f.write(playbook_content)
-
-    inventory_path = os.path.join(inventory_dir, "hosts.json")
-    with open(inventory_path, "w", encoding="utf-8") as f:
-        json.dump(inventory, f, indent=2)
-
-    # Host key checking off for lab/automation use
-    with open(os.path.join(project_dir, "ansible.cfg"), "w", encoding="utf-8") as f:
-        f.write("[defaults]\n")
-        f.write("host_key_checking = False\n")
-        f.write("timeout = 30\n")
-        f.write("gathering = explicit\n")
-        f.write("\n[persistent_connection]\n")
-        f.write("connect_timeout = 30\n")
-        f.write("command_timeout = 30\n")
-    return inventory_path
+    for relative, content in _run_file_contents(playbook_content, inventory).items():
+        path = os.path.join(tmpdir, *relative.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+    return os.path.join(tmpdir, *_INVENTORY_FILE.split("/"))
 
 
 class _EventStream:
@@ -401,9 +419,12 @@ async def execute_ansible_playbook(
     dry_run: bool = False,
     extra_vars: dict | None = None,
     event_callback=None,
+    job_id: int | None = None,
 ) -> PlaybookResult:
     """
-    Execute an Ansible YAML playbook via ansible-runner.
+    Execute an Ansible YAML playbook via ansible-runner: in an isolated
+    environment where the runner service answers, else inside the server
+    (``APP_ANSIBLE_ISOLATION``, see ``netcontrol.ansible_isolation``).
 
     Args:
         playbook_content: YAML string of the playbook
@@ -414,15 +435,42 @@ async def execute_ansible_playbook(
         extra_vars: additional variables to pass
         event_callback: async callable(LogEvent), awaited for each event
             while the playbook runs (in order, each event once)
+        job_id: the job this run belongs to (names the isolated run)
 
     Returns:
         PlaybookResult with host counts
     """
+    environment, in_app_warning, refusal = await _isolation_choice()
+    if refusal:
+        if event_callback:
+            await event_callback(
+                LogEvent(
+                    level="error",
+                    message=f"The playbook was not started: {refusal}. This server runs Ansible tasks "
+                    "only in an isolated environment (APP_ANSIBLE_ISOLATION=required).",
+                )
+            )
+        return PlaybookResult(
+            status="failed", hosts_ok=0, hosts_failed=len(hosts), hosts_skipped=0, end_reason=JOB_END_NOT_STARTED
+        )
+    if environment is not None:
+        return await _execute_isolated(
+            playbook_content, hosts, credentials, group_name, dry_run, extra_vars, event_callback, environment, job_id
+        )
+
     try:
         inventory = build_inventory(hosts, credentials, group_name)
 
         # Emit start event
         if event_callback:
+            if in_app_warning:
+                await event_callback(
+                    LogEvent(
+                        level="warn",
+                        message=f"This playbook runs inside the Plexus server, not in an isolated "
+                        f"environment: {in_app_warning}.",
+                    )
+                )
             await event_callback(
                 LogEvent(
                     level="info",
@@ -500,3 +548,287 @@ async def execute_ansible_playbook(
                 )
             )
         return PlaybookResult(status="failed", hosts_ok=0, hosts_failed=len(hosts), hosts_skipped=0)
+
+
+# ── Isolated runs ────────────────────────────────────────────────────────────
+#
+# The playbook runs in a container of its own, started by the runner service
+# on the host. Nothing is written to the app's disk: the run folder travels
+# in memory, and the events come back as lines the app reads as data.
+
+# How long a cancelled job waits for the service to say the run stopped. Under
+# the job's own wind-down wait; the service finishes the stop alone after it.
+_ISOLATED_CANCEL_WAIT_SECONDS = 3.0
+_HALF_CHANGED_LINE = "A device may be left half changed: check it before you run this again."
+# The runner statuses that say a playbook ran to its end.
+_RAN_TO_END = ("successful", "failed")
+
+
+async def _isolation_choice() -> tuple[dict | None, str | None, str | None]:
+    """Where this run goes: the environment of an isolated run, or the
+    warning for a run inside the server, or why the run is refused. All
+    three ``None``: inside the server with nothing to say (no runner service
+    is set up here, as on a development machine)."""
+    mode = isolation.isolation_mode()
+    if mode == isolation.MODE_AUTO and not isolation.broker_expected():
+        return None, None, None
+    try:
+        answer = await isolation.hello()
+    except isolation.BrokerUnavailable as exc:
+        environment, problem = None, str(exc)
+    else:
+        environment = isolation.environment_of(answer)
+        problem = str(answer.get("problem") or "the runner service has no Built-in environment on this server")
+    if environment is not None:
+        return environment, None, None
+    if mode == isolation.MODE_REQUIRED:
+        return None, None, problem
+    return None, problem, None
+
+
+class _IsolatedEnd:
+    """How the reading of an isolated run ended."""
+
+    def __init__(self) -> None:
+        self.runner_status = ""
+        self.explanation = ""
+        self.saw_end_mark = False
+        self.saw_stats = False
+        # The service's last message (``ended`` or ``refused``), if it came.
+        self.message: dict = {}
+        # Why the reading stopped before the service said how the run ended.
+        self.lost = ""
+
+
+class _LogDeliveryFailed(Exception):
+    """Stop the run without sending another line to its broken callback."""
+
+
+async def _read_isolated_run(conn: isolation.RunConnection, results: _HostResults, deliver) -> _IsolatedEnd:
+    """Read a run to its end, delivering each event as it arrives."""
+    end = _IsolatedEnd()
+    reader = WorkerStreamReader()
+    try:
+        async for kind, payload in conn.frames():
+            if kind == FRAME_BROKER:
+                message = decode_broker_message(payload)
+                if message.get("type") in ("ended", "refused"):
+                    end.message = message
+                continue
+            for item, value in reader.feed(payload):
+                if item == "event":
+                    if value["event"] == "playbook_on_stats":
+                        end.saw_stats = True
+                    results.record(value)
+                    log_event = _translate_event(value)
+                    if log_event:
+                        await deliver(log_event)
+                elif item == "status":
+                    end.runner_status = value["status"]
+                    if value.get("job_explanation"):
+                        end.explanation = str(value["job_explanation"])[:2000]
+                elif item == "eof":
+                    end.saw_end_mark = True
+    except isolation.BrokerClosed:
+        end.lost = "The runner service stopped before the run finished."
+    except isolation.BrokerSilent:
+        end.lost = f"The run sent nothing for {int(isolation.IDLE_TIMEOUT_SECONDS)} seconds and was stopped."
+    except StreamError as exc:
+        end.lost = f"{exc} The run was stopped."
+    return end
+
+
+def _duration_text(seconds: int) -> str:
+    if seconds >= 60 and seconds % 60 == 0:
+        minutes = seconds // 60
+        return f"{minutes} minute{'s' if minutes != 1 else ''}"
+    return f"{seconds} second{'s' if seconds != 1 else ''}"
+
+
+def _number(value, default: int = 0) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+
+def _interruption_line(end: _IsolatedEnd) -> str:
+    """What cut the run short, in a sentence for the job log."""
+    if end.lost:
+        return end.lost
+    message = end.message
+    reason = message.get("reason")
+    if reason == "time_limit":
+        return f"The run passed its time limit of {_duration_text(_number(message.get('limit_seconds')))} and was stopped."
+    if reason == "memory":
+        return f"The run used more than {_number(message.get('limit_mb'))} MiB of memory and was stopped."
+    if reason == "output_limit":
+        return "The run wrote more output than allowed and was stopped."
+    if reason == "service_stopped":
+        return "The runner service was stopped before the run finished."
+    return (
+        "The run's container stopped before the playbook finished "
+        f"(exit code {_number(message.get('exit_code'), -1)})."
+    )
+
+
+async def _execute_isolated(
+    playbook_content: str,
+    hosts: list[dict],
+    credentials: dict,
+    group_name: str,
+    dry_run: bool,
+    extra_vars: dict | None,
+    event_callback,
+    environment: dict,
+    job_id: int | None,
+) -> PlaybookResult:
+    """Run the playbook in a container of ``environment`` through the runner
+    service. The same lines, counts and result as a run inside the server;
+    a run that was cut short ends ``failed`` with ``end_reason``
+    ``interrupted`` and a line naming the cause."""
+
+    async def deliver(event: LogEvent) -> None:
+        if not event_callback:
+            return
+        try:
+            await event_callback(event)
+        except Exception as exc:
+            # A callback can raise during its own cancellation cleanup.
+            # The caller's cancellation must still win.
+            task = asyncio.current_task()
+            if task and task.cancelling():
+                raise asyncio.CancelledError from None
+            raise _LogDeliveryFailed from exc
+
+    async def say(level: str, message: str) -> None:
+        await deliver(LogEvent(level=level, message=message))
+
+    conn: isolation.RunConnection | None = None
+    results = _HostResults()
+    try:
+        inventory = build_inventory(hosts, credentials, group_name)
+        names = set(inventory["all"]["children"][group_name]["hosts"])
+        settings: dict = {"playbook": "playbook.yml", "inventory": _INVENTORY_FILE, "extravars": extra_vars or {}}
+        if dry_run:
+            settings["cmdline"] = "--check --diff"
+        payload = build_transmit_stream(
+            {path: content.encode("utf-8") for path, content in _run_file_contents(playbook_content, inventory).items()},
+            settings,
+        )
+
+        await say(
+            "info",
+            f"Launching Ansible playbook ({len(hosts)} host(s), group={group_name}, check_mode={dry_run})",
+        )
+        for notice in unsupported_notices(host.get("device_type", "cisco_ios") for host in hosts):
+            await say("warn", notice)
+        await say(
+            "info",
+            f"Isolated run: environment {environment.get('name') or 'Built-in'} "
+            f"version {environment.get('version')}, network {environment.get('network') or 'open'}.",
+        )
+
+        conn = await isolation.RunConnection.open(
+            {"job_id": job_id or 0, "environment_id": _number(environment.get("id"))},
+            payload,
+        )
+        end = await _read_isolated_run(conn, results, deliver)
+
+        if end.message.get("type") == "refused":
+            await say("error", f"The playbook was not started: {end.message.get('text') or 'the runner refused it'}.")
+            return PlaybookResult(
+                status="failed", hosts_ok=0, hosts_failed=len(hosts), hosts_skipped=0, end_reason=JOB_END_NOT_STARTED
+            )
+
+        ok_names, failed_names, skipped_names = results.names()
+        if (
+            not end.lost
+            and end.message.get("reason") == "exited"
+            and end.saw_end_mark
+            and (end.runner_status != "successful" or end.message.get("exit_code") == 0)
+        ):
+            # The playbook ran to its end, or Ansible itself could not start it.
+            if end.runner_status not in _RAN_TO_END:
+                await say("error", f"Ansible execution failed: {end.explanation or end.runner_status or 'no result'}")
+                failed_names = names - ok_names
+                skipped_names = set()
+            status = "success" if end.runner_status == "successful" and not failed_names else "failed"
+            await say("sep", "=" * 60)
+            await say(
+                "success" if status == "success" else "error",
+                f"Playbook finished: {end.runner_status} "
+                f"(ok={len(ok_names)} failed={len(failed_names)} skipped={len(skipped_names)})",
+            )
+            return PlaybookResult(
+                status=status,
+                hosts_ok=len(ok_names),
+                hosts_failed=len(failed_names),
+                hosts_skipped=len(skipped_names),
+                ok_hosts=sorted(ok_names),
+                failed_hosts=sorted(failed_names),
+            )
+
+        # A task's OK does not mean the host finished the playbook. Until
+        # the final stats arrive none of these results is definitive.
+        if not end.saw_stats:
+            ok_names.clear()
+            skipped_names.clear()
+        failed_names = failed_names | (names - ok_names - skipped_names)
+        detail = str(end.message.get("detail") or "").strip()
+        if detail:
+            await say("dim", detail[-2000:])
+        await say("sep", "=" * 60)
+        await say("error", _interruption_line(end))
+        await say("error", _HALF_CHANGED_LINE)
+        await say(
+            "error",
+            f"Playbook interrupted (ok={len(ok_names)} failed={len(failed_names)} skipped={len(skipped_names)})",
+        )
+        return PlaybookResult(
+            status="failed",
+            hosts_ok=len(ok_names),
+            hosts_failed=len(failed_names),
+            hosts_skipped=len(skipped_names),
+            ok_hosts=sorted(ok_names),
+            failed_hosts=sorted(failed_names),
+            end_reason=JOB_END_INTERRUPTED,
+        )
+
+    except asyncio.CancelledError:
+        # The playbook really stops: the service stops the container.
+        if conn is not None:
+            await conn.cancel(_ISOLATED_CANCEL_WAIT_SECONDS)
+        raise
+    except _LogDeliveryFailed:
+        # Stop immediately, before reporting a failure. Cancellation during
+        # this bounded wait propagates just as it does during a healthy run.
+        if conn is not None:
+            await conn.cancel(_ISOLATED_CANCEL_WAIT_SECONDS)
+        _LOGGER.error("Ansible log delivery failed; stopped the isolated run")
+        return PlaybookResult(
+            status="failed",
+            hosts_ok=0,
+            hosts_failed=len(hosts),
+            hosts_skipped=0,
+            end_reason=JOB_END_INTERRUPTED if conn is not None else JOB_END_NOT_STARTED,
+        )
+    except isolation.BrokerUnavailable as exc:
+        await say("error", f"The playbook was not started: {exc}.")
+        return PlaybookResult(
+            status="failed", hosts_ok=0, hosts_failed=len(hosts), hosts_skipped=0, end_reason=JOB_END_NOT_STARTED
+        )
+    except Exception as exc:
+        if conn is not None:
+            await conn.cancel(_ISOLATED_CANCEL_WAIT_SECONDS)
+        _LOGGER.error("Isolated Ansible playbook execution error: %s", type(exc).__name__)
+        await say("error", "Ansible execution failed. Check the runner service on this server.")
+        return PlaybookResult(
+            status="failed",
+            hosts_ok=0,
+            hosts_failed=len(hosts),
+            hosts_skipped=0,
+            # Past the hand-over nobody knows how far the playbook got.
+            end_reason=JOB_END_INTERRUPTED if conn is not None else JOB_END_NOT_STARTED,
+        )
+    finally:
+        # Closing the connection stops a run that is still going.
+        if conn is not None:
+            await conn.close()

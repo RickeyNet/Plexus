@@ -1,6 +1,8 @@
 # Ansible environments: pinned versions, and a run apart from the server
 
-Status: proposed. No code is changed by this document.
+Status: the Built-in environment supports isolated runs (the stream, run
+image, runner service and app path). See `agent-index/backend/ansible-isolation.md`
+for the differences from this design and remaining steps.
 
 An Ansible task ([Jobs](../../jobs.md#managing-tasks)) runs today inside the
 Plexus server, with the one Ansible the image carries. This design gives

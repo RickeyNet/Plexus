@@ -543,6 +543,7 @@ async def _finish_with_outputs(
         hosts_failed=result.hosts_failed,
         hosts_skipped=result.hosts_skipped,
         outputs=outputs,
+        end_reason=result.end_reason,
     )
 
 
@@ -1574,6 +1575,7 @@ async def _run_ansible_job(
             dry_run=dry_run,
             extra_vars=extra_vars or None,
             event_callback=on_event,
+            job_id=job_id,
         )
         await output.flush(event_writer)
         await event_writer.close()

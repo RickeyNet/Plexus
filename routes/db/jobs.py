@@ -342,6 +342,7 @@ async def finish_job(
     only_from: Iterable[str] | None = None,
     before_its_run: bool = False,
     outputs: dict | None = None,
+    end_reason: str | None = None,
 ) -> bool:
     """End a job in ``status``. ``outputs``: what the job hands to a
     workflow (``jobs.outputs_json``: the task's declared values and the
@@ -351,7 +352,10 @@ async def finish_job(
     ``before_its_run``: the queue ends it and no runner reported; its
     ``end_reason`` becomes ``not_started`` when it was still queued (nothing
     was sent to a device), else ``interrupted`` (it was marked running, and
-    how far it got is not known). Returns whether the job was changed."""
+    how far it got is not known). ``end_reason``: the runner itself says the
+    run was not started or was cut short (an isolated Ansible run that was
+    refused, or stopped by a limit or a dead runner). Returns whether the
+    job was changed."""
     params: list = [
         status,
         datetime.now(UTC).isoformat(),
@@ -359,13 +363,16 @@ async def finish_job(
         hosts_failed,
         hosts_skipped,
         json.dumps(outputs) if outputs is not None else None,
-        job_id,
     ]
     reason = (
         f", end_reason = CASE WHEN status = 'queued' THEN '{JOB_END_NOT_STARTED}' ELSE '{JOB_END_INTERRUPTED}' END"
         if before_its_run
         else ""
     )
+    if not before_its_run and end_reason in (JOB_END_NOT_STARTED, JOB_END_INTERRUPTED):
+        reason = ", end_reason = ?"
+        params.append(end_reason)
+    params.append(job_id)
     condition = ""
     if only_from is not None:
         current = tuple(only_from)
