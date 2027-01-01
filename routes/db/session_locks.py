@@ -64,6 +64,30 @@ class SessionLock:
             return False
         return True
 
+    async def cooldown_remaining(self) -> float:
+        """Seconds left on a previous holder's pause, using the database clock."""
+        if self._conn is None:
+            raise RuntimeError("No session lock connection")
+        remaining = await self._conn.fetchval(
+            """SELECT until_epoch - EXTRACT(EPOCH FROM clock_timestamp())::double precision
+               FROM session_lock_cooldowns WHERE lock_space = $1 AND lock_name = $2""",
+            self._space, self._name,
+        )
+        return max(0.0, remaining or 0.0)
+
+    async def extend_cooldown(self, seconds: float) -> None:
+        """Commit before releasing the lock, independent of any caller transaction."""
+        if self._conn is None:
+            raise RuntimeError("No session lock connection")
+        # This is the lock's dedicated asyncpg connection, in autocommit.
+        await self._conn.execute(
+            """INSERT INTO session_lock_cooldowns (lock_space, lock_name, until_epoch)
+               VALUES ($1, $2, EXTRACT(EPOCH FROM clock_timestamp())::double precision + $3::double precision)
+               ON CONFLICT (lock_space, lock_name) DO UPDATE
+               SET until_epoch = GREATEST(session_lock_cooldowns.until_epoch, excluded.until_epoch)""",
+            self._space, self._name, seconds,
+        )
+
     async def release(self) -> None:
         conn, self._conn = self._conn, None
         if conn is None:

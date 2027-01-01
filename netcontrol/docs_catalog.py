@@ -112,6 +112,7 @@ PAGES: list[tuple[str, list[tuple[str, str]]]] = [
             ("GCP-Topology", "docs/gcp-topology.md"),
             ("Meraki-Topology", "docs/meraki-topology.md"),
             ("Cato-Topology", "docs/cato-topology.md"),
+            ("Cisco-Catalyst-SD-WAN", "docs/cisco-sdwan.md"),
             ("Cisco-FMC-Topology", "docs/fmc-topology.md"),
             ("Panorama-Topology", "docs/panorama-topology.md"),
             ("Appgate-SDP-Topology", "docs/appgate-topology.md"),

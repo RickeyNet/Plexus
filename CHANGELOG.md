@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Topology: the initial [Cisco Catalyst SD-WAN Manager collector](docs/cisco-sdwan.md) reads controllers, WAN edges, sites, transports and tunnels. It is not yet available in **Sources**.
 - Docs: open the [F5 BIG-IP guide](docs/f5-big-ip.md) from the source form to check account permissions, interpret alerts and trace a connection through a virtual server. The guide lists what has not been verified on a live appliance.
 - Configuration: search and compare [F5 BIG-IP backups](docs/f5-big-ip.md#configuration-backups) and check them for drift. Plexus uses the read-only source login and masks secrets for readers. Restore and revert are unavailable.
 - Monitoring: [F5 BIG-IP](docs/f5-big-ip.md#appliance-health) now shows history and alerts for CPU, memory, disks, power supplies, fans, temperatures and interfaces. Failovers appear in **Alerts** even before device import. **Devices > Certificates** lists virtual server certificates and warns before expiry.
