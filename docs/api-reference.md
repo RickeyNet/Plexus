@@ -306,6 +306,18 @@ Read-only views of an OPNsense firewall's filter rules, read from the `config.xm
 | PUT    | `/api/playbooks/{id}/input-schema` | `{"schema": [...]}` replaces the stored schema (audited as `config` / `playbook.input_schema`); `[]` falls back to the code schema. Field types: `string`, `text`, `integer`, `boolean`, `choice`, `multichoice`, `list`, `ip`, `cidr`, `host`, `group`, `secret`; attributes `name`, `type`, `label`, `help`, `default`, `required`, `choices`, `min`, `max`, `regex`. See [jobs.md](jobs.md#run-inputs) |
 | PUT    | `/api/playbooks/{id}/permissions` | Admin only (`403` otherwise), audited as `config` / `playbook.permissions`. `{"run": {"roles": [], "groups": []}, "commit": {...}}`: roles from `admin`, `user`; groups are access group ids (`422` for an unknown one). An empty rule allows everyone with `jobs`; an empty commit rule follows the run rule; admins always pass |
 
+### Ansible environments
+
+Admin only. See [Ansible environments](ansible-environments.md). Supply `name`, optional `description` and `pins`, for example `{"ansible_core":"2.22.1","collections":["ansible.utils==6.1.1"],"packages":["requests==2.34.2"]}`. Names are unique without regard to case. Use the `revision` returned by the list for edits, checks and deletes; a stale revision returns `409`.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/ansible-environments` | `environments`: current pins, version, revision, digest, `used_by` task names, `checked_at` and `check_result` (null until checked). Built-in has id 0. |
+| POST | `/api/ansible-environments` | Create, returning `id` and `version` (201). Invalid pins return 422. |
+| PUT | `/api/ansible-environments/{id}` | Replace name, description and pins; include `revision` in the body. Different pins create a new version. |
+| POST | `/api/ansible-environments/{id}/check?revision=N` | Return and store `ok`, `error` and, if available, `server`, `image`, `ansible_core` and `collections`. A completed request can report `ok: false`. |
+| DELETE | `/api/ansible-environments/{id}?revision=N` | Delete and remove version records. A task reference returns 409 naming the tasks. |
+
 ### Templates
 | Method | Endpoint              | Description                             |
 |--------|-----------------------|-----------------------------------------|

@@ -816,6 +816,9 @@ A task of your own gets the two inputs and the same session by using
 
 ## Isolated Ansible runs
 
+Administrators can inspect the Built-in image and check other sets of pins in
+[Settings > Ansible Environments](ansible-environments.md). Jobs still use Built-in.
+
 An Ansible task can run in a container of its own, apart from the Plexus
 server. The container holds Ansible, the
 [collections](#ansible-collections-in-the-image) and the playbook's own job,

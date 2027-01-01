@@ -11,6 +11,7 @@ Tables:
     hosts             - individual devices linked to a group
     device_definitions - administrator SNMP definitions, separate from shipped files
     playbooks         - registered automation scripts
+    ansible_environments, ansible_environment_versions - named environments and their pinned content
     templates         - reusable config snippets
     credentials       - encrypted SSH credentials per inventory group
     jobs              - execution history
@@ -533,11 +534,30 @@ CREATE TABLE IF NOT EXISTS host_ip_aliases (
 );
 CREATE INDEX IF NOT EXISTS idx_host_ip_aliases_ip ON host_ip_aliases(ip_address);
 
+CREATE TABLE IF NOT EXISTS ansible_environments (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    version     INTEGER NOT NULL DEFAULT 0,
+    revision    INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS ansible_environment_versions (
+    environment_id INTEGER NOT NULL REFERENCES ansible_environments(id) ON DELETE CASCADE,
+    version        INTEGER NOT NULL,
+    pins           TEXT NOT NULL,
+    check_token    TEXT,
+    checked_at     TEXT,
+    check_result   TEXT,
+    PRIMARY KEY (environment_id, version)
+);
+
 CREATE TABLE IF NOT EXISTS playbooks (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT    NOT NULL UNIQUE,
     filename    TEXT    NOT NULL,
     type        TEXT    NOT NULL DEFAULT 'python',
+    ansible_environment_id INTEGER REFERENCES ansible_environments(id),
     description TEXT    DEFAULT '',
     tags        TEXT    DEFAULT '[]',
     content     TEXT    DEFAULT '',
@@ -5651,6 +5671,7 @@ def rows_to_list(rows) -> list[dict]:
 # __all__, so only its own public names land here.
 from routes.db.alert_changes import *  # noqa: E402,F403
 from routes.db.alert_tickets import *  # noqa: E402,F403
+from routes.db.ansible_environments import *  # noqa: E402,F403
 from routes.db.audit import *  # noqa: E402,F403
 from routes.db.baselines import *  # noqa: E402,F403
 from routes.db.billing import *  # noqa: E402,F403

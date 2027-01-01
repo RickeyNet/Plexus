@@ -56,6 +56,7 @@ from netcontrol import (
     syslog_tls,
 )
 from netcontrol.account_rules import API_TOKEN_USER
+from netcontrol.ansible_environments import builtin_pins
 from netcontrol.bounded_map import prune_expired
 from netcontrol.capacity_alerts import LOOP_NAME as capacity_alert_loop_name, capacity_alert_loop
 from netcontrol.db_errors import client_error_for
@@ -112,6 +113,7 @@ from netcontrol.routes.admin_updates import (
     router as admin_updates_router,
 )
 from netcontrol.routes.alert_inbound import WEBHOOK_PATHS as ALERT_INBOUND_PATHS, router as alert_inbound_router
+from netcontrol.routes.ansible_environments import router as ansible_environments_router
 from netcontrol.routes.ansible_inventory import (
     router as ansible_inventory_router,
 )
@@ -2120,6 +2122,7 @@ async def lifespan(app: FastAPI):
     # Config templates (Delegator > Instructions) that ship with the app.
     # Each is inserted once per install; user edits and deletions stick.
     await db.seed_builtin_templates()
+    await db.sync_builtin_ansible_environment(await asyncio.to_thread(builtin_pins))
     # Diagnosis runbooks that ship with the app: added or brought up to date.
     await db.seed_built_in_diagnosis_runbooks(diagnosis_builtins.built_in_runbooks())
     await db.get_or_create_builtin_ipam_source()
@@ -2592,6 +2595,7 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("playbooks"))],
 )
 app.include_router(playbooks_admin_router, dependencies=[Depends(require_admin)])
+app.include_router(ansible_environments_router, dependencies=[Depends(require_admin)])
 
 app.add_middleware(
     CORSMiddleware,

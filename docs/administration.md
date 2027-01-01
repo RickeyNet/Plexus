@@ -39,6 +39,7 @@ has its own guide, this page gives a short summary and the link.
 | **Device Model** | Manufacturers, device types, roles and lifecycle statuses |
 | **AI Access** | The read-only MCP endpoint and its tokens |
 | **Lab Images** | The container images users who are not admins may deploy in the Lab |
+| **Ansible Environments** | [Pin and check Ansible versions, collections and Python packages](ansible-environments.md) |
 | **ChatOps** | Slack, Webex and Teams bots, Matrix and Session relays, user mappings, job presets and the command log ([chatops.md](chatops.md)) |
 | **System** | Version, updates and job history retention |
 

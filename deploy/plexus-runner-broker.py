@@ -4,12 +4,12 @@
 Runs on the host (systemd unit ``plexus-runner-broker.service``, installed by
 ``deploy/bootstrap.sh``), with the host's ``python3`` and the standard library
 only. The Plexus server never gets the Docker socket: it holds this service's
-unix socket and can only ask for "run this environment with this payload".
+unix socket and can ask for status, a fixed image check or a playbook run.
 This service decides the image, every Docker flag, the limits and the
 network. Nothing from a request reaches a shell or a Docker flag.
 
 One connection carries one request. The first line is a JSON header (at most
-64 KiB): ``hello`` or ``run``. A run's header is followed by the payload
+64 KiB): ``hello``, ``check`` or ``run``. A run's header is followed by the payload
 (``payload_bytes`` bytes: the stream the ``ansible-runner worker`` in the
 container reads on its standard input). The answer comes in frames (one kind
 byte, a four-byte length, the payload): ``O`` frames carry the worker's
@@ -31,6 +31,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
 import select
 import signal
@@ -79,6 +80,86 @@ _DEFAULT_IMAGE = "plexus-environment/builtin:local"
 _IMAGE_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/:@-")
 _SUBNET_CHARS = set("0123456789abcdefABCDEF.:/")
 
+# This command never takes arguments or standard input from the app. Run
+# both CLIs inside the image; the server treats the JSON as untrusted data.
+_CHECK = r"""
+import importlib.metadata as metadata
+import json, re, subprocess
+from pathlib import Path
+from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
+from packaging.utils import canonicalize_name
+
+issues = {"missing": set(), "incompatible": set(), "unreadable": set()}
+
+def validate(name, spec, installed):
+    if name not in installed:
+        issues["missing"].add(name)
+    elif not spec.contains(installed[name], prereleases=True):
+        issues["incompatible"].add(name)
+
+version = subprocess.check_output(["ansible", "--version"], text=True)
+core = re.search(r"\[core ([^\]]+)\]", version).group(1)
+listing = json.loads(subprocess.check_output(
+    ["ansible-galaxy", "collection", "list", "--format", "json"]
+))
+collections = []
+installed = {}
+manifests = {}
+for path, entries in listing.items():
+    base = Path(path)
+    if base.name != "ansible_collections":
+        base = base / "ansible_collections"
+    for name, entry in entries.items():
+        if name == "ansible.builtin":
+            continue
+        collections.append(name + "==" + entry["version"])
+        installed[name] = entry["version"]
+        if not re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", name):
+            raise ValueError("Invalid collection name")
+        manifests[name] = base.joinpath(*name.split("."), "MANIFEST.json")
+
+for name, manifest in manifests.items():
+    try:
+        info = json.loads(manifest.read_text(encoding="utf-8"))["collection_info"]
+        for dep, constraint in info["dependencies"].items():
+            spec = "" if constraint.strip() in ("", "*") else constraint
+            validate(dep, SpecifierSet(spec), installed)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        issues["unreadable"].add(name)
+
+# The runner image intentionally has no pip. Evaluate Requires-Dist in
+# this interpreter so platform markers and requested extras apply here.
+packages = []
+distributions = {}
+for dist in metadata.distributions():
+    name = canonicalize_name(dist.metadata["Name"])
+    packages.append(name + "==" + dist.version)
+    distributions[name] = dist
+versions = {name: dist.version for name, dist in distributions.items()}
+pending = [(name, "") for name in distributions]
+seen = set()
+while pending:
+    name, extra = pending.pop()
+    if (name, extra) in seen:
+        continue
+    seen.add((name, extra))
+    try:
+        for text in distributions[name].requires or ():
+            requirement = Requirement(text)
+            if requirement.marker and not requirement.marker.evaluate({"extra": extra}):
+                continue
+            dep = canonicalize_name(requirement.name)
+            validate(dep, requirement.specifier, versions)
+            if dep in distributions:
+                pending.extend((dep, requested) for requested in requirement.extras)
+    except (ValueError, KeyError, TypeError):
+        issues["unreadable"].add(name)
+
+print(json.dumps({"ansible_core": core, "collections": collections, "packages": packages,
+                  "dependencies": {kind: sorted(names) for kind, names in issues.items()}}))
+"""
+
 
 def log(message: str) -> None:
     print(message, file=sys.stderr, flush=True)
@@ -110,6 +191,10 @@ def read_settings(path: str | None) -> dict:
             elif name == "image":
                 if not value or not set(value) <= _IMAGE_CHARS or value.startswith("-"):
                     raise ValueError(f"{path} line {number}: image is not an image reference")
+                settings[name] = value
+            elif re.fullmatch(r"check_image\.[0-9a-f]{64}", name):
+                if not re.fullmatch(r"sha256:[0-9a-f]{64}", value):
+                    raise ValueError(f"{path} line {number}: checks require an immutable image id")
                 settings[name] = value
             elif name == "runs_subnet":
                 if not set(value) <= _SUBNET_CHARS:
@@ -271,12 +356,12 @@ class Broker:
             "output_mb": settings["max_output_mb"],
         }
 
-    def run_command(self, name: str, job_id: int, image: str, limits: dict) -> list[str]:
+    def run_command(self, name: str, job_id: int, image: str, limits: dict, *, check: bool = False) -> list[str]:
         """The one way a run container is started. Fixed here: no flag, mount,
         variable or image comes from a request."""
         folder_mb = max(8, limits["tmpfs_mb"] // 2)
         owner = "uid=1000,gid=1000,mode=0700"
-        return [
+        command = [
             self.docker_program,
             "run",
             "-i",
@@ -309,12 +394,16 @@ class Broker:
             "--cpus",
             str(limits["cpus"]),
             "--network",
-            self.network,
+            "none" if check else self.network,
             # The output can hold a secret before the server has masked it:
             # Docker must not write it to the host's disk.
             "--log-driver",
             "none",
             "--entrypoint",
+        ]
+        if check:
+            return command + ["python", image, "-I", "-c", _CHECK]
+        return command + [
             "ansible-runner",
             image,
             "worker",
@@ -457,27 +546,33 @@ def _keep_tail(stream, tail: list[bytes]) -> None:
 
 
 def handle_run(broker: Broker, conn: socket.socket, header: dict, rest: bytes) -> None:
-    job_id = _whole(header.get("job_id"), 0, 2**53)
-    size = _whole(header.get("payload_bytes"), 1, MAX_PAYLOAD_BYTES)
+    check = header["op"] == "check"
+    job_id = 0 if check else _whole(header.get("job_id"), 0, 2**53)
+    size = 0 if check else _whole(header.get("payload_bytes"), 1, MAX_PAYLOAD_BYTES)
     environment_id = _whole(header.get("environment_id"), 0, 2**31)
     if job_id is None or size is None or environment_id is None:
         _say(conn, {"type": "refused", "reason": "bad_request", "text": "the runner service did not accept the request"})
         return
     name = f"plexus-run-{job_id}-{secrets.token_hex(6)}"
     run = Run(broker, name)
-    if environment_id != BUILTIN_ENVIRONMENT_ID:
+    custom_image = None
+    if check and environment_id != BUILTIN_ENVIRONMENT_ID:
+        digest = header.get("digest")
+        if isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest):
+            custom_image = broker.settings.get(f"check_image.{digest}")
+    if environment_id != BUILTIN_ENVIRONMENT_ID and not custom_image:
         _say(conn, {"type": "refused", "reason": "unknown_environment", "text": "this environment is not built on this server"})
         return
     if not broker.claim(run):
         _say(conn, {"type": "refused", "reason": "busy", "text": "the runner is busy"})
         return
     try:
-        payload = _read_payload(conn, size, rest)
+        payload = b"" if check else _read_payload(conn, size, rest)
         # The first recv may already have read past the entire payload.
         if len(rest) > size:
             _say(conn, {"type": "ended", "reason": "cancelled", "exit_code": -1})
             return
-        _run(broker, conn, run, job_id, payload, header.get("limits"))
+        _run(broker, conn, run, job_id, payload, header.get("limits"), check=check, custom_image=custom_image)
     finally:
         if run.proc is None:
             broker.release(run)
@@ -489,17 +584,27 @@ def handle_run(broker: Broker, conn: socket.socket, header: dict, rest: bytes) -
             threading.Thread(target=broker.retry_cleanup, args=(run,), daemon=True).start()
 
 
-def _run(broker: Broker, conn: socket.socket, run: Run, job_id: int, payload: bytes, asked_limits: object) -> None:
-    environment, problem = broker.builtin()
+def _run(
+    broker: Broker, conn: socket.socket, run: Run, job_id: int, payload: bytes, asked_limits: object,
+    *, check: bool = False, custom_image: str | None = None,
+) -> None:
+    if custom_image:
+        environment, problem = {"image": custom_image}, ""
+    else:
+        environment, problem = broker.builtin()
     if environment is None:
         _say(conn, {"type": "refused", "reason": "not_built", "text": problem})
         return
-    if not broker.ensure_network():
+    if not check and not broker.ensure_network():
         # Never a run on another network than its own.
         _say(conn, {"type": "refused", "reason": "no_network", "text": "the runner could not create the network for runs"})
         return
-    limits = broker.limits(asked_limits)
-    command = broker.run_command(run.name, job_id, environment["image"], limits)
+    limits = broker.limits(None if check else asked_limits)
+    if check:
+        limits["time_seconds"] = min(30, limits["time_seconds"])
+        limits["output_mb"] = 1
+        environment = {**environment, "server": socket.gethostname(), "network": "none"}
+    command = broker.run_command(run.name, job_id, environment["image"], limits, check=check)
 
     with run.lock:
         if run.reason or select.select([conn], [], [], 0)[0]:
@@ -556,7 +661,7 @@ def _run(broker: Broker, conn: socket.socket, run: Run, job_id: int, payload: by
         "limit_seconds": limits["time_seconds"],
         "limit_mb": limits["memory_mb"],
     }
-    if exit_code != 0 and reason == "exited" and tail:
+    if not check and exit_code != 0 and reason == "exited" and tail:
         # Goes to the server only, which masks secrets before it stores a line.
         ended["detail"] = tail[0][-2000:].decode("utf-8", "replace")
     # Inspect before removal for OOM reporting, but remove before acknowledging
@@ -596,7 +701,7 @@ class _Handler(socketserver.BaseRequestHandler):
                         "firewall": False,
                     },
                 )
-            elif header.get("op") == "run":
+            elif header.get("op") in ("run", "check"):
                 handle_run(broker, conn, header, rest)
             else:
                 _say(conn, {"type": "refused", "reason": "bad_request", "text": "the runner service did not accept the request"})

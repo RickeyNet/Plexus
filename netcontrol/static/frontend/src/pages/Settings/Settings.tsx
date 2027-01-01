@@ -21,6 +21,9 @@ import { UnsavedContext, useUnsavedRegistry } from './unsaved-context';
 // that fails to load (stale deploy) reaches the route ErrorBoundary in App.
 const AccessGroupsTab = lazy(() => import('./AccessGroupsTab').then((m) => ({ default: m.AccessGroupsTab })));
 const AiAccessTab = lazy(() => import('./AiAccessTab').then((m) => ({ default: m.AiAccessTab })));
+const AnsibleEnvironmentsTab = lazy(() =>
+  import('./AnsibleEnvironmentsTab').then((m) => ({ default: m.AnsibleEnvironmentsTab })),
+);
 const AppearanceTab = lazy(() => import('./AppearanceTab').then((m) => ({ default: m.AppearanceTab })));
 const ChatOpsTab = lazy(() => import('./ChatOpsTab').then((m) => ({ default: m.ChatOpsTab })));
 const AuthTab = lazy(() => import('./AuthTab').then((m) => ({ default: m.AuthTab })));
@@ -90,6 +93,7 @@ type Tab =
   | 'custom-data'
   | 'device-model'
   | 'git-sources'
+  | 'ansible-environments'
   | 'secrets-providers'
   | 'validation-rules'
   | 'export-templates'
@@ -206,6 +210,11 @@ const TAB_HELP: Record<Tab, { title: string; guide: string; text: string }> = {
     guide: 'Export-Templates',
     text: 'Write Jinja2 templates that turn a list of hosts, IPAM prefixes or IP addresses, VLANs, circuits or sites into a file: a CSV for another tool, a configuration snippet, anything text. Each template appears in the Export menu of its list and renders only the objects the user may see, with the list\'s filters.',
   },
+  'ansible-environments': {
+    title: 'Ansible Environments',
+    guide: 'Ansible-Environments',
+    text: 'Pin the Ansible version, collections and Python packages together. Check compares the pins with an image on this server without running a playbook.',
+  },
   'git-sources': {
     title: 'Git Sources',
     guide: 'Git-Data-Sources',
@@ -302,6 +311,7 @@ const ADMIN_GROUPS: { title: string; tabs: TabItem[] }[] = [
       { key: 'validation-rules', label: 'Validation Rules' },
       { key: 'export-templates', label: 'Export Templates' },
       { key: 'git-sources', label: 'Git Sources' },
+      { key: 'ansible-environments', label: 'Ansible Environments' },
     ],
   },
 ];
@@ -457,6 +467,7 @@ export function Settings() {
               {tab === 'validation-rules' && <ValidationRulesTab />}
               {tab === 'export-templates' && <ExportTemplatesTab />}
               {tab === 'git-sources' && <GitSourcesTab />}
+              {tab === 'ansible-environments' && <AnsibleEnvironmentsTab />}
               {tab === 'secrets-providers' && <SecretsProvidersTab />}
               {tab === 'ai-access' && <AiAccessTab />}
               {tab === 'chatops' && <ChatOpsTab />}

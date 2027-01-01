@@ -265,6 +265,74 @@ def _run_dirs() -> set[str]:
     return set(glob.glob(os.path.join(tempfile.gettempdir(), backend.RUN_DIR_PREFIX + "*")))
 
 
+async def test_check_reads_the_isolated_image_and_refuses_unlisted_content(service_factory):
+    from netcontrol.ansible_environments import builtin_pins, check_environment, spec_digest
+
+    service = service_factory()
+    pins = builtin_pins()
+    result = await check_environment(0, pins)
+    assert result["ok"], result
+    assert result["ansible_core"] == pins["ansible_core"]
+    assert result["collections"] == pins["collections"]
+    service.wait_until_no_container()
+
+    different = {**pins, "collections": []}
+    refused = await check_environment(1, different)
+    assert not refused["ok"] and "registered" in refused["error"]
+    service.stop()
+    with open(service.conf, "a", encoding="utf-8") as handle:
+        handle.write(f"check_image.{spec_digest(different)} = {result['image']}\n")
+    service.start()
+    mismatch = await check_environment(1, different)
+    assert not mismatch["ok"] and mismatch["collections"] == pins["collections"]
+    service.wait_until_no_container()
+
+
+async def test_check_rejects_broken_dependencies_even_when_every_pin_matches(service_factory, tmp_path):
+    from netcontrol.ansible_environments import builtin_pins, check_environment, spec_digest
+
+    # Leave netcommon installed but omit its dependency from both image and
+    # pins. Add a pinned distribution with missing and incompatible libraries.
+    service = service_factory()
+    service.stop()
+    tag = f"plexus-environment/check:{service.install}"
+    (tmp_path / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: example-probe\nVersion: 1.0\n"
+        "Requires-Dist: example-library>=1\nRequires-Dist: requests<1\n"
+        'Requires-Dist: optional-library; extra == "optional"\n\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "Dockerfile").write_text(
+        f"FROM {_IMAGE}\nUSER root\n"
+        "RUN rm -rf /usr/share/ansible/collections/ansible_collections/ansible/utils\n"
+        "COPY METADATA /usr/local/lib/python3.14/site-packages/example_probe-1.0.dist-info/METADATA\n"
+        "USER runner\n",
+        encoding="utf-8",
+    )
+    _docker("build", "--network", "none", "-t", tag, str(tmp_path))
+    try:
+        shipped = builtin_pins()
+        pins = {
+            **shipped,
+            "collections": [item for item in shipped["collections"] if not item.startswith("ansible.utils==")],
+            "packages": sorted([*shipped["packages"], "example-probe==1.0"]),
+        }
+        image = _docker("image", "inspect", "--format", "{{.Id}}", tag)
+        with open(service.conf, "a", encoding="utf-8") as handle:
+            handle.write(f"check_image.{spec_digest(pins)} = {image}\n")
+        service.start()
+        result = await check_environment(1, pins)
+        assert not result["ok"], result
+        assert result["ansible_core"] == pins["ansible_core"]
+        assert result["collections"] == pins["collections"]
+        assert "ansible.utils" in result["error"] and "example-library" in result["error"]
+        assert "Incompatible dependencies: requests" in result["error"]
+        assert "optional-library" not in result["error"] and "Missing packages" not in result["error"]
+    finally:
+        service.wait_until_no_container()
+        _docker("image", "rm", tag)
+
+
 async def test_a_real_playbook_runs_apart_from_plexus(service_factory, monkeypatch, tmp_path):
     # Both the app and the service inherit these, but the run must not.
     key_path = tmp_path / "state" / "netcontrol.key"

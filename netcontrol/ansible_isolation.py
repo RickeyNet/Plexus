@@ -3,8 +3,8 @@ a playbook runs, and the connection to the runner service on the host
 (``deploy/plexus-runner-broker.py``).
 
 The app never gets the Docker socket. It holds a unix socket of the runner
-service, mounted read-only, and can only ask for "run this environment with
-this payload". One connection carries one request:
+service, mounted read-only, for status, a fixed image check or a run.
+One connection carries one request:
 
 - the app sends one JSON line (the header) and, for a run, the transmit
   stream (``netcontrol.ansible_stream``) behind it;
@@ -149,9 +149,18 @@ class RunConnection:
     @classmethod
     async def open(cls, header: dict, payload: bytes) -> RunConnection:
         """Connect and hand over the run. Raises ``BrokerUnavailable``."""
+        return await cls._request({**header, "op": "run", "payload_bytes": len(payload)}, payload)
+
+    @classmethod
+    async def check(cls, environment_id: int, digest: str) -> RunConnection:
+        """Ask the host to inspect a listed environment, never to run user input."""
+        return await cls._request({"op": "check", "environment_id": environment_id, "digest": digest}, b"")
+
+    @classmethod
+    async def _request(cls, header: dict, payload: bytes) -> RunConnection:
         reader, writer = await _connect()
         try:
-            request = {**header, "op": "run", "protocol": PROTOCOL_VERSION, "payload_bytes": len(payload)}
+            request = {**header, "protocol": PROTOCOL_VERSION}
             writer.write(json.dumps(request).encode("utf-8") + b"\n")
             writer.write(payload)
             await asyncio.wait_for(writer.drain(), IDLE_TIMEOUT_SECONDS)

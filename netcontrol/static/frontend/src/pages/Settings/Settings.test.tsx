@@ -56,6 +56,7 @@ describe('Settings tabs', () => {
     // The section list names every tab without importing their code.
     expect(first).toContain('>Users<');
     expect(first).toContain('>Git Sources<');
+    expect(first).toContain('>Ansible Environments<');
     expect([...state.loaded]).toEqual(['appearance']);
 
     const users = await renderAt('/settings/users');
@@ -89,6 +90,14 @@ describe('Settings tabs', () => {
     const html = await renderAt('/settings/outage-sources');
     expect(html).toContain('appearance-tab-body');
     expect(html).not.toContain('Outage Sources');
+  });
+
+  it('hides Ansible environments even on a direct link for a non-admin with task access', async () => {
+    state.role = 'user';
+    state.features = ['jobs', 'playbooks', 'playbooks.write'];
+    const html = await renderAt('/settings/ansible-environments');
+    expect(html).toContain('appearance-tab-body');
+    expect(html).not.toContain('Ansible Environments');
   });
 
   it('shows a non-admin holding credentials only the credential sections of Authentication', async () => {

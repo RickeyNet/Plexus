@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Settings: administrators can [add, copy and edit Ansible environments](docs/ansible-environments.md), check the installed Ansible version and collections against their pins, and see which tasks prevent deletion.
 - Jobs: [Isolated Ansible runs](docs/jobs.md#isolated-ansible-runs) keep playbooks away from Plexus keys, settings and other jobs’ files. Each run has its own container, a one-hour time limit and 1 GiB of memory by default. **Cancel** stops the container, and the runner removes leftover containers after a crash. On existing servers, [install the runner](deploy/DEPLOYMENT.md#isolated-ansible-runs) and set `APP_ANSIBLE_ISOLATION=required` to prevent fallback to running inside Plexus.
 - Topology: the initial [Cisco Catalyst SD-WAN Manager collector](docs/cisco-sdwan.md) reads controllers, WAN edges, sites, transports and tunnels. It is not yet available in **Sources**.
 - Docs: open the [F5 BIG-IP guide](docs/f5-big-ip.md) from the source form to check account permissions, interpret alerts and trace a connection through a virtual server. The guide lists what has not been verified on a live appliance.
