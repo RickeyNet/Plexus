@@ -74,6 +74,12 @@ async def _down_hosts(entities: list[dict]) -> dict[int, str]:
     could be its upstream; ``{}`` when none is or they cannot be read."""
     if not any(e.get("host_id") for e in entities):
         return {}
+    return await reported_down_hosts()
+
+
+async def reported_down_hosts() -> dict[int, str]:
+    """The inventory hosts reported down now (the host down sweep alerts on
+    them), by id with their name; ``{}`` when they cannot be read."""
     try:
         # Imported here: monitoring imports the tracker, which imports this.
         from netcontrol.routes.monitoring import _current_host_reachability
