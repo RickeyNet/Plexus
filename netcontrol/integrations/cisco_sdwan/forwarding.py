@@ -71,11 +71,11 @@ def installed(rows: list, address: str) -> list[dict]:
             entry.update(kind="omp", system_ip=peer, color=_text(row.get("color")), encap=_text(row.get("encap")))
         elif protocol == "static" and row.get("nexthop-type") == "ipv4" and name and vpn == 0:
             try:
-                hop = str(IPv4Address(_text(row.get("nexthop-addr"))))
+                hop = IPv4Address(_text(row.get("nexthop-addr")))
             except ValueError:
                 raise CiscoSdwanApiError("Invalid Manager next hop") from None
-            if hop != "0.0.0.0" and name.lower() not in ("null0", "discard"):
-                entry.update(kind="transport", next_hop=hop)
+            if not hop.is_unspecified and name.lower() not in ("null0", "discard"):
+                entry.update(kind="transport", next_hop=str(hop))
         routes.append(entry)
     return routes
 

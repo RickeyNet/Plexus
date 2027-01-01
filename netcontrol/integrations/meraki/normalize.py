@@ -38,7 +38,6 @@ from netcontrol.integrations.meraki.dhcp_subnets import snapshot_pools as dhcp_s
 from netcontrol.integrations.meraki.forwarding import appliance_block, canonical, peer_block, share, switch_block
 from netcontrol.integrations.meraki.wireless import access_points as wireless_access_points
 from netcontrol.integrations.provider_keys import FABRIC_PROVIDERS
-from netcontrol.monitoring_mode import source_key
 
 SCHEMA_VERSION = 1
 
@@ -303,6 +302,9 @@ class InventoryIndex:
     def add(self, host: dict) -> None:
         """Index one more host (``aws_instance_id``, ``serial_number``,
         ``ip_address``, ``hostname``); a key already taken keeps its host."""
+        # The offline path tracer imports this module but never indexes inventory hosts.
+        from netcontrol.monitoring_mode import source_key
+
         if key := source_key(host):
             self._by_source.setdefault(key, host)
         instance = str(host.get("aws_instance_id") or "").strip().lower()
