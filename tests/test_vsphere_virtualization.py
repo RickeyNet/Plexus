@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import copy
 
+import pytest
 import routes.database as db
 from netcontrol.integrations.vsphere import records, sample
 from netcontrol.routes.virtualization import (
@@ -304,6 +305,7 @@ async def test_a_machine_a_person_edited_is_never_overwritten():
     kept = await db.get_virtual_machine(int(web["id"]))
     assert (kept["name"], kept["vcpus"], kept["memory_mb"], kept["status"]) == ("renamed", 2, 8192, "planned")
     assert kept["cluster_id"] == web["cluster_id"] and kept["origin"] == "manual"
+    assert kept["current_host"] == web["current_host"]
     stored = {i["name"]: i for i in await db.list_vm_interfaces(int(web["id"]))}
     assert set(stored) == {"vnic-4000", "vnic-4001"}
     assert stored[interface["name"]]["description"] == "uplink"
@@ -395,6 +397,7 @@ async def test_a_value_that_did_not_come_back_keeps_the_stored_one():
     partial = _inventory()
     machine = _machine(partial, "web-01")
     machine.update(
+        host=None,
         vcpus=None,
         memory_mb=None,
         disk_bytes=None,
@@ -408,7 +411,7 @@ async def test_a_value_that_did_not_come_back_keeps_the_stored_one():
     summary = await sync_vsphere_virtual_machines(source, partial)
     assert summary["unchanged"] == 4 and summary["updated"] == 0
     kept = await db.get_virtual_machine(int(web["id"]))
-    for key in ("status", "vcpus", "memory_mb", "disk_gb", "platform", "primary_ip4", "primary_ip6"):
+    for key in ("current_host", "status", "vcpus", "memory_mb", "disk_gb", "platform", "primary_ip4", "primary_ip6"):
         assert kept[key] == web[key], key
     assert len(await db.list_vm_interfaces(int(web["id"]))) == 2
 
@@ -462,14 +465,17 @@ async def test_a_machine_moved_to_another_host_stays_one_record():
     await sync_vsphere_virtual_machines(source, _inventory())
     clusters = await _clusters(source["id"])
     web = (await _machines(source["id"]))["web-01"]
-    before = await _everything(source["id"])
+    assert web["current_host"] == "esx-prod-01.example.com"
 
-    # To the other host of the same cluster: the record does not change.
+    # Only the host changed: update the same record once, even without an inventory link.
     same_cluster = _inventory()
     _machine(same_cluster, "web-01")["host"] = PROD_HOST_2
     summary = await sync_vsphere_virtual_machines(source, same_cluster)
-    assert summary["unchanged"] == 4 and summary["created"] == 0 and summary["offline"] == 0
-    assert await _everything(source["id"]) == before
+    assert summary["updated"] == 1 and summary["unchanged"] == 3
+    assert summary["created"] == 0 and summary["offline"] == 0
+    moved = await db.get_virtual_machine(int(web["id"]))
+    assert moved["cluster_id"] == web["cluster_id"] and moved["current_host"] == "esx-prod-02.example.com"
+    assert (await sync_vsphere_virtual_machines(source, same_cluster))["unchanged"] == 4
 
     # To a host of another cluster: the same record, in that cluster.
     other_cluster = _inventory()
@@ -480,6 +486,7 @@ async def test_a_machine_moved_to_another_host_stays_one_record():
     assert len(machines) == 4
     moved = machines["web-01"]
     assert moved["id"] == web["id"] and moved["cluster_id"] == clusters[LAB]["id"]
+    assert moved["current_host"] == "esx-lab-01.example.com"
     assert moved["status"] == "active" and moved["source_uid"] == web["source_uid"]
     assert len(await db.list_vm_interfaces(int(web["id"]))) == 2
 
@@ -488,9 +495,16 @@ async def test_a_machine_moved_to_another_host_stays_one_record():
     assert (await sync_vsphere_virtual_machines(source, other_cluster))["unchanged"] == 4
 
     # Host and resource pool disagree while it moves: it waits where it is.
-    _machine(other_cluster, "web-01").update(cluster=None, placement_conflict=True)
+    _machine(other_cluster, "web-01").update(host=PROD_HOST_1, cluster=None, placement_conflict=True)
     assert (await sync_vsphere_virtual_machines(source, other_cluster))["unchanged"] == 4
-    assert (await db.get_virtual_machine(int(web["id"])))["cluster_id"] == clusters[LAB]["id"]
+    kept = await db.get_virtual_machine(int(web["id"]))
+    assert kept["cluster_id"] == clusters[LAB]["id"] and kept["current_host"] == moved["current_host"]
+
+    # Only the pool places it back in the first cluster. The old host no longer applies.
+    _machine(other_cluster, "web-01").update(host=None, cluster=PROD, placement_conflict=False)
+    await sync_vsphere_virtual_machines(source, other_cluster)
+    returned = await db.get_virtual_machine(int(web["id"]))
+    assert returned["cluster_id"] == web["cluster_id"] and returned["current_host"] is None
 
 
 async def test_two_machines_with_one_name_are_two_records():
@@ -533,6 +547,33 @@ async def test_two_machines_with_one_name_are_two_records():
     assert (await sync_vsphere_virtual_machines(source, inventory))["created"] == 1
     lab = [v for v in await db.list_virtual_machines() if v["name"].startswith("lab-02")]
     assert {v["name"]: v["origin"] for v in lab} == {"lab-02": "manual", "lab-02 (50210a11)": "discovered"}
+
+
+@pytest.mark.parametrize("name", ["web-01", "x" * NAME_MAX])
+async def test_three_machines_with_one_name_and_uuid_prefix_are_three_records(name):
+    await db.init_db()
+    source = await _source()
+    inventory = _inventory()
+    machines = [vm for vm in inventory["virtual_machines"] if vm["cluster"] == PROD]
+    inventory["virtual_machines"] = machines
+    for vm in machines:
+        vm["name"] = name
+    uids = sorted(vm["instance_uuid"] for vm in machines)
+    assert {uid[:8] for uid in uids} == {"50210a11"}
+
+    first = await sync_vsphere_virtual_machines(source, inventory)
+    assert first["created"] == 3 and first["skipped"] == 0 and first["failed"] == 0
+    stored = await _machines(source["id"])
+    assert {key: vm["source_uid"] for key, vm in stored.items()} == {
+        name: uids[0],
+        records.suffixed(name, "50210a11"): uids[1],
+        records.suffixed(name, uids[2]): uids[2],
+    }
+
+    machines.reverse()
+    second = await sync_vsphere_virtual_machines(source, inventory)
+    assert second["unchanged"] == 3 and second["skipped"] == 0
+    assert await _machines(source["id"]) == stored
 
 
 async def test_machines_that_cannot_be_told_apart_or_placed_are_not_written():
@@ -692,6 +733,24 @@ async def test_a_host_link_is_written_once_and_a_persons_change_to_it_stays():
 
 
 # ── The routes ───────────────────────────────────────────────────────────────
+
+
+def test_api_vm_list_follows_a_move_within_one_cluster(api, monkeypatch):  # noqa: F811
+    def sync_and_list():
+        response = api.post("/api/sources/sample?provider=vsphere")
+        assert response.status_code == 201, response.text
+        return api.get(f"{API}/virtual-machines").json()
+
+    before = _machine(sync_and_list(), "web-01")
+    assert before["current_host"] == "esx-prod-01.example.com"
+
+    moved = _inventory()
+    _machine(moved, "web-01")["host"] = PROD_HOST_2
+    monkeypatch.setattr("netcontrol.routes.meraki_topology.build_vsphere_sample_raw", lambda: moved)
+    after = sync_and_list()["virtual_machines"]
+    assert len(after) == 4
+    web = next(vm for vm in after if vm["id"] == before["id"])
+    assert web["cluster_id"] == before["cluster_id"] and web["current_host"] == "esx-prod-02.example.com"
 
 
 def test_api_a_stored_collection_runs_the_sync_and_a_deleted_source_keeps_its_machines(api):  # noqa: F811

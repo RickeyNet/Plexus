@@ -91,6 +91,7 @@ function vm(over: Partial<VirtualMachine>): VirtualMachine {
     name: 'web-01',
     cluster_id: 1,
     cluster_name: 'cl-east',
+    current_host: null,
     cluster_type_id: 1,
     cluster_type_name: 'VMware vSphere',
     cluster_group_id: null,
@@ -147,7 +148,7 @@ function cluster(over: Partial<Cluster>): Cluster {
   };
 }
 
-const HEALTHY_VM = vm({ id: 1, name: 'web-01' });
+const HEALTHY_VM = vm({ id: 1, name: 'web-01', current_host: 'esx-01.example.com' });
 const DEGRADED_VM = vm({ id: 2, name: 'db-01' });
 const TYPED_VM = vm({ id: 3, name: 'lab-typed', origin: 'manual', cluster_id: 3, cluster_name: 'cl-typed' });
 
@@ -248,6 +249,7 @@ describe.each(WIDTHS)('Virtualization health at $width width', ({ phone }) => {
     const html = render(<VirtualMachinesTab />);
     // Healthy: its state and what the last collection read.
     expect(html).toContain('web-01');
+    expect(html).toContain('Host: esx-01.example.com');
     expect(html).toMatch(/>Up</);
     expect(html).toContain('CPU 800 MHz · Memory 2 GB');
     // Degraded: the state, a load that was not read (never a zero), its alert with a link to it.
