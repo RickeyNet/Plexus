@@ -1,6 +1,6 @@
 """Versioned fix definitions. Losing a job or credential leaves a repairable rule."""
 
-VERSION = 287
+VERSION = 290
 DESCRIPTION = "Disabled-by-default fix rules for saved jobs"
 
 

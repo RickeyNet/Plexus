@@ -1,6 +1,6 @@
 """Persist recovery reads and retry deadlines across queue server restarts."""
 
-VERSION = 290
+VERSION = 293
 DESCRIPTION = "Check the condition after an approved fix"
 
 

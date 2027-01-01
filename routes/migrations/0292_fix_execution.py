@@ -1,6 +1,6 @@
 """Guarded one-shot jobs. No existing proposal or job grants permission."""
 
-VERSION = 289
+VERSION = 292
 DESCRIPTION = "Approved fix decisions, stop generation and runner reservations"
 
 

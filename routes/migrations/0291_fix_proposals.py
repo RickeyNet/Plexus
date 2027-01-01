@@ -1,6 +1,6 @@
 """Durable fix matches. Existing alerts and runs do not create events."""
 
-VERSION = 288
+VERSION = 291
 DESCRIPTION = "Single-device fix proposals and alert occurrence tracking"
 
 

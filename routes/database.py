@@ -17,10 +17,10 @@ Tables:
     job_events        - per-host log lines for each job
     saved_jobs        - a job launch kept under a name, with saved_job_access_groups (who it is shared
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
-    fix_rules         - versioned suggestions for a saved job, disabled by default (migration 0287)
-    fix_failure_streaks - consecutive failures for one rule revision (migration 0290)
-    fix_events, fix_proposals - durable sources and single-device review inbox (migration 0288)
-    fix_transitions  - decisions, starts and stops of approved fixes (migration 0289)
+    fix_rules         - versioned suggestions for a saved job, disabled by default (migration 0290)
+    fix_failure_streaks - consecutive failures for one rule revision (migration 0293)
+    fix_events, fix_proposals - durable sources and single-device review inbox (migration 0291)
+    fix_transitions  - decisions, starts and stops of approved fixes (migration 0292)
     job_schedules     - a saved job run once or on a calendar as its creator (migration 0265)
     job_schedule_runs - what a schedule decided for each start that came due: a job, or why none
                         (migration 0266), and whether its notice was settled (migration 0267)
