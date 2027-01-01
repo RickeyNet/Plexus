@@ -19,9 +19,9 @@ With no arguments (the CI step) this script fails when:
 * ``docs/jobs.md`` ("Ansible collections in the image") does not list a
   pinned collection with its version, or a mapped device type with its
   collection or as not supported;
-* ``requirements-ansible-git.yml``, the Git source the image build falls
-  back to when Ansible Galaxy does not answer, does not list as many
-  collections, or an entry is not a full commit of an https Git repository;
+* ``requirements-ansible-git.yml``, the Git fallback for Ansible Galaxy,
+  does not list the same collections and versions in its release comments,
+  or an entry is not a full commit of an https Git repository;
 * the ``Dockerfile`` no longer installs the file, or no longer falls back.
 
 With ``--installed DIR`` (a step of the image build, DIR being the
@@ -71,6 +71,7 @@ _EXACT_VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 _COLLECTION_NAME = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 _GIT_URL = re.compile(r"^https://[^\s,#]+\.git$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
+_GIT_RELEASE = re.compile(r"\s*#\s+(\S+)\s+(\S+)\s+\(tag (\S+)\)\s*")
 
 # Review the SSH helper when updating arubanetworks.aoscx. This is the
 # 4.4.0 file after the Dockerfile removes automatic device provisioning.
@@ -213,35 +214,64 @@ def check_guide(root: Path, device_types: ModuleType, pins: dict[str, str]) -> l
     return errors
 
 
+def _git_entries(text: str) -> list[tuple[int, object]]:
+    """Keep the zero-based line of each entry so only its own comment counts."""
+    loader = yaml.SafeLoader(text)
+    try:
+        document = loader.get_single_node()
+        if not isinstance(document, yaml.MappingNode):
+            return []
+        lists = [value for key, value in document.value if key.value == "collections"]
+        if len(lists) != 1 or not isinstance(lists[0], yaml.SequenceNode):
+            return []
+        return [(item.start_mark.line, loader.construct_document(item)) for item in lists[0].value]
+    finally:
+        loader.dispose()
+
+
 def check_git_pins(root: Path, pins: dict[str, str]) -> list[str]:
-    """The Git source lists one pinned commit for every pinned collection."""
+    """Each fallback commit must be labelled with its collection and pinned release."""
     path = root / GIT_PINS_FILE
     if not path.is_file():
         return [f"{GIT_PINS_FILE} is missing"]
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    entries = data.get("collections") if isinstance(data, dict) else None
-    if not isinstance(entries, list) or not entries:
+    text = path.read_text(encoding="utf-8")
+    lines = text.splitlines()
+    entries = _git_entries(text)
+    if not entries:
         return [f"{GIT_PINS_FILE} has no 'collections' list"]
     errors: list[str] = []
     urls: set[str] = set()
-    for entry in entries:
+    names: set[str] = set()
+    for line, entry in entries:
+        release = _GIT_RELEASE.fullmatch(lines[line - 1]) if line else None
+        if release is None:
+            errors.append(f"{GIT_PINS_FILE}:{line + 1}: expected '# namespace.name 1.2.3 (tag v1.2.3)' above entry")
+        else:
+            name, version, tag = release.groups()
+            if name in names:
+                errors.append(f"{GIT_PINS_FILE}: {name} is listed twice")
+            names.add(name)
+            if name not in pins:
+                errors.append(f"{GIT_PINS_FILE}: {name} is not pinned in {PINS_FILE}")
+            elif version != pins[name]:
+                errors.append(f"{GIT_PINS_FILE}: {name} lists {version}, but {PINS_FILE} pins {pins[name]}")
+            if tag not in (version, f"v{version}"):
+                errors.append(f"{GIT_PINS_FILE}: {name} tag {tag} does not match version {version}")
+
         if not isinstance(entry, dict) or set(entry) != {"name", "type", "version"}:
             errors.append(f"{GIT_PINS_FILE}: every entry has exactly 'name', 'type' and 'version', not {entry!r}")
             continue
-        url, version = entry["name"], entry["version"]
+        url, commit = entry["name"], entry["version"]
         if entry["type"] != "git" or not isinstance(url, str) or not _GIT_URL.match(url):
             errors.append(f"{GIT_PINS_FILE}: {url!r} must be an https URL ending in .git, with 'type: git'")
             continue
         if url in urls:
             errors.append(f"{GIT_PINS_FILE}: {url} is listed twice")
         urls.add(url)
-        if not isinstance(version, str) or not _COMMIT.match(version):
-            errors.append(f"{GIT_PINS_FILE}: {url} must be pinned to a full commit hash, not {version!r}")
-    if pins and len(entries) != len(pins):
-        errors.append(
-            f"{GIT_PINS_FILE} lists {len(entries)} collections and {PINS_FILE} {len(pins)}: "
-            "every pinned collection needs its Git source, and nothing else"
-        )
+        if not isinstance(commit, str) or not _COMMIT.match(commit):
+            errors.append(f"{GIT_PINS_FILE}: {url} must be pinned to a full commit hash, not {commit!r}")
+    for name in sorted(pins.keys() - names):
+        errors.append(f"{GIT_PINS_FILE}: missing Git source for {name} {pins[name]}")
     return errors
 
 

@@ -10,14 +10,14 @@
 # cannot. To find it:
 #   git ls-remote --tags <repository> <tag> '<tag>^{}'
 #
-# tools/check_ansible_collections.py (a CI step) fails when the two files do
-# not list the same number of collections or an entry here is not a commit
-# of an https Git repository. A wrong commit shows in the image build: the
-# --installed check compares what was built with the versions pinned in
-# requirements-ansible.yml.
+# tools/check_ansible_collections.py compares the release comment directly
+# above each entry with requirements-ansible.yml and checks for an HTTPS Git
+# URL and a full commit hash. The image build checks the installed versions
+# with --installed, since the comments cannot verify a commit's contents.
 #
 # To change a version: change it in requirements-ansible.yml as its header
-# says, and put the commit of the new release tag here.
+# says, then update both the release comment (tag 1.2.3 or v1.2.3) and the
+# commit of the new release tag here.
 ---
 collections:
   # ansible.netcommon 8.8.0 (tag v8.8.0)
