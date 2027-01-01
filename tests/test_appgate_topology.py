@@ -1242,7 +1242,7 @@ def test_api_appgate_crud_keeps_the_password_write_only(api):
     unknown = api.post("/api/sources", json={"name": "X", "provider": "zscaler"})
     assert (
         unknown.status_code == 400
-        and "Provider must be meraki, cato, fmc, panorama, appgate, opnsense, vsphere, bigip or cisco_sdwan" in unknown.text
+        and "Provider must be meraki, cato, fmc, panorama, appgate, opnsense, vsphere, bigip, cisco_sdwan or cisco_aci" in unknown.text
     )
 
     updated = api.put(f"/api/sources/{org['id']}", json={"options": {"username": "ro"}})

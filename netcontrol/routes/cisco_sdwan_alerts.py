@@ -83,7 +83,7 @@ async def _poll(org: dict, cursor: str) -> vendor_alerts.FeedPage:
 
     if await db.get_meraki_org(ref) != org:
         raise CiscoSdwanApiError("Source changed", "changed")
-    await topology._pin_sdwan(org, confirmed)
+    await topology._pin_fabric(org, confirmed)
     # A live IP match alone cannot assign a historical alarm to a host.
     # Match its start against confirmed periods for this UUID and IP.
     for tracked in await db.list_topology_entity_states(source.PROVIDER, ref, "device"):

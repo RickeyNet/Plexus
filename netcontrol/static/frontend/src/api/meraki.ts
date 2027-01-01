@@ -34,7 +34,12 @@ export type CloudProvider =
   | "opnsense"
   | "vsphere"
   | "bigip"
-  | "cisco_sdwan";
+  | "cisco_sdwan"
+  | "cisco_aci";
+
+export function isFabricProvider(provider: string): boolean {
+  return provider === "cisco_sdwan" || provider === "cisco_aci";
+}
 
 /** Clouds whose accounts are Cloud Visibility accounts that also feed the map. */
 export type CloudAccountProvider = "aws" | "azure" | "gcp";
@@ -50,6 +55,7 @@ export const ORG_PROVIDERS: readonly CloudProvider[] = [
   "vsphere",
   "bigip",
   "cisco_sdwan",
+  "cisco_aci",
 ];
 
 /** Every Cloud Visibility cloud, in display order. */
@@ -225,7 +231,7 @@ export type OrgBuildOptions =
  * (`provider` 'fmc'), a Palo Alto Panorama (`provider` 'panorama') or an
  * Appgate SDP collective (`provider` 'appgate'), an OPNsense firewall
  * (`provider` 'opnsense') or a VMware vCenter or ESXi host (`provider`
- * 'vsphere'), an F5 BIG-IP appliance ('bigip') or Cisco Catalyst SD-WAN Manager ('cisco_sdwan').
+ * 'vsphere'), an F5 BIG-IP appliance ('bigip'), Cisco Catalyst SD-WAN Manager ('cisco_sdwan') or APIC ('cisco_aci').
  */
 export interface MerakiOrg {
   id: number;
@@ -1190,6 +1196,7 @@ export function useMerakiOrgs() {
         vsphere_default_options: VsphereBuildOptions;
         bigip_default_options: BigIpBuildOptions;
         cisco_sdwan_default_options: CertificateLoginOptions;
+        cisco_aci_default_options: CertificateLoginOptions;
       }>("/sources", { signal }),
     // Keeps the "Building" badge honest for builds this tab isn't tracking
     // (started in another tab, or before a page reload).
@@ -1351,10 +1358,20 @@ export function useUpdateMerakiOrg() {
     mutationFn: ({ id, body }: { id: number; body: Partial<MerakiOrgInput> }) =>
       apiRequest<{ org: MerakiOrg }>(`/sources/${id}`, { method: "PUT", body }),
     onSuccess: ({ org }) => {
-      // Never show an inactive picker from the previous Manager account
+      // Never show an inactive picker from the previous fabric account
       // while the new list is loading.
-      if (org.provider === "cisco_sdwan") {
+      if (isFabricProvider(org.provider)) {
         qc.removeQueries({ queryKey: ["meraki", "importable-devices", org.id], type: "inactive" });
+      }
+      if (org.provider === "cisco_aci") {
+        // Combined summaries can also contain devices from the previous login.
+        // Reset rather than showing cached records during the next refetch.
+        void qc.resetQueries({
+          predicate: ({ queryKey: [key, provider, ref] }) =>
+            (key === "topology-availability-summary" || key === "topology-entity-detail" ||
+              key === "topology-availability-transitions" || key === "topology-availability-outages") &&
+            (provider == null || provider === org.provider) && (ref == null || ref === org.id),
+        });
       }
       invalidateMeraki(qc);
     },

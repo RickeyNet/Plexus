@@ -40,6 +40,7 @@ from routes.database import rows_to_list
 from routes.db.host_dependencies import parse_behind
 from routes.db.inventory import group_ids_condition
 from routes.db.like import like_prefix, search_clause
+from routes.db.meraki import MerakiOrgChanged, _lock_org
 from routes.db.metrics import time_weighted_uptime
 from routes.db.monitoring import _OPEN_OR_HELD_SQL, record_target_statuses
 from routes.db.site_wan_links import delete_orphaned_site_wan_links
@@ -666,6 +667,7 @@ async def apply_topology_entity_states(
     clean_types: Collection[str] = (),
     status_read: bool = False,
     preserve_unseen: bool = False,
+    access_revision: int = 0,
 ) -> dict[str, Any]:
     """Bring the stored state of one organization / account up to date with
     the entities of its latest collection.
@@ -695,6 +697,13 @@ async def apply_topology_entity_states(
     now = now or _now()
     db = await _dbcore.get_db()
     try:
+        if provider == "cisco_aci":
+            # A login edit can commit between snapshot storage and this
+            # projection. Serialize with it through the commit below.
+            async with db.atomic():
+                org = await _lock_org(db, org_ref)
+                if not org or org["provider"] != provider or org["options"].get("_access_revision", 0) != access_revision:
+                    raise MerakiOrgChanged
         cursor = await db.execute(
             "SELECT * FROM topology_entity_state WHERE provider = ? AND org_ref = ?",
             (provider, org_ref),

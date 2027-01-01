@@ -1,7 +1,4 @@
-"""Build a fabric inventory view without assigning unqualified availability or release verdicts.
-
-Status: unwired - awaiting Sources and topology registration.
-"""
+"""Build a fabric inventory view without assigning unqualified availability or release verdicts."""
 
 from __future__ import annotations
 
@@ -12,6 +9,7 @@ from netcontrol.integrations.meraki.normalize import SCHEMA_VERSION, _layout, kv
 
 from . import PROVIDER
 from .model import FABRIC_ROUTING_PROFILE, FIELDS, attachment, segments
+from .source import failure
 
 _PLATFORMS = {"controller": "aci-apic", "leaf": "aci-switch", "spine": "aci-switch"}
 
@@ -54,6 +52,7 @@ def _device(row: dict, details: dict) -> dict:
         "id": dn, "site": dn.rsplit("/", 1)[0], "label": row.get("name") or dn,
         "kind": "switch" if platform == "aci-switch" else "appliance" if platform else "other",
         "role": role, "platform": platform, "model": row.get("model", ""), "serial": row.get("serial", ""),
+        "fabric_ip": row.get("address", "").strip(),
         "version": version, "version_evidence": evidence, "version_conflict": conflict or len(set(evidence.values())) > 1,
         "status": "unknown", "sections": [section] if section else [],
     }
@@ -115,9 +114,15 @@ def build_snapshot(raw: dict, inventory=None) -> dict:
     external, routing_subnets = _external(raw)
     return {
         "schema": SCHEMA_VERSION, "provider": PROVIDER, "generated_at": datetime.now(UTC).isoformat(),
-        "org": {"id": "", "name": raw["binding"]["domain"]},
+        "org": {"id": "", "name": raw.get("name") or raw["binding"]["domain"]},
         "summary": {"sites": len(sites), "devices": len(nodes), "links": len(links), "complete": raw["complete"]},
-        "collection": {"parts": raw["parts"], "errors": raw["errors"], "stats": raw["stats"]},
+        "collection": {
+            "parts": raw["parts"], "stats": raw["stats"],
+            "errors": [
+                {**e, "scope": "Cisco ACI", "path": e["class"], "message": failure(e["reason"], e["class"])[1]}
+                for e in raw["errors"]
+            ],
+        },
         "sites": sites, "nodes": list(nodes.values()), "edges": links, "external": external,
         "fabric_routing_subnets": routing_subnets,
         "fabric": {name: raw[name] for name in FIELDS if not name.startswith(("l2ext", "l3ext"))},

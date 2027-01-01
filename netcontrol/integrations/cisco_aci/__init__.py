@@ -1,6 +1,3 @@
-"""Read-only Cisco ACI fabric discovery.
-
-Status: unwired - collection only, pending APIC qualification and Sources registration.
-"""
+"""Read-only Cisco ACI fabric discovery."""
 
 PROVIDER = "cisco_aci"

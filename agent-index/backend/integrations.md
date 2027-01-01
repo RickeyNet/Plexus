@@ -31,7 +31,7 @@ Vendor APIs, snapshots, availability, software, CVEs and alert feeds.
 
 ## Package shape (verified)
 
-`cisco_aci/`: gated APIC collector.
+`cisco_aci/`: APIC in Sources.
 
 | Package | client | collector | normalize | sample | Other |
 |---|---|---|---|---|---|

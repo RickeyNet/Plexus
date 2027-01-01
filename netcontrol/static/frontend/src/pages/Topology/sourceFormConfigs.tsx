@@ -21,7 +21,7 @@ import {
 import {
   appgateForm,
   bigipForm,
-  sdwanForm,
+  fabricForm,
   catoForm,
   fmcForm,
   merakiForm,
@@ -452,11 +452,54 @@ const CA_FIELD: SourceField = {
   help: 'Only when the server certificate is signed by your own CA: paste that CA certificate in PEM form. Plexus always checks the certificate; the check cannot be turned off. Saving another certificate needs the password again.',
 };
 
+function fabricFields(label: string, placeholder: string): SourceFormBlock[] {
+  return [
+    { kind: 'fields', fields: [{ ...NAME_FIELD, placeholder: 'East fabric' }] },
+    {
+      kind: 'fields',
+      fields: [{
+        name: 'base_url', label, type: 'url', required: true, placeholder,
+        help: 'HTTPS host and optional port. Enter the password again if you change the address or CA certificate.',
+      }],
+    },
+    {
+      kind: 'fields', columns: 2,
+      fields: [
+        { name: 'username', label: 'Username', required: true, autoComplete: 'off' },
+        { name: 'secret', label: 'Password', type: 'password', required: 'create' },
+      ],
+    },
+    { kind: 'fields', fields: [CA_FIELD] },
+  ];
+}
+
+const ACI: SourceFormConfig = {
+  noun: 'Cisco ACI',
+  addLabel: 'Add Cisco ACI',
+  idPrefix: 'aci',
+  ...fabricForm('cisco_aci'),
+  blocks: [
+    {
+      kind: 'note',
+      content: (
+        <>
+          Use a local read-only APIC account with fabric inventory access. Plexus verifies the server certificate
+          and stores the password encrypted.{' '}
+          <GuideLink guide="Cisco-ACI#account-and-permissions" newTab>
+            Account and permissions (new tab)
+          </GuideLink>
+        </>
+      ),
+    },
+    ...fabricFields('APIC address', 'https://apic.example.com'),
+  ],
+};
+
 const SDWAN: SourceFormConfig = {
   noun: 'Cisco Catalyst SD-WAN',
   addLabel: 'Add Cisco Catalyst SD-WAN',
   idPrefix: 'sdwan',
-  ...sdwanForm,
+  ...fabricForm('cisco_sdwan'),
   blocks: [
     {
       kind: 'note',
@@ -470,23 +513,7 @@ const SDWAN: SourceFormConfig = {
         </>
       ),
     },
-    { kind: 'fields', fields: [{ ...NAME_FIELD, placeholder: 'East fabric' }] },
-    {
-      kind: 'fields',
-      fields: [{
-        name: 'base_url', label: 'Manager address', type: 'url', required: true,
-        placeholder: 'https://manager.example.com',
-        help: 'HTTPS host and optional port. Enter the password again if you change the address or CA certificate.',
-      }],
-    },
-    {
-      kind: 'fields', columns: 2,
-      fields: [
-        { name: 'username', label: 'Username', required: true, autoComplete: 'off' },
-        { name: 'secret', label: 'Password', type: 'password', required: 'create' },
-      ],
-    },
-    { kind: 'fields', fields: [CA_FIELD] },
+    ...fabricFields('Manager address', 'https://manager.example.com'),
   ],
 };
 
@@ -657,6 +684,7 @@ export const SOURCE_FORM_CONFIGS: Record<CloudProvider, SourceFormConfig> = {
   vsphere: withSchedule(VSPHERE),
   bigip: withSchedule(BIGIP),
   cisco_sdwan: withSchedule(SDWAN),
+  cisco_aci: withSchedule(ACI),
 };
 
 /** Every field of a form, for the required-field check. */

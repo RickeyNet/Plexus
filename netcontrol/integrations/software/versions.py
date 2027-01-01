@@ -663,6 +663,9 @@ def snapshot_platform(provider: str, node: dict) -> str:
         return "appgate" if kind == "appliance" else ""
     if provider == "bigip":
         return "bigip" if kind == "appliance" else ""
+    if provider == "cisco_aci":
+        platform = str(node.get("platform") or "")
+        return platform if platform in ("aci-apic", "aci-switch") else ""
     if provider == "cisco_sdwan":
         platform = str(node.get("platform") or "")
         if platform == "ios-xe" or platform in SDWAN_PLATFORMS:

@@ -215,6 +215,17 @@ class MerakiOrgChanged(Exception):
     """The source no longer matches the settings checked before an edit."""
 
 
+async def _lock_org(db, org_ref: int) -> dict | None:
+    """Lock the source in the caller's transaction until commit."""
+    cursor = await db.execute(f"SELECT {_ORG_COLUMNS} FROM meraki_orgs WHERE id = ? FOR UPDATE", (org_ref,))
+    return _org_row(await cursor.fetchone())
+
+
+async def _lock_expected_org(db, org_ref: int, expected: dict) -> None:
+    if await _lock_org(db, org_ref) != expected:
+        raise MerakiOrgChanged
+
+
 async def update_meraki_org(org_ref: int, *, expected: dict | None = None, **kwargs) -> dict | None:
     """Update the given fields. ``api_key`` is encrypted; ``options`` is
     JSON-encoded. A ``None`` value means "leave unchanged"; a negative
@@ -269,12 +280,22 @@ async def update_meraki_org(org_ref: int, *, expected: dict | None = None, **kwa
         try:
             async with db.atomic():
                 if expected is not None:
-                    cursor = await db.execute(
-                        f"SELECT {_ORG_COLUMNS} FROM meraki_orgs WHERE id = ? FOR UPDATE", (org_ref,)
-                    )
-                    if _org_row(await cursor.fetchone()) != expected:
-                        raise MerakiOrgChanged
+                    await _lock_expected_org(db, org_ref, expected)
                 await db.execute(sql, params)
+                if (
+                    expected and expected["provider"] == "cisco_aci" and kwargs.get("options") is not None
+                    and kwargs["options"].get("_access_revision", 0) != expected["options"].get("_access_revision", 0)
+                ):
+                    # The new account may see fewer devices. Invalidate the
+                    # old projection atomically, including rows marked missing.
+                    await db.execute(
+                        "DELETE FROM topology_entity_state WHERE provider = ? AND org_ref = ?",
+                        (expected["provider"], org_ref),
+                    )
+                    await db.execute(
+                        "DELETE FROM topology_availability_transitions WHERE provider = ? AND org_ref = ?",
+                        (expected["provider"], org_ref),
+                    )
         except Exception as exc:
             if _is_unique_violation(exc):
                 return None
@@ -358,24 +379,25 @@ async def create_meraki_snapshot(
     *,
     built_by: str = "",
     duration_seconds: float = 0.0,
+    expected: dict | None = None,
 ) -> int:
     summary = snapshot.get("summary") or {}
     warnings = len((snapshot.get("collection") or {}).get("errors") or [])
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute(
-            """INSERT INTO meraki_topology_snapshots
-               (org_ref, summary_json, snapshot_json, warning_count, duration_seconds, built_by)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            (
-                org_ref,
-                json.dumps(summary, separators=(",", ":")),
-                json.dumps(snapshot, separators=(",", ":")),
-                warnings,
-                float(duration_seconds),
-                built_by,
-            ),
+        values = (
+            org_ref, json.dumps(summary, separators=(",", ":")), json.dumps(snapshot, separators=(",", ":")),
+            warnings, float(duration_seconds), built_by,
         )
+        async with db.atomic():
+            if expected is not None:
+                await _lock_expected_org(db, org_ref, expected)
+            cursor = await db.execute(
+                """INSERT INTO meraki_topology_snapshots
+                   (org_ref, summary_json, snapshot_json, warning_count, duration_seconds, built_by)
+                   VALUES (?, ?, ?, ?, ?, ?)""",
+                values,
+            )
         await db.commit()
         return cursor.lastrowid
     finally:

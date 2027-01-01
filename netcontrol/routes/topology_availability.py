@@ -107,6 +107,7 @@ PROVIDER_LABELS = {
     "vsphere": "VMware vSphere",
     "bigip": "F5 BIG-IP",
     "cisco_sdwan": "Cisco Catalyst SD-WAN",
+    "cisco_aci": "Cisco ACI",
     "hyperv": "Microsoft Hyper-V",
     "aws": "AWS",
     "azure": "Azure",
@@ -1032,6 +1033,7 @@ async def record_snapshot_states(
             clean_types=clean,
             status_read=status_read,
             preserve_unseen=preserve_unseen,
+            access_revision=(snapshot.get("collection") or {}).get("access_revision", 0),
         )
     except Exception as exc:  # noqa: BLE001 - the collection is already stored
         LOGGER.warning("topology availability: %s org %s not recorded: %s", provider, org_ref, type(exc).__name__)

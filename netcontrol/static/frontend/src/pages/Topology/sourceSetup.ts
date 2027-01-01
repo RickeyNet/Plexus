@@ -168,6 +168,7 @@ export function collectedText(provider: string, summary: CollectedCounts): strin
     return `${plural(summary.hosts ?? 0, 'host')}, ${plural(summary.virtual_machines ?? 0, 'virtual machine')}`;
   if (provider === 'bigip') return plural(summary.devices ?? 0, 'BIG-IP device');
   if (provider === 'cisco_sdwan') return plural(summary.devices ?? 0, 'SD-WAN device');
+  if (provider === 'cisco_aci') return plural(summary.devices ?? 0, 'ACI device');
   return `${summary.sites ?? 0} sites, ${summary.devices ?? 0} devices`;
 }
 

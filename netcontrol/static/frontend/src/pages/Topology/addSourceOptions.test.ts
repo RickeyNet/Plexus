@@ -15,6 +15,7 @@ describe('addSourceOptions', () => {
       'VMware vCenter or ESXi host',
       'F5 BIG-IP',
       'Cisco Catalyst SD-WAN',
+      'Cisco ACI',
       'AWS Account',
       'Azure Subscription',
       'GCP Project',

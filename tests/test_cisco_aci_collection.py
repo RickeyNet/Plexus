@@ -37,6 +37,8 @@ def reply(name, rows, total):
 class Apic:
     def __init__(self):
         self.data = sample_data()
+        self.username = "observer"
+        self.password = "invented value"
         self.calls = []
         self.overrides = {}
         self.token = ""
@@ -65,13 +67,13 @@ class Apic:
         if path == "/api/aaaLogin.json":
             name = "login"
             assert request.method == "POST" and not query and "cookie" not in request.headers
-            assert json.loads(request.content) == {"aaaUser": {"attributes": {"name": "observer", "pwd": "invented value"}}}
+            assert json.loads(request.content) == {"aaaUser": {"attributes": {"name": self.username, "pwd": self.password}}}
         else:
             assert self.token and request.headers["cookie"] == f"APIC-cookie={self.token}"
             if path == "/api/aaaLogout.json":
                 name = "logout"
                 assert request.method == "POST" and not query
-                assert json.loads(request.content) == {"aaaUser": {"attributes": {"name": "observer"}}}
+                assert json.loads(request.content) == {"aaaUser": {"attributes": {"name": self.username}}}
             elif path == "/api/aaaRefresh.json":
                 name = "refresh"
                 assert request.method == "GET" and not query and not request.content

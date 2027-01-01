@@ -34,7 +34,9 @@ function progressNote(type: TopologySourceType): string {
                     ? "BIG-IP reads devices, failover information, virtual servers and pools a page at a time."
                     : type === "cisco_sdwan"
                       ? "Manager reads the inventory, site connectivity, transports and BFD sessions in sequence."
-                      : "Large organizations take several minutes: Meraki limits the API to 10 requests per second.";
+                      : type === "cisco_aci"
+                        ? "APIC reads the fabric inventory, links and external connections one page at a time."
+                        : "Large organizations take several minutes: Meraki limits the API to 10 requests per second.";
   return `${cost} You can close this dialog; the map updates when collection finishes.`;
 }
 

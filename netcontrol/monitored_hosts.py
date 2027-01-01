@@ -38,6 +38,7 @@ from typing import Any
 import routes.database as db
 
 from netcontrol import monitoring_mode as modes, remote_pollers
+from netcontrol.integrations.provider_keys import FABRIC_PROVIDERS
 from netcontrol.telemetry import configure_logging, redact_value
 
 LOGGER = configure_logging("plexus.monitored_hosts")
@@ -334,7 +335,7 @@ async def backfill_source_links(org_ref: int | None = None) -> dict[str, int]:
     # Only an explicit import can establish a link to one of its UUIDs.
     entities = [
         e for e in await db.list_topology_entity_states(org_ref=org_ref, entity_type="device")
-        if not e.get("missing") and e.get("provider") != "cisco_sdwan"
+        if not e.get("missing") and e.get("provider") not in FABRIC_PROVIDERS
     ]
     unlinked = [h for h in await db.get_monitoring_mode_hosts() if not modes.has_source_link(h)]
     linked = 0

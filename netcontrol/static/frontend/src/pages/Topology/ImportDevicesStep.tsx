@@ -3,7 +3,7 @@ import { Link } from "react-router";
 
 import { useConfigBackupPolicies } from "@/api/configuration";
 import { useSnmpProfiles } from "@/api/inventory";
-import { useTopologySources } from "@/api/meraki";
+import { isFabricProvider, useTopologySources } from "@/api/meraki";
 import {
   type ImportableDevice,
   type ImportDevicesResult,
@@ -220,7 +220,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
   if (importable.error && !importable.data) return <QueryError what="the devices of this source" query={importable} />;
   if (!importable.data) return <LoadingState text="Reading the devices it found…" />;
   const data = importable.data;
-  const sourceOnly = data.provider === "bigip" || data.provider === "cisco_sdwan";
+  const sourceOnly = data.provider === "bigip" || isFabricProvider(data.provider);
 
   if (result) return <ImportOutcome result={result} onNavigate={onNavigate} />;
 

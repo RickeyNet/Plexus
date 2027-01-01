@@ -26,6 +26,7 @@ const ORG_DESCRIPTIONS: Record<CloudProvider, string> = {
   vsphere: 'A VMware vCenter or one ESXi host: its clusters, hosts, virtual machines, datastores and virtual switches',
   bigip: 'F5 BIG-IP appliances and peers, failover, virtual servers, pools, certificates and software versions',
   cisco_sdwan: 'Cisco Catalyst SD-WAN Manager (vManage): controllers, WAN edges, sites, transports and tunnels',
+  cisco_aci: 'Cisco ACI fabric: APIC controllers, leaf and spine switches, fabric links and external connections',
 };
 
 const CLOUD_DESCRIPTIONS: Record<CloudAccountProvider, string> = {

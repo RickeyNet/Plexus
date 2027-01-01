@@ -1,7 +1,4 @@
-"""Read APIC fabric identity first, then independent fabric and external connection families.
-
-Status: unwired - internal collection boundary until the source is qualified.
-"""
+"""Read APIC fabric identity first, then independent fabric and external connection families."""
 
 from __future__ import annotations
 

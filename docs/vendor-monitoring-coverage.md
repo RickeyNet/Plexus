@@ -11,9 +11,9 @@ Legend: **Yes** = implemented and tested. **Partial** = some entities or
 metrics only (the cell says which). **Manual** = works only with hand-entered
 or imported data. **No** = not implemented.
 
-**Cisco ACI is not yet available in Sources.** The internal collector reads
-controller and switch inventory, fabric links and external connections from
-APIC. No release has been qualified. Device states remain unknown, and
+[Cisco ACI](cisco-aci.md) in **Sources** reads controller and switch inventory,
+fabric links and external connections from APIC, on demand or on a schedule.
+Selected devices can be imported. No release has been qualified. Device states remain unknown, and
 reported APIC and ACI switch builds do not yet feed version history or
 advisory checks. There is no ACI availability, SLA or fault alert coverage.
 

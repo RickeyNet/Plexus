@@ -1,3 +1,4 @@
+import { isFabricProvider } from '@/api/meraki';
 import type {
   AppgateBuildOptions,
   BigIpBuildOptions,
@@ -103,7 +104,7 @@ function recordPayload(
   body.collect_interval_seconds = Math.max(0, Math.round(Number(values.collect_interval_minutes) || 0)) * 60;
   body.status_interval_seconds = statusInterval(text(values, 'status_interval_seconds'));
   const secret = text(values, 'secret');
-  if (secret.trim()) body.api_key = provider === 'bigip' || provider === 'cisco_sdwan' ? secret : secret.trim();
+  if (secret.trim()) body.api_key = provider === 'bigip' || isFabricProvider(provider ?? '') ? secret : secret.trim();
   return body;
 }
 
@@ -226,10 +227,12 @@ export const vsphereForm = {
   toPayload: (values: SourceFormValues) => recordPayload(values, 'vsphere', loginOptions(values)),
 };
 
-export const sdwanForm = {
-  ...certificateLogin,
-  toPayload: (values: SourceFormValues) => recordPayload(values, 'cisco_sdwan', loginOptions(values)),
-};
+export function fabricForm(provider: 'cisco_sdwan' | 'cisco_aci') {
+  return {
+    ...certificateLogin,
+    toPayload: (values: SourceFormValues) => recordPayload(values, provider, loginOptions(values)),
+  };
+}
 
 export const bigipForm = {
   ...certificateLogin,
@@ -292,6 +295,7 @@ export interface SourceDefaults {
   vsphere_default_options?: VsphereBuildOptions;
   bigip_default_options?: BigIpBuildOptions;
   cisco_sdwan_default_options?: CertificateLoginOptions;
+  cisco_aci_default_options?: CertificateLoginOptions;
 }
 
 /** The server's default build options for a provider, or the built-in fallback until they load. */
@@ -315,5 +319,7 @@ export function defaultOptionsFor(provider: CloudProvider, data: SourceDefaults 
       return data?.bigip_default_options ?? { username: '', ca_pem: '', login_provider: 'tmos' };
     case 'cisco_sdwan':
       return data?.cisco_sdwan_default_options ?? { username: '', ca_pem: '' };
+    case 'cisco_aci':
+      return data?.cisco_aci_default_options ?? { username: '', ca_pem: '' };
   }
 }

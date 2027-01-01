@@ -30,6 +30,7 @@ import {
   useTopologySources,
   useValidateMerakiOrg,
   isCloudAccountProvider,
+  isFabricProvider,
   isInventoryCollectionResult,
   ORG_PROVIDERS,
 } from "@/api/meraki";
@@ -71,7 +72,7 @@ import { defaultOptionsFor } from "./sourceForm";
 const ORG_SOURCE_TYPES = new Set<string>(ORG_PROVIDERS);
 
 /** Organization sources that sign in with a user and password rather than an API key. */
-const LOGIN_SOURCE_TYPES = new Set<string>(["fmc", "panorama", "appgate", "vsphere", "bigip", "cisco_sdwan"]);
+const LOGIN_SOURCE_TYPES = new Set<string>(["fmc", "panorama", "appgate", "vsphere", "bigip", "cisco_sdwan", "cisco_aci"]);
 
 function isOrgSource(source: TopologySource): boolean {
   return ORG_SOURCE_TYPES.has(source.type);
@@ -913,12 +914,12 @@ function SourceRow({
                 type="button"
                 className="btn btn-sm btn-secondary"
                 disabled={!org || (source.type === "bigip" && source.collecting) ||
-                  (source.type === "cisco_sdwan" && (source.collecting || source.demo))}
+                  (isFabricProvider(source.type) && (source.collecting || source.demo))}
                 onClick={() => org && onEdit(org)}
               >
                 Edit
               </button>
-              {(source.type === "bigip" || (canImport && source.type === "cisco_sdwan")) && source.id != null && source.snapshot_id != null && (
+              {(source.type === "bigip" || (canImport && isFabricProvider(source.type))) && source.id != null && source.snapshot_id != null && (
                 <>
                   <button type="button" className="btn btn-sm btn-secondary" onClick={() => setImporting(true)}>
                     Import Devices

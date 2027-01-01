@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import json
-from typing import Any
-
-from netcontrol.integrations.http_common import clean_ca_pem
+from netcontrol.integrations import fabric_source
+from netcontrol.integrations.fabric_source import (
+    DEFAULT_OPTIONS as DEFAULT_OPTIONS,
+    bound_options as bound_options,
+    sanitize_options as sanitize_options,
+)
 
 from .client import BUCKETS, CiscoSdwanApiError
 
 PROVIDER = "cisco_sdwan"
-DEFAULT_OPTIONS = {"username": "", "ca_pem": ""}
 _PERMISSIONS = {
     "controllers": "Device Inventory: Controller read",
     "edges": "Device Inventory: Edge read",
@@ -48,30 +49,12 @@ def failure(exc: CiscoSdwanApiError) -> tuple[str, str]:
     return _MESSAGES.get(exc.kind, ("request", ""))[0], read_message(exc.read, exc.kind)
 
 
-def sanitize_options(raw: object) -> dict[str, Any]:
-    values = raw if isinstance(raw, dict) else {}
-    return {"username": str(values.get("username") or "").strip(), "ca_pem": clean_ca_pem(values.get("ca_pem"))}
-
-
 def binding(options: dict) -> dict | None:
     """Only a successful server-side check can set or change a binding."""
-    from routes.crypto import decrypt
-
-    if "_binding" not in options:
-        return None
     try:
-        saved = json.loads(decrypt(options["_binding"]))
-        if isinstance(saved, dict) and saved.get("address") and saved.get("server") and saved.get("managers"):
-            return saved
-    except (RuntimeError, ValueError, TypeError):
-        pass
-    raise CiscoSdwanApiError("Invalid saved Manager identity", "binding")
-
-
-def bound_options(options: dict, confirmed: dict) -> dict:
-    from routes.crypto import encrypt
-
-    return {**sanitize_options(options), "_binding": encrypt(json.dumps(confirmed))}
+        return fabric_source.binding(options, "server", "managers")
+    except ValueError:
+        raise CiscoSdwanApiError("Invalid saved Manager identity", "binding") from None
 
 
 def require_inventory(result: dict) -> None:

@@ -27,6 +27,11 @@ const providers = [
     base_url: 'https://manager.example.com', options: { username: 'reader', ca_pem: '' },
     login: 'Check the local Manager account and password.', rights: 'Check Controller read permission.',
   },
+  {
+    provider: 'cisco_aci', label: 'Cisco ACI', prefix: 'aci', devices: '2 ACI devices',
+    base_url: 'https://apic.example.com', options: { username: 'reader', ca_pem: '' },
+    login: 'APIC rejected the user name or password.', rights: 'APIC denied permission to read fabricNode.',
+  },
 ];
 let source: (typeof providers)[number];
 const org = {
@@ -51,6 +56,7 @@ let failure: { reason: string; message: string } | null;
 let saved: boolean;
 let demo: boolean;
 let changedAccess: boolean;
+let scheduled: 'completed' | 'failed' | 'conflict' | null;
 let chassisId: string;
 
 function reply(route: string) {
@@ -58,7 +64,9 @@ function reply(route: string) {
   const record = { ...org, provider, base_url, options, org_id: chassisId, has_api_key: !demo };
   switch (route) {
     case 'GET /api/auth/status': return { role: 'admin', authenticated: true };
-    case 'GET /api/topology/sources': return { sources: saved ? [{ ...row, type: provider, demo, can_collect: !demo }] : [] };
+    case 'GET /api/topology/sources': return { sources: saved ? [{
+      ...row, type: provider, demo, can_collect: !demo, status: scheduled ? 'never' : row.status,
+    }] : [] };
     case 'GET /api/sources': return { orgs: saved ? [record] : [] };
     case 'GET /api/sources/schedule': return { config: { enabled: true, interval_seconds: 3600 } };
     case 'GET /api/sources/snapshots': return { snapshots: [] };
@@ -71,16 +79,20 @@ function reply(route: string) {
       return { ok: true };
     case 'POST /api/sources/7/validate':
       return { ok: !failure, organizations: [], message: 'Read access confirmed', ...failure };
-    case 'POST /api/sources/7/build': return { job_id: 'first' };
+    case 'POST /api/sources/7/build': return { job_id: scheduled ? 'scheduled' : 'first' };
+    case 'GET /api/sources/builds/scheduled':
+      return scheduled === 'failed'
+        ? { status: 'failed', error: 'The Cisco ACI source changed. Reopen it and try again.' }
+        : { status: 'completed', result: { summary: { devices: 2 }, warning_count: 0, snapshot_id: 42 } };
     case 'GET /api/sources/builds/first':
       return { status: 'completed', result: { summary: { devices: 2 }, warning_count: 0, snapshot_id: 42 } };
     case 'GET /api/sources/7/importable-devices':
       if (changedAccess) return {
-        provider, devices: [], snapshot_id: null, reason: 'Manager access changed. Choose Collect Now before importing devices.',
+        provider, devices: [], snapshot_id: null, reason: 'Access changed. Choose Collect Now before importing devices.',
       };
       return {
         devices: [
-          device,
+          provider === 'cisco_aci' ? { ...device, key: 'topology/pod-1/node-101' } : device,
           { ...device, key: 'd:west', name: 'west.example.com', ip: '192.0.2.12', existing: { host_id: 8 } },
           ...(provider === 'cisco_sdwan' ? [{
             ...device, key: 'd:north', name: 'north.example.com', ip: '192.0.2.13',
@@ -107,6 +119,7 @@ beforeEach(() => {
   saved = false;
   demo = false;
   changedAccess = false;
+  scheduled = null;
   chassisId = '';
   failure = null;
   requests = [];
@@ -116,8 +129,12 @@ beforeEach(() => {
     const route = `${init.method} ${url}`;
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     requests.push({ route, body });
+    if (route === 'POST /api/sources/7/build' && scheduled === 'conflict') {
+      return new Response(JSON.stringify({ detail: 'A topology build is already running for this organization' }),
+        { status: 409, headers: { 'content-type': 'application/json' } });
+    }
     if (route === 'PUT /api/sources/7' && typeof body.org_id === 'string') chassisId = body.org_id;
-    if (route === 'PUT /api/sources/7' && source.provider === 'cisco_sdwan' && body.api_key) changedAccess = true;
+    if (route === 'PUT /api/sources/7' && source.provider !== 'bigip' && body.api_key) changedAccess = true;
     return new Response(JSON.stringify(reply(route)), { headers: { 'content-type': 'application/json' } });
   });
   host = document.createElement('div');
@@ -213,7 +230,7 @@ describe.each(providers)('$label in Map Sources', (config) => {
     await click('Import 1 device');
     await until(() => !!host.textContent?.includes('Import finished'));
     expect(sent('POST /api/sources/7/import-devices')?.body).toEqual({
-      device_keys: ['d:east'], new_group_name: org.name,
+      device_keys: [config.provider === 'cisco_aci' ? 'topology/pod-1/node-101' : 'd:east'], new_group_name: org.name,
     });
   });
 
@@ -246,9 +263,34 @@ describe.each(providers)('$label in Map Sources', (config) => {
     expect(sent('POST /api/sources/7/import-devices')).toBeUndefined();
   });
 
-  if (config.provider === 'cisco_sdwan') it('drops the old picker after a login edit and asks for a fresh collection', async () => {
+  if (config.provider === 'cisco_aci') it.each(['completed', 'failed', 'conflict'] as const)(
+    'settles setup when the scheduler overlaps the first login (%s)', async (outcome) => {
+      scheduled = outcome;
+      await add();
+      if (outcome !== 'completed') {
+        await until(() => !!button('Retry'));
+        expect(host.textContent).toContain('The first collection failed');
+        expect(sent('GET /api/sources/7/importable-devices')).toBeUndefined();
+        scheduled = null;
+        await click('Retry');
+      }
+      await until(() => !!button('Import 1 device'));
+      if (outcome !== 'conflict') expect(sent('GET /api/sources/builds/scheduled')).toBeDefined();
+      expect(sent('POST /api/sources/7/import-devices')).toBeUndefined();
+    },
+  );
+
+  if (config.provider !== 'bigip') it('drops the old picker after a login edit and asks for a fresh collection', async () => {
     saved = true;
     const key = ['meraki', 'importable-devices', org.id];
+    const summary = ['topology-availability-summary', null, null, null, 7];
+    const detail = ['topology-entity-detail', config.provider, org.id, 'device', 'topology/pod-1/node-101', 7];
+    const other = ['topology-availability-summary', config.provider, 8, null, 7];
+    if (config.provider === 'cisco_aci') {
+      client.setQueryData(summary, { entities: [device] });
+      client.setQueryData(detail, device);
+      client.setQueryData(other, { entities: [] });
+    }
     client.setQueryData(key, reply('GET /api/sources/7/importable-devices'));
     await open();
     await click('Edit');
@@ -256,6 +298,11 @@ describe.each(providers)('$label in Map Sources', (config) => {
     await click('Save');
     await until(() => !button('Save'));
     expect(client.getQueryData(key)).toBeUndefined();
+    if (config.provider === 'cisco_aci') {
+      expect(client.getQueryData(summary)).toBeUndefined();
+      expect(client.getQueryData(detail)).toBeUndefined();
+      expect(client.getQueryData(other)).toEqual({ entities: [] });
+    }
     await click('Import Devices');
     await until(() => !!host.textContent?.includes('Choose Collect Now before importing devices'));
     expect(host.textContent).not.toContain(device.name);

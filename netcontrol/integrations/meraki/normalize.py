@@ -37,6 +37,7 @@ from netcontrol.integrations.meraki import eox as meraki_eox, firmware as meraki
 from netcontrol.integrations.meraki.dhcp_subnets import snapshot_pools as dhcp_snapshot_pools
 from netcontrol.integrations.meraki.forwarding import appliance_block, canonical, peer_block, share, switch_block
 from netcontrol.integrations.meraki.wireless import access_points as wireless_access_points
+from netcontrol.integrations.provider_keys import FABRIC_PROVIDERS
 from netcontrol.monitoring_mode import source_key
 
 SCHEMA_VERSION = 1
@@ -351,7 +352,7 @@ class InventoryIndex:
         host, _ = self.match_key(serial=serial, ips=ips, name=name, instance_id=instance_id)
         # A fabric-local address can block a duplicate inventory insert
         # (match_key), but cannot establish identity for another source.
-        return None if host and host.get("source_provider") == "cisco_sdwan" else host
+        return None if host and host.get("source_provider") in FABRIC_PROVIDERS else host
 
 
 # The address pools of an appliance's Client VPN (IPsec) and AnyConnect VPN,

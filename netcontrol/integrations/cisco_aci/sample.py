@@ -1,5 +1,8 @@
 """Invented attributes from a single-pod APIC inventory, for offline collection."""
 
+from .model import FIELDS, project
+from .source import verify_identity
+
 APIC_URL = "https://apic.example.com"
 POD = "topology/pod-1"
 CONTROLLER = POD + "/node-1"
@@ -9,6 +12,20 @@ PATH = POD + "/paths-101/pathep-[eth1/5]"
 PAIR = POD + "/protpaths-101-102/pathep-[outside]"
 ROUTED = "uni/tn-Sample/out-Transit"
 BRIDGED = "uni/tn-Sample/l2out-Exchange"
+
+
+def build_sample_raw() -> dict:
+    """Apply the same field projection and fabric identity checks as a live read."""
+    data = sample_data()
+    raw = {name: [project(name, {name: {"attributes": row}}, "") for row in data[name]] for name in FIELDS}
+    return {
+        **raw, "binding": verify_identity(APIC_URL, raw["fabricNode"], raw["infraCont"], None),
+        "complete": True, "stopped": False, "errors": [], "stats": {},
+        "parts": {
+            name: {"complete": True, "reason": "complete" if rows else "empty", "items": len(rows)}
+            for name, rows in raw.items()
+        },
+    }
 
 
 def sample_data() -> dict[str, list[dict]]:
