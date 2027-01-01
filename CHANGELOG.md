@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: When you [cancel an Ansible job](docs/jobs.md), Plexus now waits until Ansible exits before deleting the playbook and inventory it was using.
 - Fixed: If the [job log](docs/jobs.md) stops accepting Ansible output, Plexus asks Ansible to stop the playbook. Cancelling the job while it is still running now leaves it **Cancelled** instead of **Failed**.
 - Fixed: When an [Ansible collection](docs/jobs.md#ansible-collections-in-the-image) contains a broken symbolic link, the image build now names the affected path instead of stopping with a Python traceback.
 - Jobs: [Ansible tasks](docs/jobs.md#ansible-collections-in-the-image) can now run commands and change the configuration on Aruba AOS-CX switches over SSH. The image includes the collection, so jobs need no download.

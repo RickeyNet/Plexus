@@ -363,6 +363,36 @@ class _EventStream:
             _LOGGER.warning("Ansible log delivery failed during a cancelled run", exc_info=True)
 
 
+def _run_in_private_dir(
+    stream: _EventStream, playbook_content: str, inventory: dict, extra_vars: dict | None, dry_run: bool
+) -> tuple[str, list[dict]]:
+    """Keep the run files alive until Ansible exits, even if the task awaiting
+    this thread has already been cancelled."""
+    tmpdir = new_run_dir()
+    try:
+        inventory_path = _write_run_files(tmpdir, playbook_content, inventory)
+        # Cancellation may have arrived while preparing the files.
+        if stream.stopped.is_set():
+            raise asyncio.CancelledError
+        runner = ansible_runner.run(
+            private_data_dir=tmpdir,
+            playbook="playbook.yml",
+            inventory=inventory_path,
+            extravars=extra_vars or {},
+            cmdline="--check --diff" if dry_run else None,
+            quiet=True,
+            event_handler=stream.handler,
+            cancel_callback=stream.stopped.is_set,
+        )
+        # runner.events reads one JSON file per event, before cleanup.
+        return runner.status, [] if stream.stopped.is_set() else list(runner.events)
+    finally:
+        try:
+            remove_run_dir(tmpdir)
+        except Exception as exc:
+            _LOGGER.debug("Failed to clean up temp directory %s: %s", tmpdir, exc)
+
+
 async def execute_ansible_playbook(
     playbook_content: str,
     hosts: list[dict],
@@ -388,18 +418,8 @@ async def execute_ansible_playbook(
     Returns:
         PlaybookResult with host counts
     """
-    # Directory sweep, file writes, the artifact read and the removal all
-    # touch disk, so they run in a thread: the event loop is shared with
-    # every poller and request.
-    tmpdir = await asyncio.to_thread(new_run_dir)
     try:
         inventory = build_inventory(hosts, credentials, group_name)
-        inventory_path = await asyncio.to_thread(_write_run_files, tmpdir, playbook_content, inventory)
-
-        # Build cmdline args
-        cmdline = ""
-        if dry_run:
-            cmdline = "--check --diff"
 
         # Emit start event
         if event_callback:
@@ -422,17 +442,8 @@ async def execute_ansible_playbook(
         stream = _EventStream(event_callback)
         cancelled = False
         try:
-            runner = await run_long_blocking(
-                "ansible",
-                ansible_runner.run,
-                private_data_dir=tmpdir,
-                playbook="playbook.yml",
-                inventory=inventory_path,
-                extravars=extra_vars or {},
-                cmdline=cmdline or None,
-                quiet=True,
-                event_handler=stream.handler,
-                cancel_callback=stream.stopped.is_set,
+            runner_status, artifact_events = await run_long_blocking(
+                "ansible", _run_in_private_dir, stream, playbook_content, inventory, extra_vars, dry_run
             )
         except asyncio.CancelledError:
             cancelled = True
@@ -444,9 +455,6 @@ async def execute_ansible_playbook(
 
         # The run's artifacts hold every event too. Deliver any that did not
         # come through the stream, so none is lost and none is shown twice.
-        # runner.events reads one JSON file per event; a large run has
-        # thousands.
-        artifact_events = await asyncio.to_thread(lambda: list(runner.events))
         for ev in artifact_events:
             if ev.get("uuid") not in stream.seen:
                 await stream.deliver(ev)
@@ -457,7 +465,7 @@ async def execute_ansible_playbook(
         ok, failed, skipped = _extract_stats(all_events)
 
         # Emit summary
-        status = "failed" if runner.status == "failed" or failed > 0 else "success"
+        status = "failed" if runner_status == "failed" or failed > 0 else "success"
         if event_callback:
             await event_callback(
                 LogEvent(
@@ -469,7 +477,7 @@ async def execute_ansible_playbook(
             await event_callback(
                 LogEvent(
                     level=summary_level,
-                    message=f"Playbook finished: {runner.status} (ok={ok} failed={failed} skipped={skipped})",
+                    message=f"Playbook finished: {runner_status} (ok={ok} failed={failed} skipped={skipped})",
                 )
             )
 
@@ -492,10 +500,3 @@ async def execute_ansible_playbook(
                 )
             )
         return PlaybookResult(status="failed", hosts_ok=0, hosts_failed=len(hosts), hosts_skipped=0)
-
-    finally:
-        # Clean up temp directory
-        try:
-            await asyncio.to_thread(remove_run_dir, tmpdir)
-        except Exception as exc:
-            _LOGGER.debug("Failed to clean up temp directory %s: %s", tmpdir, exc)
