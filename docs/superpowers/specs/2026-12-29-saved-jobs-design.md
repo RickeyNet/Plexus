@@ -28,9 +28,9 @@ Built differently from the text below:
   from the job. It does not open the whole form filled from the job.
 - **Launch** on a row opens the dialog for a saved job in commit mode too;
   the dialog's **Run and commit** asks for the confirmation.
-- The access group list is admin only (`/api/admin/access-groups`), so only
-  an admin picks the groups a saved job is shared with. Another owner keeps
-  the groups already on it, or changes to private or everyone.
+- With `jobs.write`, owners can pick access groups by name when saving or
+  editing. `GET /api/saved-jobs/sharing-groups` returns just ids and names.
+  The full list at `/api/admin/access-groups` stays admin only.
 - The page has no control for an admin to give a saved job a new owner
   (`owner_id` in `PUT`); that stays API only.
 - **Copy** on a row: the form filled from a saved job, saved as a new,

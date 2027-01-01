@@ -52,7 +52,7 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
   },
   saved: {
     title: 'Launch a Job Again in One Step',
-    text: 'A saved job keeps a whole launch under a name: the task, the targets, the instructions, the inputs, the priority and the mode. Launch it again in one step, or share it with others. It holds no credential: whoever launches it uses one of their own.',
+    text: 'A saved job keeps a whole launch under a name. With Jobs Modify, you can share your saved jobs with access groups or everyone who can see jobs. Use Edit to change or remove sharing. Each person launches with their own credential and permissions.',
     guide: 'Running-Jobs#saved-jobs',
   },
   schedules: {

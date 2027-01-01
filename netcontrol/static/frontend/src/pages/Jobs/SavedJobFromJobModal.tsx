@@ -3,8 +3,7 @@ import { useId, useState } from 'react';
 import { useAuthStatus } from '@/api/auth';
 import { CustomDataError } from '@/api/customData';
 import { usePlaybooks, type Job, type RemotePlan } from '@/api/jobs';
-import { useCreateSavedJob, type SavedJobPrompt, type SavedJobVisibility } from '@/api/savedJobs';
-import { useAccessGroups } from '@/api/settings';
+import { useCreateSavedJob, type SavedJobPrompt } from '@/api/savedJobs';
 import { Callout } from '@/components/Callout';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
@@ -15,7 +14,7 @@ import { AnsibleEnvironmentField } from './AnsibleEnvironmentField';
 import { jobTargetLabel } from './helpers';
 import { formatJobInputs } from './jobInputs';
 import { SavedJobPromptField, SavedJobSharingField } from './SavedJobFields';
-import { NO_PROMPT, SAVED_JOB_DESCRIPTION_MAX, SAVED_JOB_NAME_MAX, savedJobNameError } from './savedJobs';
+import { NO_PROMPT, SAVED_JOB_DESCRIPTION_MAX, SAVED_JOB_NAME_MAX, savedJobNameError, useSavedJobSharing } from './savedJobs';
 
 interface Props {
   job: Job;
@@ -35,16 +34,14 @@ export function SavedJobFromJobModal({ job, onClose, onSaved }: Props) {
   const auth = useAuthStatus();
   const isAdmin = auth.data?.role === 'admin';
   const playbooksQuery = usePlaybooks();
-  const accessGroupsQ = useAccessGroups(isAdmin);
   const createMut = useCreateSavedJob();
 
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [environmentId, setEnvironmentId] = useState(job.ansible_environment_id ?? null);
   const [prompt, setPrompt] = useState<SavedJobPrompt>(NO_PROMPT);
-  const [visibility, setVisibility] = useState<SavedJobVisibility>('private');
-  const [accessGroupIds, setAccessGroupIds] = useState<Set<number>>(new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const sharing = useSavedJobSharing(null, () => setErrors((p) => ({ ...p, access_group_ids: '' })));
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const playbook = playbooksQuery.data?.find((p) => p.id === job.playbook_id);
@@ -57,7 +54,7 @@ export function SavedJobFromJobModal({ job, onClose, onSaved }: Props) {
     const found: Record<string, string> = {};
     const nameErr = savedJobNameError(name);
     if (nameErr) found.name = nameErr;
-    if (visibility === 'groups' && accessGroupIds.size === 0) found.access_group_ids = 'Tick at least one access group';
+    if (sharing.error) found.access_group_ids = sharing.error;
     setErrors(found);
     if (Object.keys(found).length > 0) return;
     const saved = name.trim();
@@ -70,8 +67,7 @@ export function SavedJobFromJobModal({ job, onClose, onSaved }: Props) {
         // The job's own mode; the launcher can always pick the other one.
         commit: !job.dry_run,
         prompt,
-        visibility,
-        access_group_ids: visibility === 'groups' ? Array.from(accessGroupIds) : [],
+        ...sharing.payload,
       },
       {
         onSuccess: () => { onClose(); onSaved(saved); },
@@ -158,11 +154,8 @@ export function SavedJobFromJobModal({ job, onClose, onSaved }: Props) {
 
         <SavedJobSharingField
           id={formId}
-          visibility={visibility}
-          onVisibility={setVisibility}
-          accessGroupIds={accessGroupIds}
-          onAccessGroupIds={(next) => { setAccessGroupIds(next); setErrors((p) => ({ ...p, access_group_ids: '' })); }}
-          accessGroups={isAdmin ? accessGroupsQ.data ?? [] : undefined}
+          {...sharing.field}
+          accessGroups="saved-job"
           error={errors.access_group_ids}
         />
       </ModalForm>

@@ -12,9 +12,7 @@ import {
   type SavedJobDetail,
   type SavedJobFields,
   type SavedJobPrompt,
-  type SavedJobVisibility,
 } from '@/api/savedJobs';
-import { useAccessGroups } from '@/api/settings';
 import { Callout } from '@/components/Callout';
 import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
@@ -40,6 +38,7 @@ import {
   targetsError,
   targetsPayload,
   targetsStateOf,
+  useSavedJobSharing,
   type TargetsState,
 } from './savedJobs';
 
@@ -83,7 +82,7 @@ export function SavedJobFormModal({ mode, savedJobId, onClose }: Props) {
 
 function SavedJobForm({
   mode,
-  source,
+  source: initialSource,
   onClose,
   onReload,
 }: {
@@ -93,14 +92,14 @@ function SavedJobForm({
   onReload: () => void;
 }) {
   const formId = useId();
+  // A background refresh must not pair this draft's sharing with a newer version.
+  const [source] = useState(initialSource);
   const auth = useAuthStatus();
   const isAdmin = auth.data?.role === 'admin';
   const playbooksQuery = usePlaybooks();
   const groupsQuery = useInventoryGroupsFull(true);
   const dynamicGroupsQ = useDynamicGroups(true);
   const tplQuery = useTemplates();
-  // The access group list is admin only.
-  const accessGroupsQ = useAccessGroups(isAdmin);
   const createMut = useCreateSavedJob();
   const updateMut = useUpdateSavedJob();
   const saving = createMut.isPending || updateMut.isPending;
@@ -118,14 +117,10 @@ function SavedJobForm({
     source ? inputValuesOf(source.input_schema, source.parameters) : {},
   );
   const [prompt, setPrompt] = useState<SavedJobPrompt>(() => (source ? promptOf(source) : NO_PROMPT));
-  // A copy is the copier's own and starts private.
-  const [visibility, setVisibility] = useState<SavedJobVisibility>(mode === 'edit' && source ? source.visibility : 'private');
-  const [accessGroupIds, setAccessGroupIds] = useState<Set<number>>(
-    () => new Set(mode === 'edit' ? source?.access_group_ids ?? [] : []),
-  );
   const [credentialId, setCredentialId] = useState('');
   const [inputErrors, setInputErrors] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const sharing = useSavedJobSharing(mode === 'edit' ? source : null, () => clearError('access_group_ids'));
   const [saveError, setSaveError] = useState<string | null>(null);
   // Someone else saved it since this form was opened.
   const [stale, setStale] = useState(false);
@@ -195,7 +190,7 @@ function SavedJobForm({
     if (!playbookId) found.playbook_id = 'Select a task';
     const tgtErr = targetsError(targets);
     if (tgtErr) found.targets = tgtErr;
-    if (visibility === 'groups' && isAdmin && accessGroupIds.size === 0) found.access_group_ids = 'Tick at least one access group';
+    if (sharing.error) found.access_group_ids = sharing.error;
     const inErrs = validateInputs(inputSchema, inputValues);
     setErrors(found);
     setInputErrors(inErrs);
@@ -218,8 +213,7 @@ function SavedJobForm({
         template: prompt.template && !isAnsible,
         inputs: prompt.inputs.filter((n) => known.has(n)),
       },
-      visibility,
-      access_group_ids: visibility === 'groups' ? Array.from(accessGroupIds) : [],
+      ...sharing.payload,
     };
     const handlers = {
       onSuccess: () => onClose(),
@@ -439,11 +433,8 @@ function SavedJobForm({
 
         <SavedJobSharingField
           id={formId}
-          visibility={visibility}
-          onVisibility={(next) => { setVisibility(next); clearError('access_group_ids'); }}
-          accessGroupIds={accessGroupIds}
-          onAccessGroupIds={(next) => { setAccessGroupIds(next); clearError('access_group_ids'); }}
-          accessGroups={isAdmin ? accessGroupsQ.data ?? [] : undefined}
+          {...sharing.field}
+          accessGroups="saved-job"
           error={errors.access_group_ids}
         />
 

@@ -449,11 +449,17 @@ job starts.
 | **Mode** | **Dry run** (default) or **Commit**: the mode it is saved with. A task with no dry-run mode is always **Commit**. |
 | **Run from** | Save a [destination choice](#where-each-device-runs). Existing saved jobs keep **Central**. Choose Central for schedules and chat, which cannot confirm a list of sites. |
 | **Ask at launch** | The fields that are asked for at every launch: **Targets**, **Instructions**, **Priority**, and each task input by itself. Nothing is ticked at first. |
-| **Shared with** | **Nobody: only you and admins**, **Members of access groups** or **Everyone who can see jobs**. Only an admin can choose the access groups; another owner keeps the groups an admin chose, or changes to one of the other two. |
+| **Shared with** | **Nobody: only you and admins**, **Members of access groups** or **Everyone who can see jobs**. For group sharing, tick one or more access groups by name. You can choose groups you don't belong to. |
 | **Credential** | Only when you create or copy: one of your credentials, remembered for your own launches. **Default credential** remembers none. |
 
 Saving runs the launch checks that need no credential for you, so you cannot
 save a job you could not launch yourself. **Depends On** is not saved.
+
+To change who can use your saved job, select **Edit** and change the ticks
+under **Shared with**. Choose **Nobody: only you and admins** to stop sharing.
+Select **Save Changes**. Anyone who loses access can no longer launch the
+saved job from Jobs or chat. If the job has a [chat preset](chatops.md#job-presets),
+an admin must approve the new version for chat.
 
 If a host you chose disappears from inventory, Plexus stops the save or
 launch. Use **Clear** in **Hosts** and select the hosts you want, even if
@@ -1165,8 +1171,7 @@ days** or **Last 30 days**.
 | Create a schedule | `jobs` Modify (`jobs.write`), a credential of your own, and everything a launch of that saved job needs |
 | Edit, resume or run a schedule now | `jobs` Modify (`jobs.write`), and being the person who made it |
 | Pause or delete a schedule | `jobs` Modify (`jobs.write`), and being the person who made it, or an admin |
-| Edit, share or delete a saved job | `jobs` Modify (`jobs.write`), and being its owner, or an admin |
-| Choose the access groups a saved job is shared with | Admin |
+| Edit, share (including choosing access groups) or delete a saved job | `jobs` Modify (`jobs.write`), and being its owner, or an admin |
 | Launch, retry or run live an Ansible task | Admin (a queued Ansible job whose launcher is not an admin fails when it starts) |
 | Set a task's run and commit permissions, and whether it requires approval | Admin |
 | Approve or deny jobs (not your own) | `jobs.approve` (admins always); `jobs.write` is not needed |
@@ -1210,6 +1215,7 @@ WS     /ws/jobs/{id}
 
 ```
 GET    /api/saved-jobs
+GET    /api/saved-jobs/sharing-groups     (jobs.write; access group ids and names)
 GET    /api/saved-jobs/{id}
 POST   /api/saved-jobs                    (fields of a launch, or from_job_id)
 PUT    /api/saved-jobs/{id}               (owner or admin; sends version)

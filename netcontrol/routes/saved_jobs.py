@@ -1,8 +1,9 @@
 """Saved jobs: a job launch kept under a name and launched again in one step.
 
-Endpoints (feature ``jobs``; ``GET`` needs ``jobs``, the rest ``jobs.write``):
+Endpoints (feature ``jobs``; sharing choices and writes also need ``jobs.write``):
 
     GET    /api/saved-jobs                  the saved jobs the caller may see
+    GET    /api/saved-jobs/sharing-groups   access group ids and names for sharing
     GET    /api/saved-jobs/{id}             one, with its task's input schema
     POST   /api/saved-jobs                  create (from fields, or a copy of a job)
     PUT    /api/saved-jobs/{id}             edit (owner or admin)
@@ -39,7 +40,7 @@ import netcontrol.routes.state as state
 from netcontrol import job_inputs, remote_jobs
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.db_errors import REFERENCE, client_error_for
-from netcontrol.object_scope import ObjectScope, request_scope, scoped
+from netcontrol.object_scope import ObjectScope, request_scope, scope_exempt, scoped
 from netcontrol.routes.jobs import (
     JobLaunch,
     _require_job,
@@ -56,6 +57,7 @@ from netcontrol.routes.shared import (
     _get_session,
     caller_is_admin,
     credential_session,
+    require_any_feature,
     require_credential_access,
     require_owner_or_admin,
 )
@@ -421,9 +423,9 @@ async def _checked_fields(request: Request, body: _SavedJobFields) -> dict:
     access_group_ids: list[int] = []
     if body.visibility == "groups":
         access_group_ids = sorted(set(body.access_group_ids))
-        for group_id in access_group_ids:
-            if not await db.get_access_group(group_id):
-                raise _field_error("access_group_ids", f"Access group {group_id} does not exist.")
+        unknown = await job_inputs.unknown_access_groups(access_group_ids)
+        if unknown:
+            raise _field_error("access_group_ids", f"Access group {unknown[0]} does not exist.")
 
     target_name = ""
     inventory_group_id = None
@@ -540,6 +542,14 @@ async def list_saved_jobs(request: Request):
     )
     await db.relink_saved_job_playbooks(rows)
     return await _describe(rows, caller)
+
+
+@router.get("/sharing-groups")
+@scope_exempt("access group names for saved job editors; no inventory data")
+async def saved_job_sharing_groups(request: Request):
+    """Any existing access group can receive a share, as in _checked_fields."""
+    await require_any_feature(request, "jobs.write")
+    return await db.get_access_group_names()
 
 
 @router.get("/{saved_job_id}")

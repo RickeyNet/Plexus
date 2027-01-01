@@ -61,6 +61,7 @@ __all__ = [
     "USERNAME_OWNER_COLUMNS",
     "get_user_group_ids",
     "set_user_groups",
+    "get_access_group_names",
     "get_all_access_groups",
     "get_access_group",
     "create_access_group",
@@ -619,6 +620,16 @@ def _access_group_write_error(e: Exception) -> ValueError | None:
     if _is_foreign_key_violation(e):
         return ValueError("One or more selected inventory groups do not exist")
     return None
+
+
+async def get_access_group_names() -> list[dict]:
+    """Sharing choices without membership, permission or inventory details."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT id, name FROM access_groups ORDER BY name")
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
 
 
 async def get_all_access_groups() -> list[dict]:

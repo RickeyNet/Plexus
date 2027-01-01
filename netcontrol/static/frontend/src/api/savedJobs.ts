@@ -1,10 +1,12 @@
 /**
  * Saved jobs API: a job launch kept under a name and launched again in one
- * step (`/api/saved-jobs`, feature `jobs`; `jobs.write` for everything but
- * reading). A saved job holds no credential: every launch uses one of the
+ * step (`/api/saved-jobs`, feature `jobs`; `jobs.write` for sharing choices
+ * and writes). A saved job holds no credential: every launch uses one of the
  * launcher's own.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import type { AccessGroupName } from '@/lib/accessGroups';
 
 import { detailRequest } from './customData';
 import type { JobInputField, JobLaunchResult, RemotePlan, RunFrom } from './jobs';
@@ -134,8 +136,19 @@ export interface SavedJobLaunchResult extends JobLaunchResult {
 
 const KEYS = {
   all: ['saved-jobs'] as const,
+  sharingGroups: ['saved-jobs', 'sharing-groups'] as const,
   detail: (id: number | null) => ['saved-jobs', id] as const,
 };
+
+/** Only the ids and names a Jobs editor can choose when sharing a saved job. */
+export function useSavedJobSharingGroups() {
+  return useQuery({
+    queryKey: KEYS.sharingGroups,
+    queryFn: ({ signal }) => detailRequest<AccessGroupName[]>('/saved-jobs/sharing-groups', { signal }),
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
 
 /** The saved jobs the signed-in user may see and use. */
 export function useSavedJobs(enabled = true) {

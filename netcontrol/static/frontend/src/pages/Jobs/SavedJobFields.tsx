@@ -1,9 +1,11 @@
 import type { DynamicGroup } from '@/api/dynamicGroups';
 import type { InventoryGroupFull } from '@/api/inventory';
 import type { JobInputField } from '@/api/jobs';
-import type { SavedJobPrompt, SavedJobVisibility } from '@/api/savedJobs';
-import type { AccessGroup } from '@/api/settings';
+import { useSavedJobSharingGroups, type SavedJobPrompt, type SavedJobVisibility } from '@/api/savedJobs';
+import { AccessGroupChecks } from '@/components/AccessGroupChecks';
 import { FieldError } from '@/components/FieldError';
+import { QueryError } from '@/components/QueryError';
+import type { AccessGroupName } from '@/lib/accessGroups';
 
 import { HostTargetPicker } from './HostTargetPicker';
 import type { TargetMode, TargetsState } from './savedJobs';
@@ -126,11 +128,21 @@ export function SavedJobTargetsField({
   );
 }
 
-/**
- * Who else may see and launch the saved job. The access group list is for
- * admins only (`accessGroups` undefined for everyone else): another owner
- * keeps the groups an admin chose, or changes to Private or Everyone.
- */
+/** Fetch choices only when a saved job editor selects group sharing. */
+function SavedJobGroupChecks({ value, onChange }: { value: number[]; onChange: (ids: number[]) => void }) {
+  const groups = useSavedJobSharingGroups();
+  if (groups.isError && !groups.data) return <QueryError what="access groups" query={groups} />;
+  if (!groups.data) return <div className="text-muted">Loading access groups…</div>;
+  return (
+    <>
+      {groups.data.length === 0 && <div className="text-muted">There are no access groups yet.</div>}
+      <AccessGroupChecks value={value} onChange={onChange} accessGroups={groups.data} showMissing />
+    </>
+  );
+}
+
+/** Saved jobs load their own sharing choices. The workflow editor supplies
+ * its list directly, or undefined when the groups are read-only. */
 export function SavedJobSharingField({
   id,
   visibility,
@@ -145,10 +157,14 @@ export function SavedJobSharingField({
   onVisibility: (next: SavedJobVisibility) => void;
   accessGroupIds: ReadonlySet<number>;
   onAccessGroupIds: (next: Set<number>) => void;
-  accessGroups: AccessGroup[] | undefined;
+  accessGroups: 'saved-job' | AccessGroupName[] | undefined;
   error?: string | null;
 }) {
   const canPickGroups = accessGroups !== undefined;
+  const checks = {
+    value: Array.from(accessGroupIds),
+    onChange: (ids: number[]) => onAccessGroupIds(new Set(ids)),
+  };
   return (
     <div className="form-group">
       <label className="form-label" htmlFor={`${id}-visibility`}>Shared with</label>
@@ -167,23 +183,14 @@ export function SavedJobSharingField({
       </small>
       {visibility === 'groups' && canPickGroups && (
         <div role="group" aria-label="Access groups" style={{ marginTop: '0.5rem' }}>
-          {accessGroups.length === 0 && <div className="text-muted">There are no access groups yet.</div>}
-          {accessGroups.map((g) => (
-            <label key={g.id} style={{ display: 'flex', alignItems: 'center', padding: '0.15rem 0', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={accessGroupIds.has(g.id)}
-                onChange={(e) => {
-                  const next = new Set(accessGroupIds);
-                  if (e.target.checked) next.add(g.id);
-                  else next.delete(g.id);
-                  onAccessGroupIds(next);
-                }}
-                style={{ marginRight: '0.5rem' }}
-              />
-              {g.name}
-            </label>
-          ))}
+          {accessGroups === 'saved-job' ? (
+            <SavedJobGroupChecks {...checks} />
+          ) : (
+            <>
+              {accessGroups.length === 0 && <div className="text-muted">There are no access groups yet.</div>}
+              <AccessGroupChecks {...checks} accessGroups={accessGroups} />
+            </>
+          )}
         </div>
       )}
       {visibility === 'groups' && !canPickGroups && (

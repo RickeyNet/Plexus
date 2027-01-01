@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Jobs: Owners with **Jobs Modify** can now choose access groups when saving a past job, creating a [saved job](docs/jobs.md#saved-jobs) or editing who can use it. Before, only admins could choose groups in Jobs.
 - Fixed: [Saving a job](docs/jobs.md#saved-jobs) from its window now keeps **Low** priority instead of switching to **Normal** for launches from **Jobs** or chat.
 - Jobs: If a chosen host disappears, [Saved Jobs](docs/jobs.md#saved-jobs) asks you to update the selection before saving or launching. Before, Plexus could silently use only the remaining hosts.
 - Security: Typed [ChatOps confirmations](docs/chatops.md#job-presets) now match the original preset and saved job version. Before, a replacement preset or a name with different spacing could run a different job.
