@@ -294,6 +294,15 @@ leaves and spines with a unique fabric address are importable. The device
 key is its full fabric node name within that source. After a login change,
 collect again before importing. Imported devices use source monitoring.
 
+[ACI configuration history](cisco-aci.md#configuration-history) requires
+Topology and Config Backups read access with unrestricted inventory scope.
+`GET /api/sources/{org_ref}/config-versions` lists `versions` newest first.
+`GET /api/sources/{org_ref}/config-versions/{version_id}` returns `objects`,
+`total` and `secrets_masked`. Set `compare_to` to an earlier version ID of
+the same source for changes with `before`, `after` and matching `audit`
+records. Page objects with `offset` and `limit` (default 100, maximum 500).
+Both requests accept `q` for a case-insensitive text search.
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET    | `/api/sources/{org_ref}/importable-devices` | The devices of the source's latest collection that have a usable management address: `devices` (each `key` (node id), `name`, `ip`, `model`, `serial`, `kind`, `site`, `platform`, `device_type` it would get, `capabilities` `{snmp_polling, config_backup}`, `existing` (the inventory host it already is, by address or by the collection's match, or null; includes `effective_monitoring_mode` for Cato Sockets)), `reason` (why the list is empty, else `""`), `provider`, `provider_note`, `snapshot_id`, `collected_at`, `suggested_group_name`, `max_devices`, `monitoring_enabled`. One device per address, sorted by name |

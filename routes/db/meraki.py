@@ -12,6 +12,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
+from netcontrol.integrations.cisco_aci.config import Capture
+
 import routes.database as _dbcore
 from routes.database import (
     _LOGGER,
@@ -31,6 +33,9 @@ __all__ = [
     "MerakiOrgChanged",
     "aci_access_revisions",
     "aci_monitoring_lock",
+    "latest_aci_config",
+    "list_aci_config_versions",
+    "aci_config_range",
     "update_meraki_org",
     "delete_meraki_org",
     "get_meraki_org_api_key",
@@ -336,6 +341,7 @@ async def update_meraki_org(org_ref: int, *, expected: dict | None = None, **kwa
                 ):
                     # The new account may see fewer devices. Invalidate the
                     # old projection atomically, including rows marked missing.
+                    await db.execute("DELETE FROM aci_config_versions WHERE org_ref = ?", (org_ref,))
                     await _clear_aci_monitoring(db, org_ref)
         except Exception as exc:
             if _is_unique_violation(exc):
@@ -435,6 +441,79 @@ async def missing_source_api_key_reason(org_ref: int, none_stored: str) -> str:
     return SOURCE_API_KEY_UNREADABLE if await _stored_api_key(org_ref) else none_stored
 
 
+async def latest_aci_config(org_ref: int) -> dict | None:
+    """Private comparison input for a collection, including APIC page boundaries."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT config_json, observed_json, checked_at FROM aci_config_versions
+               WHERE org_ref = ? ORDER BY id DESC LIMIT 1""", (org_ref,),
+        )
+        return row_to_dict(await cursor.fetchone())
+    finally:
+        await db.close()
+
+
+async def _save_aci_config(db, org_ref: int, capture: Capture) -> None:
+    """Under the locked source row, publish only against the version we compared."""
+    cursor = await db.execute(
+        "SELECT id, checked_at FROM aci_config_versions WHERE org_ref = ? ORDER BY id DESC LIMIT 1",
+        (org_ref,),
+    )
+    latest = await cursor.fetchone()
+    if (latest[1] if latest else None) != capture.previous_check:
+        raise MerakiOrgChanged
+    checked = capture.checked_at
+    observed = json.dumps(capture.observed)
+    if capture.body is None:
+        await db.execute(
+            "UPDATE aci_config_versions SET checked_at = ?, observed_json = ? WHERE id = ?",
+            (checked, observed, latest[0]),
+        )
+        return
+    await db.execute(
+        """INSERT INTO aci_config_versions
+           (org_ref, captured_at, checked_at, object_count, config_json, observed_json, audit_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        (org_ref, checked, checked, capture.count, capture.body, observed, json.dumps(capture.audit)),
+    )
+    await db.execute(
+        """DELETE FROM aci_config_versions WHERE id IN
+           (SELECT id FROM aci_config_versions WHERE org_ref = ? ORDER BY id DESC OFFSET 50)""",
+        (org_ref,),
+    )
+
+
+async def list_aci_config_versions(org_ref: int, query: str) -> list[dict]:
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT id, captured_at, checked_at, object_count FROM aci_config_versions
+               WHERE org_ref = ? AND (? = '' OR strpos(lower(config_json), lower(?)) > 0
+                                     OR strpos(lower(audit_json), lower(?)) > 0)
+               ORDER BY id DESC""",
+            (org_ref, query, query, query),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def aci_config_range(org_ref: int, first: int, last: int) -> list[dict]:
+    """Fetch both endpoints and just the audit evidence for intervening changes."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT id, CASE WHEN id IN (?, ?) THEN config_json END AS config_json, audit_json
+               FROM aci_config_versions WHERE org_ref = ? AND id BETWEEN ? AND ? ORDER BY id""",
+            (first, last, org_ref, first, last),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+        return rows if rows and rows[0]["id"] == first and rows[-1]["id"] == last else []
+    finally:
+        await db.close()
+
+
 async def create_meraki_snapshot(
     org_ref: int,
     snapshot: dict,
@@ -442,6 +521,7 @@ async def create_meraki_snapshot(
     built_by: str = "",
     duration_seconds: float = 0.0,
     expected: dict | None = None,
+    aci_config: Capture | None = None,
 ) -> int:
     summary = snapshot.get("summary") or {}
     warnings = len((snapshot.get("collection") or {}).get("errors") or [])
@@ -454,6 +534,8 @@ async def create_meraki_snapshot(
         async with db.atomic():
             if expected is not None:
                 await _lock_expected_org(db, org_ref, expected)
+                if expected["provider"] == "cisco_aci" and aci_config is not None:
+                    await _save_aci_config(db, org_ref, aci_config)
             cursor = await db.execute(
                 """INSERT INTO meraki_topology_snapshots
                    (org_ref, summary_json, snapshot_json, warning_count, duration_seconds, built_by)

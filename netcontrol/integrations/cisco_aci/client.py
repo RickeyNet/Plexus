@@ -8,6 +8,7 @@ import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -194,7 +195,12 @@ class CiscoAciClient:
         elif name in READ_FIELDS:
             path = f"/api/class/{name}.json"
             params = {"order-by": f"{name}.dn|asc", "page": page, "page-size": size}
-            if name in PARTITIONED:
+            if name == "aaaModLR":
+                # The audit partition is a time window, not a subtree. Only
+                # send a generated timestamp, never an APIC DN or user text.
+                since = datetime.fromisoformat(root).isoformat(timespec="milliseconds")
+                params["query-target-filter"] = f'ge(aaaModLR.created,"{since}")'
+            elif name in PARTITIONED:
                 if not (POD.fullmatch(root) or NODE.fullmatch(root)):
                     raise CiscoAciApiError("invalid_root")
                 path = f"/api/mo/{quote(root, safe='/')}.json"

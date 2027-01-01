@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from netcontrol.integrations.traffic import store_time
 
 from . import PROVIDER
+from .model import timestamp
 
 _SEVERITY = {"critical": "critical", "major": "critical", "minor": "warning", "warning": "warning", "info": "info"}
 _PENDING = {"soaking", "soaking-clearing", "raised-clearing"}
@@ -21,14 +22,6 @@ _OUTAGES = {
     "tunnel": {"tunnel-down"},
     "peering": {"adjacency-down", "peer-down", "bgp-peer-down", "ospf-adjacency-down"},
 }
-
-
-def _timestamp(text: str) -> datetime | None:
-    try:
-        value = datetime.fromisoformat(text)
-        return value.astimezone(UTC) if value.tzinfo else None
-    except (ValueError, OverflowError):
-        return None
 
 
 def _state(lifecycle: str, severity: str) -> str:
@@ -59,8 +52,8 @@ def events(rows: list[dict], org: dict, parents: dict[str, dict], scan: str) -> 
     batch = []
     uncertain = False
     for row in rows:
-        created = _timestamp(row.get("created", ""))
-        changed = _timestamp(row.get("lastTransition", ""))
+        created = timestamp(row.get("created", ""))
+        changed = timestamp(row.get("lastTransition", ""))
         code = row.get("code", "")
         if (not created or not changed or not created <= changed <= now
                 or not code or not row["dn"].endswith("/fault-" + code)):

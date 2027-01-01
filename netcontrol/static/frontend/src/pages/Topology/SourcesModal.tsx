@@ -52,6 +52,7 @@ import {
   PROVIDER_INVENTORY,
 } from "./helpers";
 import { CollectionProgressCard } from "./CollectionProgressCard";
+import { AciConfigHistory } from "./AciConfigHistory";
 import { ImportDevicesStep } from "./ImportDevicesStep";
 import { InventoryCollectModal } from "./InventoryCollectModal";
 import { CatoAlertsSettings } from "./CatoAlertsSettings";
@@ -582,6 +583,7 @@ export function SourcesModal({
                   }
                   isAdmin={isAdmin}
                   canImport={canWrite && canUseFeature("inventory", auth)}
+                  canReadConfig={canUseFeature("config-backups", auth) && !auth?.object_scope?.restricted}
                   canWrite={canWrite}
                   canCollect={
                     canCollect(source) &&
@@ -674,6 +676,7 @@ interface SourceRowProps {
   org: MerakiOrg | undefined;
   isAdmin: boolean;
   canImport: boolean;
+  canReadConfig: boolean;
   canWrite: boolean;
   canCollect: boolean;
   isBusy: boolean;
@@ -722,6 +725,7 @@ function SourceRow({
   org,
   isAdmin,
   canImport,
+  canReadConfig,
   canWrite,
   canCollect,
   isBusy,
@@ -878,6 +882,9 @@ function SourceRow({
                 Collect Now
               </button>
             )
+          )}
+          {source.type === "cisco_aci" && source.id != null && canReadConfig && (
+            <AciConfigHistory orgRef={source.id} name={source.name} />
           )}
           {isOrg && isAdmin && (
             <>

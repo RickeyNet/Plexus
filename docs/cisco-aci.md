@@ -62,6 +62,46 @@ before importing again. **Delete** removes the login and collection history;
 imported inventory hosts remain. Both actions close the source's software
 alerts and end its current version records, keeping their history.
 
+## Configuration history
+
+In **Topology > Sources**, choose **Config history** on the Cisco ACI
+source. You need Topology and Config Backups read access with unrestricted
+inventory scope. A fabric can span many inventory groups. You do not need to
+import a switch.
+
+Choose a **Version** and an earlier version under **Compare with**. Each
+addition, removal or edit shows the tenant, object class and full APIC
+distinguished name, with the values before and after. Choose **Show all
+objects** to inspect a single version. Search the displayed version or
+comparison by tenant, name, setting, value or APIC user.
+
+Each scheduled collection or **Collect Now** reads selected settings through
+the APIC class API. These include tenants, application profiles, endpoint
+groups, bridge domains, routing contexts, subnets, contracts, filters,
+static bindings, external connections and physical interface settings.
+History also records settings the map does not display, such as ARP
+flooding on a bridge domain and the service graph attached to a contract
+subject.
+This is a read-only view of the objects visible to the login, not a full
+fabric export or a restore image. Secret fields, descriptions and raw audit
+messages are omitted before storage. Learned endpoints, health and runtime
+state do not create versions.
+
+Plexus keeps the latest 50 distinct consecutive versions per source, separately
+from map snapshots. An unchanged read advances **Last checked**. A failed
+configuration class read leaves the last complete version in place. **Test
+Login** saves no version. Renaming a source or editing its schedule keeps
+history. Changing login access clears the previous account's history.
+Deleting the source removes its versions.
+
+On a change, Plexus also requests the APIC audit log (`aaaModLR`). It shows
+users and times only for records that name the exact object between its two
+reads. For a multi-page result, the time of the object's own page counts.
+An edit after that page appears with the next read that sees the new value.
+Several users can appear for one object. Keep the APIC and Plexus
+clocks synchronized. Missing records or denied audit access leave the user
+unknown; Plexus still saves the configuration.
+
 ## Topology map and path trace
 
 Open **Topology** after a collection. The map groups switches by pod and
@@ -256,6 +296,8 @@ POST   /api/sources/{org_ref}/validate
 PUT    /api/sources/{org_ref}
 POST   /api/sources/{org_ref}/build
 GET    /api/sources/builds/{job_id}
+GET    /api/sources/{org_ref}/config-versions
+GET    /api/sources/{org_ref}/config-versions/{version_id}
 GET    /api/sources/{org_ref}/importable-devices
 POST   /api/sources/{org_ref}/import-devices
 DELETE /api/sources/{org_ref}

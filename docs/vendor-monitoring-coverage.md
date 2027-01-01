@@ -15,7 +15,8 @@ or imported data. **No** = not implemented.
 fabric links and external connections from APIC, on demand or on a schedule.
 The [map and path trace](cisco-aci.md#topology-map-and-path-trace) show
 learned attachments and evaluate group contracts. These policy results
-do not contribute to uptime.
+do not contribute to uptime. [Configuration history](cisco-aci.md#configuration-history)
+tracks changes to selected APIC settings and shows matching audit users.
 Selected devices can be imported. [Software Versions](cisco-aci.md#software-versions-and-support)
 tracks APIC and ACI switches separately. No release has been qualified
 on a live fabric. The separate [APIC fault feed](cisco-aci.md#apic-faults)

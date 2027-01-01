@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 # Keep the policy reads independent: an empty class and a denied read have
 # different meanings when evaluating the implicit inter-EPG deny.
 POLICY = {
     "fvTenant": "name", "fvAp": "name", "fvCtx": "name seg pcEnfPref", "fvBD": "name seg unicastRoute",
-    "fvRsCtx": "tDn state", "fvSubnet": "ip scope ctrl",
-    "fvAEPg": "name pcTag pcEnfPref prefGrMemb matchT", "fvRsBd": "tDn state",
-    "fvRsPathAtt": "tDn encap state",
+    "fvRsCtx": "tDn tnFvCtxName state", "fvSubnet": "ip scope ctrl",
+    "fvAEPg": "name pcTag pcEnfPref prefGrMemb matchT", "fvRsBd": "tDn tnFvBDName state",
+    "fvRsPathAtt": "tDn encap mode instrImedcy state",
     "vzBrCP": "name scope", "fvRsProv": "tDn tnVzBrCPName state matchT", "fvRsCons": "tDn tnVzBrCPName state",
     "vzSubj": "name revFltPorts consMatchT provMatchT", "vzRsSubjFiltAtt": "tDn tnVzFilterName action state",
     "vzConsLbl": "name", "vzProvLbl": "name", "vzConsCtrctLbl": "name", "vzProvCtrctLbl": "name",
@@ -34,7 +35,7 @@ FIELDS = {
     "firmwareRunning": "version",
     "fabricLink": "n1 s1 p1 sp1 n2 s2 p2 sp2 linkState wiringIssues",
     "fabricPathEp": "name",
-    "l1PhysIf": "id adminSt",
+    "l1PhysIf": "id adminSt mtu speed autoNeg",
     "ethpmPhysIf": "operSt operStQual",
     "tunnelIf": "id src dest tType adminSt operSt",
     "bgpPeerEntry": "addr localIp operSt",
@@ -59,7 +60,11 @@ FIELDS = {
 }
 # Only the separate vendor feed reads faultInst. Never copy free-form APIC
 # descriptions, which can include unrelated objects or secrets, into a snapshot.
-READ_FIELDS = {**FIELDS, "faultInst": "code cause severity lc created lastTransition occur ack"}
+READ_FIELDS = {
+    **FIELDS, "faultInst": "code cause severity lc created lastTransition occur ack",
+    # Never collect the free-form changeSet or description from the audit log.
+    "aaaModLR": "affected user created",
+}
 REQUIRED = ("fabricNode", "infraCont")
 PARTITIONED = {"l1PhysIf", "ethpmPhysIf", "tunnelIf", "bgpPeerEntry", "ospfAdjEp"}
 POD = re.compile(r"topology/pod-([1-9][0-9]*)")
@@ -128,6 +133,14 @@ def _external_identity(name: str, row: dict[str, str], parts: list[str]) -> None
             raise ValueError
 
 
+def timestamp(text: str) -> datetime | None:
+    try:
+        value = datetime.fromisoformat(text)
+        return value.astimezone(UTC) if value.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
+
+
 def segments(dn: str) -> list[str]:
     """A relation or path can embed a complete DN or interface name in brackets."""
     if not dn or len(dn) > 4096 or not dn.isprintable() or any(c in dn for c in "\\?#%"):
@@ -150,21 +163,29 @@ def segments(dn: str) -> list[str]:
     return parts
 
 
+def select_attributes(attrs: dict, fields: str) -> dict[str, str]:
+    """Copy only approved scalar attributes for the requesting projection."""
+    row = {}
+    for key in fields.split():
+        if key in attrs:
+            value = attrs[key]
+            if type(value) not in (str, int):
+                raise ValueError
+            row[key] = str(value)
+    return row
+
+
 def project(name: str, item: Any, root: str) -> dict[str, str]:
     if not isinstance(item, dict) or list(item) != [name] or not isinstance(item[name], dict):
         raise ValueError
     attrs = item[name].get("attributes")
     if not isinstance(attrs, dict) or not isinstance(attrs.get("dn"), str):
         raise ValueError
-    row = {"dn": attrs["dn"]}
-    for key in READ_FIELDS[name].split():
-        if key in attrs:
-            value = attrs[key]
-            if type(value) not in (str, int):
-                raise ValueError
-            row[key] = str(value)
+    row = {"dn": attrs["dn"], **select_attributes(attrs, READ_FIELDS[name])}
     dn = row["dn"]
     parts = segments(dn)
+    if name == "aaaModLR":
+        return row
     if root and not dn.startswith(root + "/"):
         raise ValueError
     if name == "fabricNode":

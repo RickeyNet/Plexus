@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Topology: **Sources > Config history** lets you search and compare [Cisco ACI settings](docs/cisco-aci.md#configuration-history) with secrets masked. Changes show the tenant, object and user when APIC records one.
 - Monitoring: **Alerts > Source > Cisco ACI** shows [APIC faults](docs/cisco-aci.md#apic-faults), their severity and how long they have been open. A fault stays open until APIC clears it. Plexus skips a second notification for an outage it already reported.
 - Topology: the map and HTML export show [Cisco ACI](docs/cisco-aci.md#topology-map-and-path-trace) endpoint groups and external connections. **Path Mode** finds the leaf, checks contracts in both directions and explains when it cannot decide.
 - Software: **Versions** tracks [Cisco ACI](docs/cisco-aci.md#software-versions-and-support) controllers, leaves and spines, shows published support dates for selected releases and checks Cisco advisories. APIC product matches stay unconfirmed until you enter affected versions.

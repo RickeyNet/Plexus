@@ -90,7 +90,11 @@ class Apic:
                 else:
                     name = path.removeprefix("/api/class/").removesuffix(".json")
                     assert path == f"/api/class/{name}.json"
-                assert name in self.data
+                if name == "aaaModLR":
+                    since = query.pop("query-target-filter")
+                    assert since.startswith('ge(aaaModLR.created,"') and since.endswith('+00:00")')
+                else:
+                    assert name in self.data
                 page = int(query["page"])
                 size = int(query["page-size"])
                 assert query == {"page": str(page), "page-size": str(size), "order-by": f"{name}.dn|asc"}
@@ -110,7 +114,8 @@ class Apic:
                                   json={"imdata": [{"aaaLogin": {"attributes": attrs}}]})
         if name == "logout":
             return httpx.Response(200)
-        rows = sorted((r for r in self.data[name] if not root or r["dn"].startswith(root + "/")), key=lambda r: r["dn"])
+        rows = sorted((r for r in self.data.get(name, []) if not root or r["dn"].startswith(root + "/")),
+                      key=lambda r: r["dn"])
         return reply(name, rows[page * size:(page + 1) * size], str(len(rows)))
 
 

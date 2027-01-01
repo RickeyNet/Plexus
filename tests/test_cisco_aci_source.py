@@ -3,6 +3,8 @@
 import asyncio
 import json
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from types import SimpleNamespace
 
 import httpx
 import netcontrol.routes.meraki_topology as topology
@@ -10,7 +12,7 @@ import pytest
 import routes.database as db
 import routes.db.monitoring as db_monitoring
 from fastapi import HTTPException
-from netcontrol.integrations.cisco_aci import client, metrics, sample, source
+from netcontrol.integrations.cisco_aci import client, config, metrics, sample, source
 from netcontrol.integrations.cisco_aci.normalize import build_snapshot
 from netcontrol.routes import (
     entity_values,
@@ -74,6 +76,205 @@ def _collect(api, path):
     started = api.post(f"{path}/build")
     assert started.status_code == 202, started.text
     return wait_for_build(api, started.json()["job_id"])
+
+
+def test_aci_config_history_search_change_and_masking(api, server):
+    path = _add(api)
+    ref = int(path.rsplit("/", 1)[1])
+    history = f"{path}/config-versions"
+    rule = server.data["vzEntry"][0]
+    rule.update(pwd="example-private", token="example-token", descr="example-description",
+                privateKey="example-key", children=[{"secret": "example-child"}])
+    assert api.post(f"{path}/validate").json()["ok"]
+    assert api.get(history).json()["versions"] == []
+    first_job = _collect(api, path)
+    assert first_job["status"] == "completed"
+    first, = api.get(history).json()["versions"]
+    version = f"{history}/{first['id']}"
+    found = api.get(version, params={"q": "e-tls"}).json()
+    entry, = found["objects"]
+    assert found["secrets_masked"] and entry["after"]["dToPort"] == "443"
+    assert entry["tenant"] == "Sample" and entry["dn"] == rule["dn"] and not entry["audit"]
+    assert first["object_count"] == api.get(version).json()["total"]
+    assert "example-" not in str(api.raw.portal.call(db.latest_aci_config, ref))
+    assert not api.get(history, params={"q": "example-private"}).json()["versions"]
+
+    # An unchanged read after a restart updates freshness, even with changes
+    # to health, learned endpoints, relation state, timestamps and secrets.
+    topology._SNAPSHOT_CACHE.clear()
+    server.data["fabricHealthTotal"][0]["cur"] = "85"
+    server.data["fvRsCtx"][0]["state"] = "unformed"
+    server.data["fvIp"] = []
+    rule.update(modTs="2026-01-01T00:00:00Z", pwd="rotated-example")
+    assert _collect(api, path)["status"] == "completed"
+    unchanged, = api.get(history).json()["versions"]
+    assert unchanged["id"] == first["id"] and unchanged["captured_at"] == first["captured_at"]
+    assert unchanged["checked_at"] > first["checked_at"] and not server.pages("aaaModLR")
+
+    rule["dToPort"] = "8443"
+    now = datetime.now(UTC).isoformat()
+    server.data["aaaModLR"] = [
+        sample.sample_change(rule["dn"], now),
+        sample.sample_change(rule["dn"] + "/child", now, "different-object"),
+        sample.sample_change(rule["dn"], "2020-01-01T00:00:00Z", "earlier-editor"),
+    ]
+    job = _collect(api, path)
+    assert job["status"] == "completed"
+    latest, = api.get(history, params={"q": "8443"}).json()["versions"]
+    assert latest["id"] != first["id"] and len(api.get(history).json()["versions"]) == 2
+    change = api.get(f"{history}/{latest['id']}", params={"compare_to": first["id"]}).json()
+    diff, = change["objects"]
+    assert diff["tenant"] == "Sample" and diff["dn"] == rule["dn"] and diff["class"] == "vzEntry"
+    assert diff["change"] == "modified" and diff["before"]["dToPort"] == "443" and diff["after"]["dToPort"] == "8443"
+    assert diff["audit"] == [{"user": "policy-editor", "created": now}]
+    assert api.get(history, params={"q": "POLICY-editor"}).json()["versions"] == [latest]
+    stored = api.raw.portal.call(db.aci_config_range, ref, first["id"], latest["id"])
+    assert all(s not in str(stored) for s in ("example-", "rotated-example", "Example private", "invented-session"))
+    assert "policy-editor" not in api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data").text
+    assert api.delete(f"/api/sources/snapshots/{first_job['result']['snapshot_id']}").status_code == 200
+    assert api.get(version, params={"q": "e-tls"}).json() == found
+
+
+@pytest.mark.parametrize("name,field,before,after", [
+    ("fvBD", "arpFlood", "no", "yes"),
+    ("vzRsSubjGraphAtt", "tnVnsAbsGraphName", "OriginalGraph", "ReplacementGraph"),
+])
+def test_aci_config_same_dn_edit_outside_map_fields(api, server, name, field, before, after):
+    path = _add(api)
+    history = f"{path}/config-versions"
+    if name == "vzRsSubjGraphAtt":
+        server.data[name].append({"dn": server.data["vzSubj"][0]["dn"] + "/rsSubjGraphAtt"})
+    obj = server.data[name][0]
+    obj.update({field: before, "pwd": "hidden-password", "descr": "hidden-text"})
+    assert _collect(api, path)["status"] == "completed"
+    first, = api.get(history).json()["versions"]
+    obj[field] = after
+    server.data["aaaModLR"] = [sample.sample_change(obj["dn"], datetime.now(UTC).isoformat())]
+    job = _collect(api, path)
+    assert job["status"] == "completed"
+    latest, previous = api.get(history).json()["versions"]
+    assert previous == first and server.pages("aaaModLR") == [0]
+    assert field not in api.get(f"/api/sources/snapshots/{job['result']['snapshot_id']}/data").text
+    version = f"{history}/{latest['id']}"
+    detail = api.get(version, params={"q": field})
+    entry, = detail.json()["objects"]
+    assert entry["dn"] == obj["dn"] and entry["after"][field] == after
+    diff, = api.get(version, params={"compare_to": first["id"]}).json()["objects"]
+    assert diff["change"] == "modified" and diff["before"][field] == before and diff["after"][field] == after
+    assert [event["user"] for event in diff["audit"]] == ["policy-editor"]
+    assert "hidden-" not in detail.text and not api.get(history, params={"q": "hidden-"}).json()["versions"]
+
+
+@pytest.mark.parametrize("early_edit", [True, False])
+def test_aci_config_audit_uses_object_page_boundaries(api, server, monkeypatch, early_edit):
+    """Page one already returned when a second user edits its rule."""
+    path = _add(api)
+    history = f"{path}/config-versions"
+    collector = topology.aci_collector
+    now = datetime(2026, 12, 2, tzinfo=UTC)
+    monkeypatch.setattr(collector, "datetime", SimpleNamespace(now=lambda tz: now))
+    monkeypatch.setattr(collector, "collect_cisco_aci", partial(collector.collect_cisco_aci, page_size=1))
+    rule = server.data["vzEntry"][0]
+    server.data["vzEntry"].append({**rule, "dn": rule["dn"] + "Z", "name": "TLSZ"})
+    assert _collect(api, path)["status"] == "completed"
+    first, = api.get(history).json()["versions"]
+    now += timedelta(minutes=1)
+    log = server.data["aaaModLR"] = []
+    if early_edit:
+        rule["dToPort"] = "8443"
+        log.append(sample.sample_change(rule["dn"], now.isoformat(), "first-editor"))
+    now += timedelta(minutes=1)
+    handle = server.handle
+
+    def edit_before_second_page(request):
+        nonlocal now
+        if request.url.path == "/api/class/vzEntry.json" and request.url.params["page"] == "1":
+            now += timedelta(minutes=1)
+            rule["dToPort"] = "9443"
+            log.append(sample.sample_change(rule["dn"], now.isoformat(), "next-editor"))
+            now += timedelta(minutes=1)
+        return handle(request)
+
+    monkeypatch.setattr(server, "handle", edit_before_second_page)
+    assert _collect(api, path)["status"] == "completed"
+    middle = api.get(history).json()["versions"][0]
+    if early_edit:
+        intermediate, = api.get(f"{history}/{middle['id']}?compare_to={first['id']}").json()["objects"]
+        assert intermediate["after"]["dToPort"] == "8443"
+        assert [event["user"] for event in intermediate["audit"]] == ["first-editor"]
+    else:
+        assert middle["id"] == first["id"] and middle["checked_at"] > first["checked_at"]
+    monkeypatch.setattr(server, "handle", handle)
+    topology._SNAPSHOT_CACHE.clear()
+    now += timedelta(minutes=1)
+    assert _collect(api, path)["status"] == "completed"
+    latest = api.get(history).json()["versions"][0]
+    final, = api.get(f"{history}/{latest['id']}?compare_to={middle['id']}").json()["objects"]
+    assert final["after"]["dToPort"] == "9443"
+    assert [event["user"] for event in final["audit"]] == ["next-editor"]
+
+
+def test_aci_config_incomplete_read_and_missing_audit(api, server):
+    path = _add(api)
+    history = f"{path}/config-versions"
+    assert _collect(api, path)["status"] == "completed"
+    first, = api.get(history).json()["versions"]
+    server.overrides["vzEntry"] = [error("403", "denied")]
+    assert _collect(api, path)["status"] == "partial"
+    assert api.get(history).json()["versions"] == [first]
+    removed = server.data["vzEntry"].pop()
+    added = {"dn": "uni/tn-West", "name": "West"}
+    server.data["fvTenant"].append(added)
+    server.overrides["aaaModLR"] = [error("403", "private audit denial")]
+    assert _collect(api, path)["status"] == "partial"
+    latest, prior = api.get(history).json()["versions"]
+    assert prior == first
+    diff = api.get(f"{history}/{latest['id']}", params={"compare_to": first["id"]}).json()
+    assert {(r["dn"], r["tenant"], r["change"]) for r in diff["objects"]} == {
+        (removed["dn"], "Sample", "removed"), (added["dn"], "West", "added"),
+    }
+    assert all(not r["audit"] for r in diff["objects"])
+
+
+def test_aci_config_access_and_source_isolation(api, server):
+    path = _add(api)
+    history = f"{path}/config-versions"
+    assert _collect(api, path)["status"] == "completed"
+    first, = api.get(history).json()["versions"]
+    version = f"{history}/{first['id']}"
+    features = ["topology", "config-backups"]
+    reader = user_client(api, "policy-viewer", features=features)
+    assert reader.get(version).json()["secrets_masked"]
+    scoped_reader = user_client(api, "policy-restricted", features=features, read_groups=[])
+    assert scoped_reader.get(history).status_code == scoped_reader.get(version).status_code == 404
+    assert user_client(api, "map-only", features=["topology"]).get(version).status_code == 403
+    demo = api.post("/api/sources/sample?provider=cisco_aci").json()
+    other = f"/api/sources/{demo['org_ref']}/config-versions"
+    second, = api.get(other).json()["versions"]
+    assert api.get(f"{other}/{first['id']}").status_code == 404
+    assert api.get(f"{other}/{second['id']}?compare_to={first['id']}").status_code == 404
+    assert api.put(path, json={"name": "Renamed"}).status_code == 200
+    assert api.get(history).json()["versions"] == [first]
+    server.username = "limited"
+    assert api.put(path, json={"options": {"username": server.username}}).status_code == 200
+    assert api.get(history).json()["versions"] == [] and api.get(version).status_code == 404
+    assert api.delete(f"/api/sources/{demo['org_ref']}").status_code == 200
+    assert api.raw.portal.call(db.latest_aci_config, demo["org_ref"]) is None
+
+
+async def test_aci_config_stale_publication_is_atomic():
+    org = await db.create_meraki_org(**_body())
+    scan = {}
+    raw = sample.build_sample_raw(scan=scan)
+    stale = config.prepare(raw, None, scan)
+    dn = raw["fvBD"][0]["dn"]
+    scan["fvBD"][""].attributes[dn]["arpFlood"] = "yes"
+    await db.create_meraki_snapshot(org["id"], {}, expected=org, aci_config=config.prepare(raw, None, scan))
+    with pytest.raises(db.MerakiOrgChanged):
+        await db.create_meraki_snapshot(org["id"], {}, expected=org, aci_config=stale)
+    assert len(await db.list_meraki_snapshots(org["id"])) == 1
+    latest = await db.latest_aci_config(org["id"])
+    assert json.loads(latest["config_json"])[dn]["attributes"]["arpFlood"] == "yes"
 
 
 def test_aci_source_lifecycle(api, server):

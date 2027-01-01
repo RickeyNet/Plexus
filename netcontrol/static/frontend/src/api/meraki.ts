@@ -1294,6 +1294,47 @@ export function useMerakiSnapshots() {
   });
 }
 
+export interface AciConfigVersion {
+  id: number;
+  captured_at: string;
+  checked_at: string;
+  object_count: number;
+}
+
+export interface AciConfigObject {
+  dn: string;
+  tenant: string | null;
+  class: string;
+  change: "added" | "removed" | "modified" | null;
+  before: Record<string, string> | null;
+  after: Record<string, string> | null;
+  audit: { user: string; created: string }[];
+}
+
+export function useAciConfigVersions(orgRef: number) {
+  return useQuery({
+    queryKey: ["meraki", "aci-config", orgRef],
+    queryFn: ({ signal }) =>
+      apiRequest<{ versions: AciConfigVersion[] }>(`/sources/${orgRef}/config-versions`, { signal }),
+    gcTime: 0,
+  });
+}
+
+export function useAciConfigObjects(
+  orgRef: number, version: number, compareTo: number, q: string, offset: number, limit: number,
+) {
+  const params = new URLSearchParams({ q, offset: String(offset), limit: String(limit) });
+  if (compareTo) params.set("compare_to", String(compareTo));
+  return useQuery({
+    queryKey: ["meraki", "aci-config", orgRef, version, compareTo, q, offset, limit],
+    queryFn: ({ signal }) =>
+      apiRequest<{ objects: AciConfigObject[]; total: number }>(
+        `/sources/${orgRef}/config-versions/${version}?${params}`, { signal },
+      ),
+    gcTime: 0,
+  });
+}
+
 /** An API call a collection could not make (refused, not licensed, timed out...). */
 export interface CollectionWarning {
   scope: string;
@@ -1362,6 +1403,7 @@ export function useUpdateMerakiOrg() {
         qc.removeQueries({ queryKey: ["meraki", "importable-devices", org.id], type: "inactive" });
       }
       if (org.provider === "cisco_aci") {
+        void qc.resetQueries({ queryKey: ["meraki", "aci-config", org.id] });
         // Combined summaries can also contain devices from the previous login.
         // Reset rather than showing cached records during the next refetch.
         void qc.resetQueries({

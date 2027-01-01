@@ -1,5 +1,8 @@
 """Invented attributes from a single-pod APIC inventory, for offline collection."""
 
+from datetime import UTC, datetime
+
+from . import config
 from .model import FIELDS, project
 from .source import verify_identity
 
@@ -20,6 +23,13 @@ WEB_IP = "192.0.2.101"
 BACKEND_IP = "192.0.2.102"
 
 
+def sample_change(dn: str, created: str, user: str = "policy-editor") -> dict:
+    return {
+        "dn": f"uni/tn-Sample/mod-{user}", "affected": dn, "user": user, "created": created,
+        "changeSet": "Example private APIC change text", "descr": "Example private APIC audit description",
+    }
+
+
 def sample_fault(parent: str = LEAF) -> dict:
     return {
         "dn": parent + "/fault-F1543", "code": "F1543", "cause": "node-down", "severity": "major",
@@ -28,10 +38,18 @@ def sample_fault(parent: str = LEAF) -> dict:
     }
 
 
-def build_sample_raw() -> dict:
+def build_sample_raw(*, scan: config.Scan | None = None) -> dict:
     """Apply the same field projection and fabric identity checks as a live read."""
     data = sample_data()
     raw = {name: [project(name, {name: {"attributes": row}}, "") for row in data[name]] for name in FIELDS}
+    if scan is not None:
+        now = datetime.now(UTC).isoformat()
+        for name in config.CONFIG_FIELDS:
+            partition = config.Partition()
+            for attrs in data[name]:
+                partition.add(name, attrs)
+            partition.pages.append((max(partition.attributes, default=""), now))
+            scan[name] = {"": partition}
     return {
         **raw, "binding": verify_identity(APIC_URL, raw["fabricNode"], raw["infraCont"], None),
         "complete": True, "stopped": False, "errors": [], "stats": {},
@@ -110,7 +128,7 @@ def sample_data() -> dict[str, list[dict]]:
         "fvTenant": [{"dn": TENANT, "name": "Sample"}],
         "fvAp": [{"dn": TENANT + "/ap-Store", "name": "Store"}],
         "fvCtx": [{"dn": ctx, "name": "Blue", "pcEnfPref": "enforced"}],
-        "fvBD": [{"dn": bd, "name": "Store", "unicastRoute": "yes"}],
+        "fvBD": [{"dn": bd, "name": "Store", "unicastRoute": "yes", "arpFlood": "no"}],
         "fvRsCtx": [{"dn": bd + "/rsctx", "tDn": ctx, "state": "formed"}],
         "fvSubnet": [{"dn": bd + "/subnet-[192.0.2.97/27]", "ip": "192.0.2.97/27", "scope": "private", "ctrl": "nd"}],
         "fvAEPg": [{"dn": group, "name": group.split("epg-")[-1], "prefGrMemb": "exclude",

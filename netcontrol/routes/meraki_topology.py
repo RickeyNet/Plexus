@@ -131,6 +131,7 @@ from netcontrol.integrations.cato.sample import build_sample_raw as build_cato_s
 from netcontrol.integrations.cisco_aci import (
     PROVIDER as PROVIDER_ACI,
     collector as aci_collector,
+    config as aci_config,
     sample as aci_sample,
     source as aci_source,
 )
@@ -1864,7 +1865,8 @@ async def _read_aci(org: dict, password: str, progress=None) -> dict:
         result = await aci_collector.check_access(client, binding=expected)
     else:
         result = await aci_collector.collect_cisco_aci(
-            client, lambda label: progress({"phase": label}), binding=expected
+            client, lambda label: progress({"phase": label}), binding=expected,
+            capture_config=True, previous_config=await db.latest_aci_config(org["id"]),
         )
         result["name"] = org["name"]
     aci_source.require_inventory(result)
@@ -2199,7 +2201,9 @@ async def _virtualization_source_deleted() -> None:
         LOGGER.warning("vsphere: could not set the machines of a deleted source offline", exc_info=True)
 
 
-async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: float) -> dict:
+async def _store_snapshot(
+    org: dict, snapshot: dict, *, user: str, started: float, config_version: aci_config.Capture | None = None,
+) -> dict:
     duration = round(time.monotonic() - started, 1)
     if _provider_of(org) == PROVIDER_SDWAN:
         from netcontrol.routes.topology_availability import check_sdwan_quality
@@ -2227,6 +2231,7 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
         snapshot_id = await db.create_meraki_snapshot(
             org["id"], snapshot, built_by=user, duration_seconds=duration,
             expected=org if _provider_of(org) == PROVIDER_ACI else None,
+            aci_config=config_version,
         )
     except db.MerakiOrgChanged:
         raise CiscoAciApiError("changed") from None
@@ -2388,7 +2393,10 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
         progress({"phase": "saving"})
         if provider == PROVIDER_SDWAN and await db.get_meraki_org(org_ref) != org:
             raise CiscoSdwanApiError("Source changed", "changed")
-        result = await _store_snapshot(org, snapshot, user=user, started=started)
+        result = await _store_snapshot(
+            org, snapshot, user=user, started=started,
+            config_version=raw.get("config_version") if provider == PROVIDER_ACI else None,
+        )
         if provider == PROVIDER_MERAKI:
             result["clients_tracked"] = await _track_clients(org, raw)
         # Released with no await before the job reads as finished: a caller
@@ -2617,9 +2625,9 @@ async def _build_opnsense_sample(user: str) -> dict:
 async def _build_fabric_sample(provider: str, user: str) -> dict:
     started = time.monotonic()
     if provider == PROVIDER_ACI:
-        name, address, build_raw = SAMPLE_ACI_NAME, aci_sample.APIC_URL, aci_sample.build_sample_raw
+        name, address = SAMPLE_ACI_NAME, aci_sample.APIC_URL
     else:
-        name, address, build_raw = SAMPLE_SDWAN_NAME, sdwan_sample.MANAGER_URL, sdwan_sample.build_sample_raw
+        name, address = SAMPLE_SDWAN_NAME, sdwan_sample.MANAGER_URL
     org = await db.get_meraki_org_by_name(name)
     if not org:
         org = await db.create_meraki_org(
@@ -2628,10 +2636,16 @@ async def _build_fabric_sample(provider: str, user: str) -> dict:
         )
     if not org or _provider_of(org) != provider or not _is_demo(org):
         raise HTTPException(409, f"A source named {name} already exists")
-    raw = build_raw()
+    scan: aci_config.Scan = {}
+    raw = aci_sample.build_sample_raw(scan=scan) if provider == PROVIDER_ACI else sdwan_sample.build_sample_raw()
     raw["name"] = org["name"]
     try:
-        result = await _store_snapshot(org, _SNAPSHOT_BUILDERS[provider](raw), user=user, started=started)
+        version = None
+        if provider == PROVIDER_ACI:
+            version = aci_config.prepare(raw, await db.latest_aci_config(org["id"]), scan)
+        result = await _store_snapshot(
+            org, _SNAPSHOT_BUILDERS[provider](raw), user=user, started=started, config_version=version,
+        )
     except CiscoAciApiError:
         raise HTTPException(409, "The Cisco ACI sample changed. Reload Sources and try again.") from None
     return {"ok": True, "org_ref": org["id"], **result}
@@ -2780,6 +2794,40 @@ async def build_sample_topology_api(request: Request, provider: str = Query(defa
 
 
 # ── Snapshots ────────────────────────────────────────────────────────────────
+
+
+async def _require_aci_config(request: Request, org_ref: int) -> None:
+    if _has_feature is None or not await _has_feature(request, _CONFIG_FEATURE):
+        raise HTTPException(403, "Configuration backup access required")
+    # Fabric configuration spans inventory groups, even for a single tenant.
+    if (await request_scope(request)).restricted or not 0 < org_ref <= 2147483647:
+        raise HTTPException(404, "Cisco ACI source not found")
+    org = await db.get_meraki_org(org_ref)
+    if not org or _provider_of(org) != PROVIDER_ACI:
+        raise HTTPException(404, "Cisco ACI source not found")
+
+
+@router.get("/api/sources/{org_ref}/config-versions")
+@scoped("source")
+async def list_aci_config_versions_api(org_ref: int, request: Request, q: str = Query("", max_length=256)):
+    await _require_aci_config(request, org_ref)
+    return {"versions": await db.list_aci_config_versions(org_ref, q.strip())}
+
+
+@router.get("/api/sources/{org_ref}/config-versions/{version_id}")
+@scoped("source")
+async def get_aci_config_version_api(
+    org_ref: int, version_id: int, request: Request, compare_to: int | None = None,
+    q: str = Query("", max_length=256), offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500),
+):
+    await _require_aci_config(request, org_ref)
+    first = version_id if compare_to is None else compare_to
+    if not 0 < first <= version_id <= 2147483647:
+        raise HTTPException(404, "Configuration version not found")
+    versions = await db.aci_config_range(org_ref, first, version_id)
+    if not versions:
+        raise HTTPException(404, "Configuration version not found")
+    return await asyncio.to_thread(aci_config.review, versions, compare_to is not None, q, offset, limit)
 
 
 @router.get("/api/sources/snapshots")
