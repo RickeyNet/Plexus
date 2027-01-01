@@ -241,6 +241,12 @@ run by the host's `python3`.
    ```
 
    No volume, no environment variable from Plexus, no published port.
+   The run image sets `HOME=/tmp`. Ansible uses its defaults under that
+   home: `ANSIBLE_LOCAL_TEMP=/tmp/.ansible/tmp` for local temporary files
+   and `ANSIBLE_SSH_CONTROL_PATH_DIR=/tmp/.ansible/cp` for SSH control
+   sockets (`/tmp/.ansible/cp/<hash>`). All three paths are in the run's
+   private memory folder, writable by uid 1000 even with a read-only root.
+
    `--log-driver none` matters: the output can hold a secret before the
    app has scrubbed it, and the default driver would write it to the
    host's disk.
@@ -586,9 +592,12 @@ keeps every release working.
    `bootstrap.sh` and `install.sh`; `hello`, `environments` (Built-in
    only) and `run` with every flag, the time and output limits, the
    start-up sweep, the connection rule and cancel. Tests drive it with a
-   fake `docker` program; one CI job runs a real playbook against
-   `localhost` in a real container. Measure start time and memory and
-   correct the defaults and the sizing guide.
+   fake `docker` program. In a real container with the flags above, one
+   CI job runs a single playbook that executes a command on `localhost`
+   and connects over SSH to a test host. Check that both tasks succeed
+   and that SSH creates its control socket under `/tmp/.ansible/cp`.
+   Measure start time and memory and correct the defaults and the sizing
+   guide.
 4. **The app uses it.** `execute_ansible_playbook` gets the isolated path
    behind `APP_ANSIBLE_ISOLATION`; the job columns and the migration;
    the outcomes of [A runner that dies](#a-runner-that-dies); the start
