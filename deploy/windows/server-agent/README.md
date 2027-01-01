@@ -103,10 +103,13 @@ Limits:
   minute; a longer burst is read over the following minutes.
 - The service keeps where it read each log to in
   `%ProgramData%\Plexus\ServerAgent\state\events.json`, the one folder it
-  may write to, and moves on only after Plexus accepted the report. After a
+  may write to, and moves on only after Plexus accepts the events. After a
   restart, or a report that got no answer, it sends the same events again and
   Plexus stores each once. Events logged while the service was stopped are
   sent when it runs again.
+- If Plexus rejects a health report with events (HTTP 422), the service
+  retries once without events. Health readings can still arrive while Plexus
+  rejects the events. Each run tries the pending events before newer ones.
 - Not covered: events that Windows overwrote before the service read them; a
   log that was cleared and then grew past the old place within one minute;
   the events between an unreadable or deleted `events.json` and the next run

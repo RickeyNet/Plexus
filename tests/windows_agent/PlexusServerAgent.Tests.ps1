@@ -1127,7 +1127,9 @@ Describe 'Windows server agent' {
             Mock -ModuleName PlexusServerAgent Assert-PlexusFileProtected {}
             Mock -ModuleName PlexusServerAgent Read-PlexusAgentToken { 'plx_srv_' + ('a' * 43) }
             Mock -ModuleName PlexusServerAgent Invoke-PlexusHttpPost {
-                $global:PlexusTestBodies += [System.Text.Encoding]::UTF8.GetString($Body)
+                $json = [System.Text.Encoding]::UTF8.GetString($Body)
+                $global:PlexusTestBodies += $json
+                if ($global:PlexusTestFail -contains 'RejectEvents' -and $json -match '"events":') { return 422 }
                 $global:PlexusTestStatus
             }
         }
@@ -1296,6 +1298,50 @@ Describe 'Windows server agent' {
             Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
             @(@((Get-TestSent)[3].events.logs)[0].items).Count | Should -Be 0
             $global:PlexusTestEventReads | Should -Be @('System:8-10', 'System:8-10', 'System:10-12', 'System:12-12')
+        }
+
+        It 'keeps reporting health across runs when Plexus rejects events with HTTP 422' {
+            Write-PlexusEventState -Path $StatePath -State @{ System = @{ sent = [long]8 } }
+            $global:PlexusTestEvents = @(New-TestEvent 9)
+            $global:PlexusTestFail = @('RejectEvents')
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            $global:PlexusTestEvents += New-TestEvent 10
+            $global:PlexusTestCpuRead = 0
+            $global:PlexusTestCpu[1].PercentProcessorTime = [uint64]2500000
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+
+            $sent = @(Get-TestSent)
+            $sent.Count | Should -Be 4
+            foreach ($i in 0, 2) {
+                @($sent[$i].events.logs[0].items).record | Should -Be @(9)
+                $sent[$i + 1].PSObject.Properties['events'] | Should -BeNullOrEmpty
+                $sent[$i + 1].kind | Should -BeExactly 'health'
+            }
+            $sent[1].cpu_percent | Should -Be 42.5
+            $sent[3].cpu_percent | Should -Be 75
+            Should -Invoke -ModuleName PlexusServerAgent Write-PlexusLog -Times 2 -Exactly -ParameterFilter {
+                $Message -like '*HTTP 422*without events*'
+            }
+            (Get-TestState).System.sent | Should -Be 8
+            (Get-TestState).System.through | Should -Be 9
+
+            # Once events are accepted, finish the pending batch before reading newer records.
+            $global:PlexusTestFail = @()
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            (Get-TestState).System.sent | Should -Be 9
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 0
+            @((Get-TestSent)[5].events.logs[0].items).record | Should -Be @(10)
+        }
+
+        It 'fails after one retry if Plexus also rejects the health readings without events' {
+            Write-PlexusEventState -Path $StatePath -State @{ System = @{ sent = [long]8 } }
+            $global:PlexusTestEvents = @(New-TestEvent 9)
+            $global:PlexusTestStatus = 422
+            Invoke-PlexusServerAgent -Kind health -ConfigDirectory $Agent | Should -Be 1
+            $global:PlexusTestBodies.Count | Should -Be 2
+            $global:PlexusTestBodies[1] | Should -Not -Match '"events"'
+            (Get-TestState).System.sent | Should -Be 8
+            (Get-TestState).System.through | Should -Be 9
         }
 
         It 'sends the same events again when Plexus accepted the report and the place could not be kept' {

@@ -36,6 +36,10 @@ class PlexusAgentError : System.Exception {
     PlexusAgentError([string]$message) : base($message) {}
 }
 
+class PlexusInvalidReport : PlexusAgentError {
+    PlexusInvalidReport() : base('Plexus rejected the report (HTTP 422); the server may be older than this agent') {}
+}
+
 function New-PlexusError {
     param([Parameter(Mandatory)][string]$Message)
     return [PlexusAgentError]::new($Message)
@@ -733,7 +737,7 @@ function Get-PlexusEventStatePath {
 
 function Read-PlexusEventState {
     # Per log: sent, the record the last accepted report read to, and through,
-    # the record a report read to that Plexus has not answered yet. No file:
+    # the record a report read to that Plexus has not accepted yet. No file:
     # no log was read before.
     param([Parameter(Mandatory)][string]$Path)
     $state = @{}
@@ -792,7 +796,7 @@ function Get-PlexusEventCheck {
             }
             $after = [long]$mark.sent
             $through = $newest
-            # A report Plexus did not answer is built again from the same records, so
+            # A batch Plexus has not accepted is built again from the same records, so
             # Plexus can tell it from a new one and nothing in it is counted twice.
             if ($mark.ContainsKey('through')) { $through = [long]$mark.through }
             if ($newest -lt $after -or $newest -lt $through) {
@@ -1495,7 +1499,7 @@ function Send-PlexusAgentReport {
     $body = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-PlexusJson $Report))
     if ($body.Length -gt $script:Protocol.MaxReportBytes) { throw (New-PlexusError 'the report is too large') }
     $status = Invoke-PlexusHttpPost -Url ($Server + $script:Protocol.ReportPath) -Token $Token -Body $body
-    if ($status -eq 422) { throw (New-PlexusError 'the Plexus server is older than this agent (HTTP 422)') }
+    if ($status -eq 422) { throw [PlexusInvalidReport]::new() }
     if ($status -ne 204) { throw (New-PlexusError ('Plexus did not accept the report (HTTP {0})' -f $status)) }
 }
 
@@ -1527,7 +1531,16 @@ function Invoke-PlexusAgentRun {
             return 0
         }
         $token = Read-PlexusAgentToken -Path (Join-Path $ConfigDirectory 'token.bin')
-        Send-PlexusAgentReport -Server $settings.server -Token $token -Report $report
+        try {
+            Send-PlexusAgentReport -Server $settings.server -Token $token -Report $report
+        } catch [PlexusInvalidReport] {
+            if ($null -eq $events) { throw }
+            Write-PlexusLog 'Plexus rejected the health report (HTTP 422); retrying without events'
+            $report.Remove('events')
+            Send-PlexusAgentReport -Server $settings.server -Token $token -Report $report
+            # Only the health readings were accepted. Keep the events pending for the next run.
+            return 0
+        }
         if ($null -ne $events) { Complete-PlexusEventState -ConfigDirectory $ConfigDirectory -Pending $events.pending }
         return 0
     } catch {
