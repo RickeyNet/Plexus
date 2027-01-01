@@ -511,6 +511,7 @@ def _json(text: object, kind: type):
 def _decode_run(row: dict | None) -> dict | None:
     if row is None:
         return None
+    row.pop("notified_channel_ids", None)
     row["graph"] = _json(row.pop("graph_json", None), dict)
     row["inputs"] = _json(row.pop("inputs_json", None), dict)
     row["host_ids"] = _json(row.get("host_ids"), list)
@@ -1017,8 +1018,24 @@ async def list_workflow_runs_to_notify(limit: int = 50) -> list[dict]:
     return runs
 
 
+async def claim_notice_channels(db, run, entries: list[tuple[str, int, int]]) -> None:
+    """Both notice passes hold the workflow run lock until their outbox commit.
+
+    Keep only channels not queued by the other pass, in place so queue_chosen
+    counts and wakes just those senders. The outbox itself can already have
+    been drained, and either channel selection may have changed meanwhile.
+    """
+    queued = set(_json(run["notified_channel_ids"], list))
+    entries[:] = [entry for entry in entries if entry[0] not in queued]
+    if entries:
+        queued.update(cid for cid, _, _ in entries)
+        await db.execute(
+            "UPDATE workflow_runs SET notified_channel_ids = ? WHERE id = ?", (json.dumps(sorted(queued)), run["id"])
+        )
+
+
 async def settle_workflow_run_notice(
-    run_id: int, entries: Iterable[tuple[str, int, int]] = (), payload: str = ""
+    run_id: int, entries: list[tuple[str, int, int]] | None = None, payload: str = "", *, state_rev: int | None = None
 ) -> list[dict] | None:
     """Settle the notice of how run ``run_id`` ended, in one transaction:
     mark the run (``notified_at``) and store ``payload`` in the
@@ -1028,17 +1045,20 @@ async def settle_workflow_run_notice(
     was settled before (another server had it, or an earlier pass) or has
     not ended (it was run again from a step meanwhile); else the outbox
     rows a full channel dropped."""
-    entries = list(entries)
     db = await _dbcore.get_db()
     try:
         async with db.atomic():
             cursor = await db.execute(
                 f"UPDATE workflow_runs SET notified_at = ? "  # nosec B608 - constant
-                f"WHERE id = ? AND notified_at IS NULL AND state NOT IN {_OPEN_SQL}",
-                (datetime.now(UTC).isoformat(), int(run_id)),
+                f"WHERE id = ? AND notified_at IS NULL AND state NOT IN {_OPEN_SQL} "
+                "AND state_rev = COALESCE(?, state_rev) RETURNING id, started_via, notified_channel_ids",
+                (datetime.now(UTC).isoformat(), int(run_id), state_rev),
             )
             dropped: list[dict] | None = None
-            if cursor.rowcount:
+            row = await cursor.fetchone()
+            if row is not None:
+                if entries and row["started_via"] == "schedule":
+                    await claim_notice_channels(db, row, entries)
                 dropped = await insert_notification_outbox_rows(db, entries, payload) if entries else []
         await db.commit()
         return dropped
@@ -1138,7 +1158,8 @@ async def rerun_workflow_run_from_step(run_id: int, step_key: str, *, state_rev:
             deadline = now + timedelta(minutes=minutes)
             await db.execute(
                 "UPDATE workflow_runs SET state = 'running', reason = '', finished_at = NULL, notified_at = NULL, "
-                "max_run_minutes = ?, deadline_utc = ?, advanced_at = ?, state_rev = state_rev + 1 WHERE id = ?",
+                "notified_channel_ids = NULL, max_run_minutes = ?, deadline_utc = ?, advanced_at = ?, "
+                "state_rev = state_rev + 1 WHERE id = ?",
                 (minutes, deadline.isoformat(), now.isoformat(), int(run_id)),
             )
         await db.commit()

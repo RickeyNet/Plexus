@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: A channel chosen for both a [workflow and its schedule](docs/workflows.md#notices) now gets one notice instead of two when a scheduled run fails or is cancelled.
 - Jobs: Choose **Notification channels** in the [workflow editor](docs/workflows.md#notices) for failed or cancelled runs and steps waiting for approval. Before, only the API could set them.
 - Fixed: Escape now cancels **Pick in Drawing** from anywhere in the [workflow editor](docs/jobs.md#the-workflow-editor). Before, pressing it in **Workflow name** could close the editor or ask you to discard changes.
 - Fixed: [Workflow steps](docs/workflows.md) that target failed devices now skip a successful device even when it shares a hostname with one that failed in the same Ansible job.

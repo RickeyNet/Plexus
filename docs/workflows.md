@@ -203,9 +203,9 @@ credential.
 | The workflow's notification channels | An approval step waits for a person | The step, a note for the approver, the time to answer by and a link |
 | The schedule's notification channels | A scheduled start ended as **failed** or **cancelled**, or made no run (missed, skipped or could not start). With **Also tell them when a run succeeds**, also a success | The schedule, the workflow, the scheduled time, the result, the reason and a link to the run's page (to the workflows when no run was made) |
 
-- A channel named by both the workflow and its schedule gets both notices
-  for a scheduled run that failed or was cancelled. Name a channel in one
-  place to hear once.
+- If the workflow and its schedule name the same channel, it gets one
+  notice when a scheduled run fails or is cancelled. It gets whichever
+  notice Plexus queues first. Approval requests are separate.
 - A notice is stored once for each channel when the run is over, also when
   two servers share the database or one restarts in the middle. The channel
   then sends it with its own retries. It can take up to 15 seconds.

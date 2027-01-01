@@ -862,6 +862,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     finished_at      TEXT,
     cancelled_by     TEXT    NOT NULL DEFAULT '',
     notified_at      TEXT,
+    -- Channels already queued for this scheduled run's end, by either notice pass.
+    notified_channel_ids TEXT,
     -- How it was started: '' by hand, 'schedule' or 'chat' (migration 0281).
     started_via      TEXT    NOT NULL DEFAULT '',
     destination_nonce TEXT

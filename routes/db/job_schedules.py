@@ -29,7 +29,7 @@ transaction that stores the notice in the notification outbox
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from datetime import UTC, datetime
 
 import routes.database as _dbcore
@@ -714,7 +714,7 @@ async def list_job_schedule_runs_to_notify(limit: int = 50, *, after_id: int = 0
     ``notify_on_success``, and its job's ``live_status`` (``None``: no job,
     or retention removed it), ``job_started_at`` and ``hosts_failed``. For
     a workflow's schedule (``target_kind``): ``workflow_name`` and its
-    workflow run's ``run_state`` and ``run_reason`` (``None``: no run, or
+    workflow run's ``run_state``, ``run_reason`` and ``run_state_rev`` (``None``: no run, or
     retention removed it)."""
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -722,7 +722,7 @@ async def list_job_schedule_runs_to_notify(limit: int = 50, *, after_id: int = 0
             f"""SELECT r.*, js.name AS schedule_name, js.saved_job_name, js.time_zone,
                       js.notify_channel_ids, js.notify_on_success, js.target_kind, js.workflow_name,
                       j.status AS live_status, j.started_at AS job_started_at, j.hosts_failed,
-                      wr.state AS run_state, wr.reason AS run_reason,
+                      wr.state AS run_state, wr.reason AS run_reason, wr.state_rev AS run_state_rev,
                       (SELECT MAX(id) FROM job_schedule_runs) AS sweep_end_id
                FROM job_schedule_runs r
                JOIN job_schedules js ON js.id = r.schedule_id
@@ -741,28 +741,39 @@ async def list_job_schedule_runs_to_notify(limit: int = 50, *, after_id: int = 0
 
 
 async def settle_job_schedule_run_notice(
-    run_id: int, entries: Sequence[tuple[str, int, int]] = (), payload: str = ""
+    run_id: int, entries: list[tuple[str, int, int]] | None = None, payload: str = "", run_state_rev: int | None = None
 ) -> list[dict] | None:
     """Settle the notice of run ``run_id`` in one transaction: mark the run
     (``notified_at``) and store ``payload`` in the notification outbox for
     each ``(channel_id, severity_rank, queue_size)`` of ``entries`` (none:
     the run owes no notice). Either both are stored or neither, so a server
     that stops in between leaves the run for the next pass. ``None``, and
-    nothing stored, when the run was settled before (another server had it,
-    or an earlier pass); else the outbox rows a full channel dropped
+    nothing stored, when the run was settled before or the workflow run
+    left ``run_state_rev``; else the outbox rows a full channel dropped
     (``add_notification_outbox``)."""
     db = await _dbcore.get_db()
     try:
         async with db.atomic():
-            # The second of two servers waits here for the first one's
-            # commit, then matches no row.
-            cursor = await db.execute(
-                "UPDATE job_schedule_runs SET notified_at = ? WHERE id = ? AND notified_at IS NULL",
-                (_now(), int(run_id)),
-            )
+            workflow_run = None
+            if run_state_rev is not None:
+                # Serialize with the workflow notice, even on another server.
+                # A rerun since the read needs a fresh decision next pass.
+                cursor = await db.execute(
+                    "SELECT id, state_rev, notified_channel_ids FROM workflow_runs "
+                    "WHERE id = (SELECT workflow_run_id FROM job_schedule_runs WHERE id = ?) FOR UPDATE",
+                    (int(run_id),),
+                )
+                workflow_run = await cursor.fetchone()
             dropped: list[dict] | None = None
-            if cursor.rowcount:
-                dropped = await insert_notification_outbox_rows(db, entries, payload) if entries else []
+            if run_state_rev is None or (workflow_run is not None and workflow_run["state_rev"] == run_state_rev):
+                cursor = await db.execute(
+                    "UPDATE job_schedule_runs SET notified_at = ? WHERE id = ? AND notified_at IS NULL",
+                    (_now(), int(run_id)),
+                )
+                if cursor.rowcount:
+                    if entries and workflow_run is not None:
+                        await _workflows.claim_notice_channels(db, workflow_run, entries)
+                    dropped = await insert_notification_outbox_rows(db, entries, payload) if entries else []
         await db.commit()
         return dropped
     except Exception:

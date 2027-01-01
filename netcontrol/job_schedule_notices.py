@@ -25,7 +25,8 @@ closed the runs whose job ended:
 A workflow's schedule gets the same single notice, about the whole
 workflow run: how the run ended and a link to it. It never names a step,
 a step's job or a device, and the jobs of the steps make no notice of
-their own here.
+their own here. The two notice passes share the channels already queued
+on the workflow run, so each channel gets only the first notice.
 
 The channels are read when the run ends, so a change of the choice applies
 to the runs that end after it.
@@ -231,12 +232,13 @@ async def _settle(run: dict, base_url: str) -> int:
             if result in ("failed", "partial") and run.get("job_id") is not None:
                 devices = await db.get_job_failed_hosts(int(run["job_id"]), MAX_DEVICES)
             notice = build_notice(run, devices, base_url)
-    if notice is None:
-        await db.settle_job_schedule_run_notice(run_id)
-        return 0
 
-    async def _store(entries: list[tuple[str, int, int]], payload: str) -> list[dict] | None:
-        return await db.settle_job_schedule_run_notice(run_id, entries, payload)
+    async def _store(entries: list[tuple[str, int, int]] | None = None, payload: str = "") -> list[dict] | None:
+        return await db.settle_job_schedule_run_notice(run_id, entries, payload, run.get("run_state_rev"))
+
+    if notice is None:
+        await _store()
+        return 0
 
     queued = await notification_channels.queue_chosen(run["notify_channel_ids"], notice, _store)
     if queued:

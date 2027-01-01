@@ -1962,7 +1962,8 @@ async def queue_chosen(channel_ids: Any, notice: dict, store: Any) -> int | None
     ``store(entries, payload)`` stores the outbox rows (the arguments of
     ``db.add_notification_outbox``) together with the caller's own mark
     that the notice is queued, in one transaction, and is called even with
-    no entries. It returns the rows a full channel dropped, or ``None``
+    no entries. It may remove entries in place for channels already queued
+    by another notice pass. It returns the rows a full channel dropped, or ``None``
     when it stored nothing because the notice had been queued before.
 
     Returns how many channels the notice was queued for; ``None`` when it
