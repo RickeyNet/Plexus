@@ -276,6 +276,22 @@ async def test_only_allow_listed_properties_are_kept():
     assert "chassisId" in selected and "key" not in selected and "cert" not in selected
 
 
+async def test_ssl_profiles_keep_only_certificate_references_even_on_later_pages():
+    fake = _FakeBigIp()
+    fake.max_page = 1
+    fake.collections[sample.CLIENT_SSL_PATH][1]["certKeyChain"][0]["key"] = _SECRET_MARK
+    fake.collections[sample.SERVER_SSL_PATH][0]["passphrase"] = _SECRET_MARK
+    async with _client(fake) as client:
+        extras = await collector_module.collect_extras(client)
+    assert _SECRET_MARK not in json.dumps(extras)
+    profiles = _by_path(extras["certificates"]["client_ssl_profiles"])
+    assert profiles[sample.PROFILE_WWW]["certKeyChain"] == [
+        {"name": "www", "cert": sample.CERT_WWW, "chain": sample.CERT_CHAIN}
+    ]
+    assert profiles[sample.PROFILE_API]["defaultsFrom"] == sample.PROFILE_WWW
+    assert not fake.tokens
+
+
 async def test_only_read_calls_are_sent_and_the_token_is_given_back():
     fake = _FakeBigIp()
     raw = await _collect(fake)

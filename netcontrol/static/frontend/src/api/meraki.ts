@@ -32,7 +32,8 @@ export type CloudProvider =
   | "panorama"
   | "appgate"
   | "opnsense"
-  | "vsphere";
+  | "vsphere"
+  | "bigip";
 
 /** Clouds whose accounts are Cloud Visibility accounts that also feed the map. */
 export type CloudAccountProvider = "aws" | "azure" | "gcp";
@@ -46,6 +47,7 @@ export const ORG_PROVIDERS: readonly CloudProvider[] = [
   "appgate",
   "opnsense",
   "vsphere",
+  "bigip",
 ];
 
 /** Every Cloud Visibility cloud, in display order. */
@@ -200,6 +202,12 @@ export interface VsphereBuildOptions {
   ca_pem: string;
 }
 
+export interface BigIpBuildOptions {
+  username: string;
+  ca_pem: string;
+  login_provider: string;
+}
+
 export type OrgBuildOptions =
   | MerakiBuildOptions
   | CatoBuildOptions
@@ -207,14 +215,15 @@ export type OrgBuildOptions =
   | PanoramaBuildOptions
   | AppgateBuildOptions
   | OpnsenseBuildOptions
-  | VsphereBuildOptions;
+  | VsphereBuildOptions
+  | BigIpBuildOptions;
 
 /**
  * A Meraki organization, a Cato account (`provider` 'cato'), a Cisco FMC
  * (`provider` 'fmc'), a Palo Alto Panorama (`provider` 'panorama') or an
  * Appgate SDP collective (`provider` 'appgate'), an OPNsense firewall
  * (`provider` 'opnsense') or a VMware vCenter or ESXi host (`provider`
- * 'vsphere').
+ * 'vsphere') or an F5 BIG-IP appliance ('bigip').
  */
 export interface MerakiOrg {
   id: number;
@@ -386,9 +395,9 @@ export interface MerakiValidateResult {
   message: string;
   organizations: { id: string; name: string }[];
   /**
-   * vSphere only, on a failed test: 'password' (the user name or password was
+   * vSphere or BIG-IP, on a failed test: 'password' (the user name or password was
    * refused), 'certificate' (the server certificate is not trusted),
-   * 'permission' (the account lacks a right or sees nothing), or '' for any other failure.
+   * 'permission' (the account lacks a right or sees nothing), or another failure code.
    */
   reason?: string;
 }
@@ -1177,6 +1186,7 @@ export function useMerakiOrgs() {
         appgate_default_options: AppgateBuildOptions;
         opnsense_default_options: OpnsenseBuildOptions;
         vsphere_default_options: VsphereBuildOptions;
+        bigip_default_options: BigIpBuildOptions;
       }>("/sources", { signal }),
     // Keeps the "Building" badge honest for builds this tab isn't tracking
     // (started in another tab, or before a page reload).

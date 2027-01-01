@@ -23,7 +23,7 @@ import { usePendingKeys } from '@/lib/usePendingKeys';
 import { providerLabel } from '@/pages/Topology/helpers';
 
 import { ScopeLabel } from './ScopeLabel';
-import { ENTITY_TYPE_LABELS, INTEGRATION_PROVIDERS, slaTargetScopeLabel, type TargetScope } from './slaTargetScope';
+import { INTEGRATION_PROVIDERS, slaTargetScopeLabel, targetEntityTypes, type TargetScope } from './slaTargetScope';
 
 // SLA targets are configuration (Monitoring -> Configure -> SLA Targets). The
 // server evaluates every enabled target over its window after each hourly
@@ -293,7 +293,11 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
                 id={`${formId}-provider`}
                 className="form-select"
                 value={provider}
-                onChange={(e) => { setProvider(e.target.value); setProviderError(''); }}
+                onChange={(e) => {
+                  setProvider(e.target.value);
+                  setProviderError('');
+                  if (!targetEntityTypes(e.target.value)[entityType]) setEntityType('');
+                }}
                 aria-invalid={!!providerError}
               >
                 <option value="">Select integration…</option>
@@ -307,7 +311,7 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
               <label className="form-label" htmlFor={`${formId}-entity-type`}>Applies to</label>
               <select id={`${formId}-entity-type`} className="form-select" value={entityType} onChange={(e) => setEntityType(e.target.value)}>
                 <option value="">Everything the integration tracks</option>
-                {Object.entries(ENTITY_TYPE_LABELS).map(([value, label]) => (
+                {Object.entries(targetEntityTypes(provider)).map(([value, label]) => (
                   <option key={value} value={value}>{label}</option>
                 ))}
               </select>

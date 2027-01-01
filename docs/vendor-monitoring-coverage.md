@@ -19,7 +19,7 @@ poll pipeline below), `ping` (the poll pipeline, ICMP only), `source` (not
 polled: up / down is the state of the topology source device the host was
 imported from, so its availability, SLA and alerts are the topology
 pipeline's, for every provider that reports device entities: Meraki, Cato,
-FMC, Panorama, Appgate, OPNsense, AWS, Azure and GCP alike) and `off`
+FMC, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, AWS, Azure and GCP alike) and `off`
 (inventory only: no poll, no availability, no alert). The source import links
 the hosts it adds to their source device; older hosts are linked best effort
 by address or name. In **Map Sources > Import devices**, selecting an existing
@@ -28,7 +28,7 @@ current group. Devices of AWS, Azure and GCP accounts are not offered by
 **Import devices** today, so their hosts get the link from that best-effort
 match only.
 
-Inventory hosts (anything added to Inventory, polled by SNMP/SSH/ICMP) go
+Polled inventory hosts (full or ping-only mode) go
 through the poll pipeline in `netcontrol/routes/monitoring.py`: per-poll
 availability transitions, uptime %, latency, jitter, packet loss, MTTR/MTTD,
 hourly and daily rollups in `sla_metrics`, and SLA targets evaluated on the
@@ -49,7 +49,7 @@ entities go through the topology availability tracker
 against the last known state, persists transitions, computes time-weighted
 uptime % and alerts on down/degraded. It also stores the latency, jitter and
 loss a vendor reports for an entity, and the traffic rate (bits per second
-in / out) of an entity whose vendor reports byte counters, computed between
+in / out) of an entity whose vendor reports byte or bit counters, computed between
 two readings (stored collections and, for an OPNsense firewall in the inventory, its monitoring polls; `netcontrol/integrations/traffic.py`; raw samples
 plus daily rollups kept for the SLA retention), and SLA targets with a `provider` are evaluated on the
 server in the scheduled SLA pass for the tracked entities they cover
@@ -79,6 +79,8 @@ no poll row, availability transition or alert, and its SLA shows no data.
 
 | Vendor / source | Entities tracked | State source | Latency / loss / jitter | SLA targets | Notes |
 |---|---|---|---|---|---|
+| [Cisco Catalyst SD-WAN](cisco-sdwan.md) | Collector only: controllers, WAN edges, sites, logical transports and directed BFD sessions | Preliminary state translation from one collection | None | None | No source registration, scheduled reads, stored availability or alerts. Target: single-tenant Manager 20.18.1. Not verified on a fabric. |
+| [F5 BIG-IP](f5-big-ip.md#availability-and-sla) | Appliance and peers, floating traffic groups by device, configuration sync, virtual servers, pools, pool members and certificates in use | Failover, sync, service status and certificate expiry per collection. A working pool with an enabled member down is degraded. Disabled services are unknown. | Connection counts and traffic rates where reported. [Appliance health](f5-big-ip.md#appliance-health) with history and alerts: CPU, memory, logical disks, power supplies, fans, temperatures and interfaces. No latency, loss or jitter. | Uptime for all tracked entities | Health readings and [read-only configuration backups](f5-big-ip.md#configuration-backups) are local to the appliance that answers. Active and standby are up; forced-offline devices are degraded. Failed reads do not mark objects down. No separate status pass. Field names and status words are based on invented samples, not verified on hardware. |
 | Cisco IOS / IOS XE / IOS XR / NX-OS / ASA (inventory) | host, interfaces | SNMP + ICMP poll | Yes (ICMP) | Yes | Full pipeline. |
 | Check Point Gaia Security Gateway (`checkpoint_gaia`) | host, interfaces | SNMP + ICMP poll | Yes (ICMP) | Yes (host) | Check Point product ID and an answer to `fwNumConn` (even zero). `sysName`, appliance product name and serial, `svnVersion`, `procUsage`, active / total real RAM in bytes, concurrent connections and IF-MIB. A generic Linux ID or a view hiding the firewall counter prevents recognition. Appliance objects may be absent on open servers. |
 | SonicWall SonicOS (`sonicwall_sonicos`) | host, interfaces | SNMP + ICMP poll | Yes (ICMP) | Yes (host) | SonicWall enterprise ID plus an answer to `sonicCurrentRAMUtil` to exclude other products. `sysName`, common model, serial and firmware objects, instantaneous CPU and RAM percentages, connection cache entries and IF-MIB. Gap: no RAM capacity from those percentages. Restricted views can hide the identification objects. |
@@ -191,6 +193,7 @@ never adds or removes an entity (`netcontrol/routes/source_status.py`,
 
 | Vendor / source | Status read | Calls per read | Notes |
 |---|---|---|---|
+| F5 BIG-IP | No | None | State, service traffic, health and certificate expiry are read on collection. The default inventory import uses source status, not a separate poll. |
 | Cisco Meraki | Yes | `devices/statuses`, `uplinks/statuses`, `appliance/vpn/statuses` (3 organization calls, paginated) | Devices, uplinks, AutoVPN and third-party VPN tunnels. Same paced client as the alert poll. A refused uplink or VPN call is one warning (those keep their state); a refused device status call fails the read. |
 | Cato Networks | Yes | `accountSnapshot` sites query (1 GraphQL call; the reduced queries when the full one is refused, each one warning) | Sites, Sockets, WAN links and IPsec tunnels. |
 | AWS | Yes | Per region: `ec2:DescribeInstanceStatus` (`IncludeAllInstances`), `DescribeVpnConnections`, `DescribeTransitGatewayAttachments`, `DescribeVpcPeeringConnections`, `directconnect:DescribeConnections`, `DescribeVirtualInterfaces` | Instances, VPN connections (with tunnel telemetry), TGW / VGW attachments, VPC peerings, Direct Connect connections and circuits. Needs `ec2:DescribeInstanceStatus` (the discovery does not; the EC2 status alert feed does); an access-denied call is one warning. Not refreshed: managed services, NAT and Direct Connect gateways, gateway associations (discovery only). |
@@ -208,14 +211,18 @@ acknowledge and Suppressions instead.
 
 | Vendor / source | Mute (entity or site, server-side, no alert or notification while muted) | Removed when gone at the source | Faster than the next collection |
 |---|---|---|---|
+| F5 BIG-IP | Yes | Devices, HA links and services require complete availability data, including member readings. Certificates require a complete assignment and file list. Incomplete reads preserve unseen records of the affected types. | No |
 | Cisco Meraki | Yes | Yes: devices at any stored collection; uplinks and tunnels when no organization-wide call failed | Yes, for a device that had an open Meraki alert: confirmed with one API call by the alert poll, about a minute |
 | Cato Networks | Yes | Yes, at a collection with no warnings (a refused `accountMetrics` link measurement aside) and no site marked not collected | No |
 | Cisco FMC, Palo Alto Panorama, Appgate SDP | Yes | Yes, at a collection with no warnings | No |
 | OPNsense | Yes (muting the firewall covers its CARP groups and their failover warnings, its services, its certificates with their expiry alerts, its IDS alerts and its rule change alerts) | Yes, at a collection with no warnings other than informational ones (an incomplete security audit, a pending firmware update, audit findings, config.xml not stored, a CARP VIP in INIT or a CARP demotion, certificates expiring, certificates read from config.xml or not read on a release without the trust API) | No |
 | AWS, Azure, GCP | Yes | Partly: at a discovery with no warnings and no *not collected* network (a peered VPC or VNet outside the collected accounts and regions). One failed region or account, or one such peering, keeps everything of that cloud `unknown` until the retention cleanup. Gap: removal per account and region | No |
 
-A removal that cannot be trusted (any other collection) leaves the entity
-`unknown` until the retention cleanup, as before.
+When a collection cannot confirm removal, most sources mark the missing
+entity `unknown` until it returns or retention cleanup removes it. BIG-IP
+keeps the last state for uptime and the last traffic group role for
+failover comparisons. An explicit `unknown` reading is different: that
+time is excluded from uptime.
 
 ### Certificate expiry
 
@@ -230,6 +237,7 @@ certificate is replaced and removed; mutes apply.
 
 | Vendor / source | Certificates tracked | Source | Notes |
 |---|---|---|---|
+| F5 BIG-IP | Certificate and chain files in use by virtual servers | Client and server SSL profiles, including inheritance, and SSL certificate files | [Expiry alerts](f5-big-ip.md#virtual-server-certificates) at 30 days, 7 days and expiry. Unused files are shown on the appliance only. |
 | OPNsense | Yes: certificates in use, and the CAs a tracked certificate or a service depends on; unused and user certificates are listed only | `trust/cert/search`, `trust/ca/search` (24.7+; the private keys in the answer are dropped at once), else the `<cert>` / `<ca>` of `config.xml` | Days left worked out at each collection; fixed thresholds. `docs/opnsense-topology.md#certificates`. |
 | Inventory hosts, every vendor (Cisco IOS / IOS XE / NX-OS / ASA / FTD, Juniper, Arista, Fortinet, PAN-OS, Meraki and Cato devices in the inventory, OPNsense, APC ...) | Yes: the certificate each host presents on its management address on the configured TLS ports (443 by default; more per group and per host; a host or group can opt out) | A TLS handshake from the Plexus server, daily by default (`netcontrol/cert_inventory.py`, the certificate inventory); nothing sent after the handshake; hosts whose address awaits an admin's confirmation are not contacted | Server-side alerts into `monitoring_alerts` on the host: `cert_expiry` warning / critical / expired with configurable thresholds (30 / 7 days by default), each tier once, resolved when the renewed certificate is read; `cert_weak` (RSA under 2048 bits, SHA-1 / MD5 signature; info, can be turned off); `cert_changed` (off by default). No second expiry alert for a port a synthetic probe with certificate alerts watches, or an OPNsense certificate the tracker above alerts on. Manual entries for certificates no handshake reaches. Vendor-neutral: checked against invented local TLS servers in the tests, not a live device of each vendor. `docs/certificate-monitoring.md`. |
 | Cloud and controller certificates (Cato, AWS, Azure, Meraki, FMC, Panorama, Appgate, GCP) | No (a certificate an inventory host of these serves on its address is checked as above; a manual entry covers the rest) | None | Gap. Candidates: AWS Certificate Manager (`ListCertificates`, `NotAfter`, `InUseBy`), Azure Key Vault / App Service certificates, FMC / FDM internal certificates, VPN (IKE) and RADIUS (EAP) certificates, which no TLS handshake to the management address reads. |
@@ -285,6 +293,7 @@ with invented rows shaped as its MIB text defines them.
 
 | Vendor / platform | Power supplies | Fans | Temperature | Notes |
 |---|---|---|---|---|
+| F5 BIG-IP | Failed count, critical | Failed count, warning | Hottest reading; critical at a sensor's own high limit | [Reporting appliance only](f5-big-ip.md#appliance-health), from `sys/hardware` at collection. A partial list can show failure without confirming recovery. |
 | Cisco IOS / IOS XE / NX-OS / IOS XR / ASA / FTD | CISCO-ENVMON-MIB `ciscoEnvMonSupplyState`, else CISCO-ENTITY-FRU-CONTROL-MIB `cefcFRUPowerOperStatus` (rows not on kept when `entPhysicalClass` is powerSupply(6); `cefcFRUPowerAdminStatus` off(2) is an operator's) | `ciscoEnvMonFanState`, else `cefcFanTrayOperStatus` | `ciscoEnvMonTemperatureState` (warning, critical, shutdown), else CISCO-ENTITY-SENSOR-MIB `entSensorThresholdEvaluation` of celsius sensors (minor: warning; major, critical: critical) | Every CiscoEnvMonState, PowerOperType and fan tray value classified. Which table a model answers (ENVMON on IOS / IOS XE; FRU and sensor tables on NX-OS) is not confirmed per platform; the poll takes the first that has rows. ASA / FTD answers not confirmed. |
 | Juniper Junos | JUNIPER-MIB `jnxFruState` of FRU types powerEntryModule(7), powerDistributionUnit(17), powerSupplyModule(18) | `jnxFruState` of fan(13) | Gap | One walk of `jnxFruTable` shared with module health; `jnxFruOfflineReason` tells an operator's offline. Gap: JUNIPER-MIB gives temperature readings (`jnxOperatingTemp`) but no per-sensor threshold or state. |
 | Arista EOS | ENTITY-STATE-MIB `entStateOper` of entities of class powerSupply(6); `entStateAdmin` locked(2) is an operator's | ARISTA-ENTITY-SENSOR-MIB `aristaFanStateOper` | ENTITY-STATE-MIB `entStateAlarm` (critical / major: critical; minor / warning: warning) of sensors whose `entPhySensorType` is celsius | EOS lists ENTITY-STATE-MIB as supported; which entities it fills, and whether it sets `entStateAlarm` on sensors (its `aristaEntSensorAlarm` notification carries it), is not confirmed on a device. |
@@ -463,6 +472,7 @@ rows shaped as its MIB text defines them.
 
 | Vendor / platform | HA / redundancy units | HA links | VRRP / HSRP | Notes |
 |---|---|---|---|---|
+| F5 BIG-IP | Appliance roles, floating traffic groups per device and configuration sync | Peer links on the map are structural | No | A traffic group switching between active and standby raises a warning. Sync problems are degraded, not downtime. |
 | Check Point Gaia | `haState` and `haStatCode` (working, attention, down) | Gap | VRRP below | Local cluster member readings, not a peer or heartbeat alert. |
 | SonicWall SonicOS | Gap | Gap | VRRP below | No pollable HA role in the cited firewall and common MIBs. A change of serial does not establish HA state. |
 | WatchGuard Firebox | FireCluster enabled, both roles and each member's system, hardware and monitored port health | Gap | VRRP below | WATCHGUARD-CLUSTER-STATUS-MIB readings. Member IDs are not documented as serials. A backup role is not a failure. |
@@ -631,6 +641,7 @@ was checked against a live device.
 
 | Vendor / platform | Table source | Parsed into history | Distance / metric | Status | Notes |
 |---|---|---|---|---|---|
+| F5 BIG-IP | Self addresses and static routes from iControl REST | No | No | Map and path trace | [IPAM](ipam.md#where-subnets-come-from) lists connected self IP subnets, not static routes. The forwarding view comes from collection. No dynamic routes. |
 | Cisco IOS / IOS XE | SSH `show ip route` + `show ip route vrf *` | Yes | Yes | Yes | |
 | Cisco NX-OS | SSH `show ip route` + `vrf all` | Yes (best paths, ECMP) | Yes | Yes | |
 | Cisco IOS XR | SSH `show route` + `vrf all` | Yes | Yes | Yes | |
@@ -699,6 +710,7 @@ reads), so down detection needs no per-vendor setup.
 | Cato | Yes, as above | Yes: Sockets behind their site, the secondary Socket of an HA pair behind the primary, WAN links and tunnels behind their Socket, a site behind the inventory hosts of its Sockets. Not derived: the hosts a site serves (not collected) |
 | AWS, Azure, GCP | Yes, as above | Partial: VPN connections, Direct Connect / ExpressRoute / Interconnect circuits and peerings behind a tracked gateway at their ends. Not derived: resources reachable only through a connection (the snapshot holds no such relation) |
 | OPNsense sources | Yes, as above | Yes: gateways, tunnels, OpenVPN servers, services, certificates and CARP groups behind the firewall; tunnels behind the gateways when every gateway is down. Not derived: which gateway a tunnel leaves through |
+| F5 BIG-IP | Yes, as above | Pool members behind their pool; a pool behind its enabled virtual servers when all are down. |
 | FMC, Panorama, Appgate | Yes, as above | Partial: uplinks, tunnels and HA / peer links behind their device; Appgate appliances behind their site. Not derived: managed devices behind their manager (not tracked) |
 | Inventory host <-> collected entity | | Yes: an entity matched to an inventory host (the same device) is behind it while it is reported down; the `host_down` message counts them |
 
@@ -738,7 +750,7 @@ discovery reads, and Meraki switches through their source.
 |---|---|---|
 | SNMP-polled inventory hosts (Cisco IOS / IOS XE / NX-OS / ASA / FTD, Juniper, Arista, Fortinet, PAN-OS, HPE Aruba, Netgear, APC, OPNsense, Cato Sockets and the rest) | Yes | Yes |
 | ICMP-only and SSH-only inventory hosts (no interface table) | No (gap) | No (gap) |
-| API-collected entities (Meraki, Cato, FMC, Panorama, Appgate, OPNsense sources, AWS, Azure, GCP) | No (gap): their links and tunnels have the topology availability tracker and SLA targets instead | No (gap) |
+| API-collected entities (Meraki, Cato, FMC, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, AWS, Azure, GCP) | No (gap): tracked entities have topology availability and SLA targets instead | No per-interface rules. BIG-IP has an appliance-wide count of down interfaces. |
 
 Gaps for every vendor: an interface alert is not tied to a neighbor host
 that is down; an interface critical only through its neighbor link raises
@@ -782,6 +794,8 @@ per CVE (`cve_enrichment`) and persisted on the advisory. See
 
 | Vendor / platform | Version source | Advisory source | Status | Notes |
 |---|---|---|---|---|
+| [Cisco Catalyst SD-WAN](cisco-sdwan.md) | Collector only: device version by UUID, with inventory fallback and preliminary role/model classification | None | None | No tracker import yet. Manager, Controller, Validator and vEdge product matches and IOS XE build strings need qualification before Cisco advisory checks. |
+| F5 BIG-IP | Each appliance and peer reporting a version in the latest collection; active software volume as fallback for the local appliance. Platform `bigip`. | Manual / import | Manual | No verified feed for F5's security or support policy articles. A build-only fix still matches the affected version. [Advisory and lifecycle examples](f5-big-ip.md#software-versions-advisories-and-end-of-support) |
 | Cisco IOS / IOS XE / IOS XR / NX-OS / ASA / FTD / FMC / FXOS | SNMP sysDescr, SSH `show version` at inventory discovery / sync (service credential by default; also sets model, serial and device type), FMC snapshot | Cisco PSIRT openVuln (version query, with the advisories' Cisco bug IDs), manual, import. Cisco field notices: manual / import (kind `field-notice`, matched and alerted like advisories; `*` with a model match for hardware notices) | Yes (advisories); Manual (field notices) | Scheduled sync; advisories without a version match (product-family only) are not synced. Field notices: gap, no automatic source (Cisco publishes no public field notice feed, and cisco.com refuses automated clients); candidate: the CX Cloud API product-alerts field notices (`apix.cisco.com/cs/api/v2/product-alerts/field-notices`), which needs a CX Cloud API entitlement. |
 | Cisco Meraki MX / MS / MR / MG / MV / MT | Meraki org snapshot firmware (the device's version); the Dashboard firmware status of each network, read on each collection (an alert, not an advisory source) | Cisco PSIRT product search per Meraki family, with affected and first-fixed firmware from each advisory's Cisco CSAF document; NVD as a second source for ranges (both opt-in under Settings → Meraki advisories); manual / import as well | Partial | Off by default. An advisory with no affected firmware for a family produces unconfirmed matches at the advisory's severity. Only confirmed matches can trigger notifications. Gap: Meraki's known-issue lists in firmware release notes are not available through the API, so they are not read. The CSAF layout Cisco uses for Meraki firmware ranges and the product search's wildcard are read from Cisco's documentation and sample data, not yet checked against a live Cisco answer. |
 | Cato Socket | Cato `accountSnapshot` Socket version; inventory `cato_socket` firmware from `socketFirmwareVersion` over SNMP | Manual / import | Manual | Cato publishes no vulnerability API; release notes only. |
@@ -884,6 +898,7 @@ tracker's channels, which resolve when the device is upgraded.
 
 | Vendor / platform | Series source | End-of-life source | Alerting | Notes |
 |---|---|---|---|---|
+| F5 BIG-IP | Version prefix on a component boundary, such as `17.1` | Manual | Yes, once entered | Unknown until a matching release series has a date. |
 | OPNsense | The version (`25.1.4_1` is `25.1`; business edition `24.10`) | Yes: built-in estimate by release cadence (a series ends when its successor ships; estimated as the last day of the successor's release month, never early), confirmed by the firewall's own major-upgrade report (`upgrade_major_version`), administrator entry overrides | Yes | The firewall's details show the series status and an end-of-life series is an informational collection warning. |
 | VMware ESXi, VMware vCenter Server | The version: the release, its first two numbers (`8.0.3-24022510` is `8.0`); an administrator's entry that matches the version wins | Partial: a built-in list of the end of general support Broadcom published per release (`VSPHERE_GENERAL_SUPPORT`: 6.5 and 6.7 2022-10-15, 7.0 2025-10-02, 8.0 2027-10-11; source `published`), administrator entry overrides | Yes | Gap: the list is not a feed, so a date Broadcom moves or a new release reaches Plexus only with an update or an entry. 9.0 is not in it (no published date was confirmed) and reads `unknown` until an entry exists. End of technical guidance, two years later, is not tracked: no security patches are released in it. |
 | Windows Server (Hyper-V servers) | The build, the first three numbers of the version (`10.0.20348.2227` is `10.0.20348`); an administrator's entry that matches the version wins | Partial: a built-in list of the end of extended support Microsoft published per long-term release (`WINDOWS_SERVER_SUPPORT`: 2016 2027-01-12, 2019 2029-01-09, 2022 2031-10-14, 2025 2034-11-14; source `published`), administrator entry overrides | Yes | Gap: the list is not a feed, so a date Microsoft moves or a new release reaches Plexus only with an update or an entry. Annual Channel releases and any other build read `unknown` until an entry exists. The end of mainstream support and paid Extended Security Updates are not tracked. |
@@ -898,6 +913,7 @@ in another (`netcontrol/integrations/pathtrace`, see `docs/path-trace.md`,
 
 | Vendor | Egress address of a flow to the internet | Public address of a resource as a trace destination | Filtering checked against the post-NAT source | Notes |
 |---|---|---|---|---|
+| F5 BIG-IP | Virtual server automap or a SNAT pool where configured | Virtual address and port to one available pool member | Listener selection, not packet filters or iRule execution | [Path Mode](f5-big-ip.md#topology-map-and-path-trace) uses the collected forwarding view and reverses translations for replies. Route domain 0 only. |
 | Cato Networks | Yes: INTERNET network rules (`policy.wanNetwork`) evaluated at the Cato Cloud; NAT gives the allocated IP (`popLocations.allocatedIpList`, else the allocated IP's name), several candidates checked each; VIA / OPTIMIZED / NONE give an unknown public address (a PoP's shared address is not reported); rules that match only by name are listed | n/a | n/a | Custom category contents are not in the API (reported as not collected); BACKHAUL egress is not traced past the site. |
 | Cisco Meraki | Partial: uplink NAT when the deployment mode is collected | Yes: 1:1 NAT, port forwarding | Yes (inbound rules) | |
 | OPNsense (inventory host with a config.xml backup) | Yes: automatic, hybrid and manual outbound NAT, source NAT rules and 1:1 NAT to the interface or target address | Yes: port forwards (wan address or a listed address) and 1:1 NAT | Yes: filter rules per interface in pf order (quick first, then last match), floating `out` rules | Read from the stored config.xml (`pathtrace/opnsense_config.py`); routes are the routing table the collection stores as the host's route capture (`pathtrace/opnsense_routes.py`: connected, static, DHCP / PPPoE / router advertisement, FRR, blackhole), whose live interface addresses also resolve a DHCP / PPPoE / DHCPv6 / track6 interface's address and network; before the first capture (or with the routing table option off) the configured static routes and default gateway, so a default-route-only destination is unknown; aliases config.xml cannot resolve (URL tables, GeoIP, ASN, host names, firewall-filled tables) are resolved from the pf tables the collection stores (`firewall/alias_util`, migration 0123: a complete table decides, a truncated one decides only what it holds, a missing one leaves the rule unknown; at most 9,999 entries per table, 30,000 and 30 tables per collection; bogon tables never read); policy-based routing, VPN interface rules, bogons and NPTv6 are notes. Rule views and backup-to-backup rule diffs: `docs/opnsense-topology.md`. |
@@ -950,6 +966,7 @@ matched inventory host) or the notification channels.
 
 | Vendor / source | Alert feed | Status | Notes |
 |---|---|---|---|
+| F5 BIG-IP | None | No | Plexus evaluates collected states, health and expiry. There is no separate event feed. |
 | Cisco Meraki | Assurance alerts polled every 60 s (`organizations/{id}/assurance/alerts`); optional webhook receiver (`POST /api/webhooks/meraki`) | Yes | `docs/meraki-alerts.md`. One alert per device and condition across both paths; device-down is not notified twice with the topology availability tracker. Checked end to end on invented data (`docs/meraki-alerts.md#checked-end-to-end`): poll and webhook ingestion, repeated deliveries, the degraded availability alert's message and **What Meraki reports** detail for MR, MS, MX, MG, MV and MT (Systems Manager and unknown types on the Meraki alert's page), unreadable or missing readings, and recovery. Gaps: a Meraki alert other than device-down and the degraded alert of the same device are both notified; no camera, Systems Manager or unknown-type detail beyond what the alert carries (no documented API call); not checked against a live organization. |
 | APC Smart-UPS (Network Management Card) | SNMP traps (PowerNet-MIB, v1 / v2c / v3) to the Plexus trap receiver (UDP 10162) | Yes | `docs/apc-ups.md#snmp-traps`. On battery, power restored, low battery, overload, bypass, off / sleep, battery replacement, no batteries and communication lost / established raise or resolve the poll's alerts on the matched `apc_ups` host, and every APC trap re-polls the host within seconds. Accepted only from an inventory host address (listener allowlist) with the host's stored SNMP community (SNMPv3: the host's SNMPv3 poll user), through the receiver's bounded queue. The receiver is turned on in Settings > Syslog & Traps and then starts with Plexus (Docker publishes host 162 to it). |
 | Synology NAS (DSM) | None | Not applicable | Synology's MIB guide: "DSM does not support SNMP traps". The NAS state arrives with the poll only; DSM's own notifications (e-mail, push) are not received. |
@@ -1148,7 +1165,8 @@ Monitoring > Events > Security (IDS) (`GET /api/monitoring/security-events`).
    CloudWatch and Azure Monitor tunnel traffic were built
    from the vendors' API references and sample answers; each page lists
    what was not checked against a live organization, account or
-   subscription.
+   subscription. The [BIG-IP limits](f5-big-ip.md#limits) list the unverified
+   role, release, collection and forwarding assumptions for physical and virtual appliances.
 10. Polled routing and optics gaps: OSPFv3 neighbors, Cisco IPsec
     tunnels on NX-OS and IOS XR (no crypto MIB) and an on-demand crypto
     map tunnel that fails after its traffic had stopped (reads as idle), optics on FortiOS, AOS-CX and Netgear (no light-level table

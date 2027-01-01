@@ -56,6 +56,11 @@ function cert(over: Partial<Certificate>): Certificate {
 const CERTS = [
   cert({}),
   cert({ key: 'manual:3', id: 3, source: 'manual', host_id: null, hostname: null, ip_address: null, port: null, name: 'VPN portal', tier: 'valid', days_left: 200, trusted: null, self_signed: false }),
+  cert({
+    key: 'bigip:4:cert:/Common/portal.crt', id: null, source: 'bigip', status: 'tracked', read_only: true,
+    host_id: null, hostname: null, ip_address: null, port: null, name: 'gateway /Common/portal.crt',
+    location: 'BIG-IP virtual server /Common/portal', tier: 'expiring', days_left: 20, trusted: null, self_signed: false,
+  }),
 ];
 
 vi.mock('@/components/Modal', () => ({
@@ -112,6 +117,14 @@ describe('CertificatesTab', () => {
     expect(html).toContain('None (not on an inventory device)');
     expect(html).toContain('aria-pressed="true"');
     expect(html).toMatch(/aria-pressed="true"[^>]*>Expired/);
+  });
+
+  it('opens a virtual server certificate and links to its own expiry alerts', () => {
+    const key = encodeURIComponent('bigip:4:cert:/Common/portal.crt');
+    const html = render(`/monitoring/devices/certificates?cert=${key}`);
+    expect(html).toContain('Certificate gateway /Common/portal.crt');
+    expect(html).toContain('BIG-IP virtual server /Common/portal');
+    expect(html).toContain(`subject_kind=certificate&amp;subject_ref=${key}`);
   });
 });
 

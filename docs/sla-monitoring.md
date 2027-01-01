@@ -197,7 +197,9 @@ pass, with the same metrics and the same met / warn / breach rule:
   circuits report traffic only (their vendors publish no latency, jitter or
   loss for them; a synthetic probe across the tunnel, see
   [Service monitoring](service-monitoring.md), measures one), and FMC,
-  Panorama, Appgate and GCP report none. See
+  Panorama, Appgate and GCP report none. For [F5 BIG-IP](f5-big-ip.md#availability-and-sla)
+  choose **Uptime %**. Its service traffic and connection counts do not
+  measure latency, jitter or loss. See
   [Meraki](meraki-topology.md#uplink-loss-and-latency),
   [Meraki AutoVPN](meraki-topology.md#autovpn-loss-latency-jitter-and-traffic) and
   [Cato](cato-topology.md#wan-link-rtt-jitter-and-loss) for what is read.

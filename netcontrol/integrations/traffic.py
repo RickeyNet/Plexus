@@ -1,4 +1,4 @@
-"""Traffic of tunnels from the cumulative byte counters a vendor reports.
+"""Traffic of tunnels and services from the cumulative counters a vendor reports.
 
 A normaliser that knows how many bytes a tunnel (or a VPN server) carried
 puts a ``traffic`` block on the snapshot edge or node (``traffic_block``):
@@ -7,7 +7,8 @@ puts a ``traffic`` block on the snapshot edge or node (``traffic_block``):
      "bytes_in": <total received by the device>, "bytes_out": <total sent>,
      "counters": {"<counter id>": [bytes_in, bytes_out], ...}}
 
-``bytes_in`` / ``bytes_out`` are what the vendor shows as totals.
+``bytes_in`` / ``bytes_out`` are totals in bytes. A block marked
+``counter_bits`` keeps the original bit counters for exact rate calculation.
 ``counters`` are the cumulative counters the rate is computed from, one per
 thing that has its own counter and its own life (an IPsec child SA, a
 WireGuard peer, an OpenVPN session), keyed so that a new life gets a new id
@@ -87,15 +88,25 @@ def counter_pair(bytes_in: Any, bytes_out: Any) -> list[int] | None:
     return [found[0], found[1]]
 
 
-def traffic_block(key: str, totals: list[int] | None, counters: dict[str, list[int]] | None) -> dict | None:
+def traffic_block(
+    key: str, totals: list[int] | None, counters: dict[str, list[int]] | None, *, counter_bits: bool = False
+) -> dict | None:
     """The ``traffic`` block of an edge or node (see the module doc), or
     ``None`` when nothing is known. Without ``totals`` the totals are the
-    sums of ``counters``."""
+    sums of ``counters``. Pass both in bits for a bit-counting source;
+    only the displayed totals are converted to bytes."""
     if totals is None and counters is not None:
         totals = [sum(c[0] for c in counters.values()), sum(c[1] for c in counters.values())]
     if totals is None:
         return None
-    return {"key": key, "bytes_in": totals[0], "bytes_out": totals[1], "counters": counters}
+    divisor = 8 if counter_bits else 1
+    return {
+        "key": key,
+        "bytes_in": totals[0] // divisor,
+        "bytes_out": totals[1] // divisor,
+        "counters": counters,
+        **({"counter_bits": True} if counter_bits else {}),
+    }
 
 
 def _counters(traffic: Any) -> dict[str, list[int]] | None:
@@ -131,9 +142,10 @@ def traffic_rates(
         return None, REASON_RESET
     delta_in = sum(v[0] for v in now.values()) - sum(v[0] for v in before.values())
     delta_out = sum(v[1] for v in now.values()) - sum(v[1] for v in before.values())
+    bits = 1 if current and current.get("counter_bits") else 8
     return {
-        "in_bps": round(delta_in * 8 / elapsed_seconds, 2),
-        "out_bps": round(delta_out * 8 / elapsed_seconds, 2),
+        "in_bps": round(delta_in * bits / elapsed_seconds, 2),
+        "out_bps": round(delta_out * bits / elapsed_seconds, 2),
     }, ""
 
 
@@ -213,12 +225,12 @@ def rate_since(
 
 
 def traffic_items(snapshot: dict | None) -> list[dict]:
-    """The nodes and edges of ``snapshot`` that carry a ``traffic`` block."""
+    """The nodes, edges and services of ``snapshot`` that carry a ``traffic`` block."""
     if not isinstance(snapshot, dict):
         return []
     return [
         item
-        for group in ("nodes", "edges")
+        for group in ("nodes", "edges", "services")
         for item in snapshot.get(group) or []
         if isinstance(item, dict) and isinstance(item.get("traffic"), dict)
     ]

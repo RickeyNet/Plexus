@@ -92,7 +92,7 @@ export function DevicesCard({
           <p>
             {filtered
               ? 'No device matches the filter.'
-              : 'No software versions yet. Poll your inventory (SNMP enrichment stores the version) or collect a Meraki, Cato or Cisco FMC topology, then Refresh.'}
+              : 'No software versions yet. Poll your inventory or collect a source that reports versions, such as Meraki, Cato, Cisco FMC or F5 BIG-IP, then Refresh.'}
           </p>
         </div>
       ) : (

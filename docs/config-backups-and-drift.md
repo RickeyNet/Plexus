@@ -28,8 +28,8 @@ You only see the tabs your features allow.
 
 Before you start you need:
 
-- Devices in an inventory group. Plexus reads configurations over SSH; an
-  OPNsense firewall is read over the API key of its OPNsense source.
+- Devices in an inventory group. Plexus reads configurations over SSH,
+  or through the device's source for OPNsense and F5 BIG-IP.
 - A credential that can log in to those devices and read the running
   configuration. Restore and revert also need the rights to change the
   configuration.
@@ -55,9 +55,10 @@ defaults**; diffs and restores use the plain form.
 ### Create a backup policy
 
 A policy backs up every host in one inventory group on a fixed interval.
-Devices are read over SSH with the policy's credential, except OPNsense
-firewalls, which are read over the API key of their OPNsense source (see
-[OPNsense firewalls](#opnsense-firewalls)).
+Devices are read over SSH with the policy's credential, except
+[OPNsense firewalls](#opnsense-firewalls) and
+[F5 BIG-IP appliances](f5-big-ip.md#configuration-backups), which use
+their own source logins.
 
 1. Open **Configuration > Backups**. **Policies** is selected.
 2. Click **New Policy**.
@@ -67,7 +68,7 @@ firewalls, which are read over the API key of their OPNsense source (see
    |---|---|
    | **Policy Name** | Required. |
    | **Inventory Group** | The group to back up. It cannot be changed later. |
-   | **Credential** | The SSH login. Admins also see **Service credentials**. **None (API-backed devices only, such as OPNsense)** backs up the group's OPNsense firewalls only; every other host gets an `error` backup that says the policy has no credential. |
+   | **Credential** | The SSH login. Admins also see **Service credentials**. **None (OPNsense and BIG-IP only)** backs up devices through their sources; each SSH host gets an `error` backup that says the policy has no credential. |
    | **Interval (hours)** | 1 to 168. Default 24. |
    | **Retention (days)** | 1 to 365. Default 30. |
 
@@ -169,6 +170,8 @@ where the find box searches that backup. The old **Config Search** address
 
 ### Restore a backup
 
+BIG-IP backups are read only. **Restore** and drift **Revert** are unavailable.
+
 1. In **History**, open the backup's **⋯** menu and choose **Restore**.
 2. In **Restore from Backup**, choose a **Credential for SSH** and click
    **Restore**.
@@ -210,11 +213,9 @@ one.
 
 1. Open **Configuration > Config Drift** and click **Capture Snapshot**.
 2. Choose a **Single Host** or **Or Entire Group**, and the
-   **Credentials**. An OPNsense firewall is never read over SSH: its
-   snapshot is its newest config.xml backup, so it needs no credential.
-   **None (OPNsense firewalls only)** captures the OPNsense firewalls of
-   the choice; any other host fails with a message that it needs a
-   credential.
+   **Credentials**. **None (OPNsense and BIG-IP only)** takes snapshots
+   from the newest successful backups of those devices. An SSH host
+   fails with a message that it needs a credential.
 3. Click **Capture**.
 
 A window shows progress for each host. After the capture Plexus runs the
@@ -255,6 +256,14 @@ the event resolved. A progress window shows each step. The event is marked
 resolved even when the device still differs after the push; in that case
 the window shows "Warning: device still shows drift after revert." Read
 the window before you move on.
+
+### F5 BIG-IP
+
+The reporting appliance's source collection (`bigip-api`) and backup policy
+(`bigip-manual`, `bigip-scheduled` or `bigip-syslog`) share one history.
+The scheduled drift check takes a snapshot when the latest successful
+backup differs from the last snapshot. See [BIG-IP configuration
+backups](f5-big-ip.md#configuration-backups) for the settings included.
 
 ### OPNsense firewalls
 
@@ -331,11 +340,11 @@ backup no longer has the rule that way. See
   group or credential deletes the policy.
 - **Policy credentials.** A scheduled run checks that the person who made
   the policy may still use the credential. If not, the policy's SSH hosts
-  are skipped and the run counts one error; its OPNsense firewalls are
+  are skipped and the run counts one error; its OPNsense and BIG-IP devices are
   still backed up. The edit dialog warns when the saved credential is not
   one you can use. **Run Now** checks that you may use it.
 - **No credential.** A policy without a credential backs up OPNsense
-  firewalls only; each SSH host of its group gets an `error` backup on
+  and BIG-IP devices only; each SSH host of its group gets an `error` backup on
   every run. Choose **None** in the dialog, or send `"credential_id": null`
   to the API, to clear a policy's credential.
 - **Drift needs snapshots.** The scheduled drift check compares each
@@ -410,7 +419,7 @@ POST /api/config-backups/policies
 ```
 
 `credential_id` is optional. Left out or `null`, the policy backs up
-OPNsense firewalls only. On `PUT`, leaving it out keeps the credential and
+OPNsense and BIG-IP devices only. On `PUT`, leaving it out keeps the credential and
 `null` clears it:
 
 ```json
@@ -441,7 +450,7 @@ POST   /api/config-drift/snapshots/capture-job          {"group_id", "credential
 POST   /api/config-drift/snapshots/capture-single-job   {"host_id", "credential_id"}
 POST   /api/config-drift/check                          {"host_id", "credential_id"}
        (capture and check: credential_id optional; left out or null, only
-        OPNsense firewalls are captured, any other host answers 400)
+        OPNsense and BIG-IP are captured, any other host answers 400)
 GET    /api/config-drift/events?status=open&host_id=&limit=
        (no diff_text: each row has diff_size, the diff's length in
         characters, and diff_key, equal for events with the same added

@@ -1,7 +1,7 @@
 # Certificate Monitoring
 
 Plexus keeps an inventory of the TLS certificates your devices use and
-alerts before they expire. It has three sources, shown in one list under
+alerts before they expire. It has four sources, shown in one list under
 **Monitoring > Devices > Certificates** (`/monitoring/devices/certificates`;
 the old `/monitoring/certificates` still opens it) and on each device
 page's Hardware tab, under **Certificates**:
@@ -16,6 +16,9 @@ page's Hardware tab, under **Certificates**:
   reports through its API (see
   [OPNsense certificates](opnsense-topology.md#certificates)). They are
   listed read only; their alerts come from the OPNsense tracker.
+- **BIG-IP certificates.** Certificates and chains assigned through the SSL
+  profiles of [virtual servers](f5-big-ip.md#virtual-server-certificates).
+  The read-only rows name the virtual servers that use each file.
 
 ## Where it is and what you need
 
@@ -178,8 +181,8 @@ default). See [Data Retention](../DATA_RETENTION.md).
 - Trust is checked against the Plexus server's system trust store; a
   certificate of an internal CA counts as not trusted unless that CA is in
   the store.
-- The OPNsense certificates in the list use the OPNsense tracker's own fixed
-  thresholds (30 and 7 days), which its alerts follow.
+- OPNsense and BIG-IP use fixed expiry thresholds (30 and 7 days). Their
+  alerts are evaluated when the source is collected.
 
 ## API
 

@@ -31,7 +31,7 @@ import {
 /**
  * The detail of the certificate the URL names (`?cert=<key>`), or nothing.
  * `lookup`: the certificates the page read, whose row shows while the detail
- * loads (and is all there is of an OPNsense one). Close drops the parameter.
+ * loads (and is all there is of a tracked one). Close drops the parameter.
  */
 export function CertificateDetailFromUrl({ lookup }: { lookup: readonly Certificate[] }) {
   const [key] = useParamFilter(CERT_PARAM, parseCertKey);
@@ -49,8 +49,8 @@ export function CertificateDetailFromUrl({ lookup }: { lookup: readonly Certific
 
 // One certificate (its URL: `?cert=<key>` on the Certificates tab or the
 // device page): why it is flagged, its device and alerts, its fields, the
-// chain the device sent, and the earlier certificates it replaced. An
-// OPNsense certificate (read only, no id) shows what the list row has.
+// chain the device sent, and the earlier certificates it replaced. A
+// tracked certificate (read only, no id) shows what the list row has.
 // `initial`: the list row, shown while the detail loads.
 export function CertificateDetailModal({
   certKey,

@@ -5,7 +5,7 @@ Cloud Visibility discovers. VPCs, their subnets, internet / NAT / virtual
 private gateways, transit gateways, VPC peerings, site-to-site VPN
 connections, Direct Connect and the instances that forward traffic appear on
 the same map as the devices Plexus discovers itself and any Meraki
-organizations, Cato accounts and Cisco FMCs. They are covered by the
+organizations, Cato accounts, Cisco FMCs and [F5 BIG-IP appliances](f5-big-ip.md). They are covered by the
 same search box and Path Mode, and are included in the HTML export.
 
 AWS accounts are not managed on the Topology page. An account is added,

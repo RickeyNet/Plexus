@@ -129,7 +129,26 @@ def dependency_graph(
         _meraki_relations(graph, snapshot, nodes)
     if provider == "opnsense":
         _opnsense_relations(graph)
+    if provider == "bigip":
+        _bigip_relations(graph)
     return graph.ways_in, graph.upstream
+
+
+def _bigip_relations(graph: _Graph) -> None:
+    """Use stored relationships too: a partial read can't release a held alert.
+    A shared pool is behind its virtual servers only when all are down."""
+    frontends: dict[str, list[str]] = {}
+    for key, service in graph.entities.items():
+        meta = service.get("meta") or {}
+        if service["entity_type"] != "service" or not meta.get("pool"):
+            continue
+        pool = entity_key("service", meta["pool"])
+        if meta["kind"] == "Pool member":
+            graph.each(key, [pool])
+        elif meta["kind"] == "Virtual server" and service["raw_status"] != "disabled":
+            frontends.setdefault(pool, []).append(key)
+    for pool, servers in frontends.items():
+        graph.any_of(pool, servers)
 
 
 def _site_relations(graph: _Graph, provider: str, nodes: Mapping[str, dict]) -> None:

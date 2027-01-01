@@ -8,13 +8,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
 
-export type CertificateSource = 'scan' | 'manual' | 'opnsense';
+export type CertificateSource = 'scan' | 'manual' | 'opnsense' | 'bigip';
 export type CertificateTier = 'valid' | 'expiring' | 'critical' | 'expired' | 'unknown';
 
 export interface Certificate {
-  /** Unique across sources: `scan:12`, `manual:3`, `opnsense:<source>:<entity>`. */
+  /** Unique across sources: `scan:12`, `manual:3`, `opnsense:<source>:<entity>`, `bigip:<source>:<entity>`. */
   key: string;
-  /** null for an OPNsense certificate (read only). */
+  /** null for an OPNsense or BIG-IP certificate (read only). */
   id: number | null;
   source: CertificateSource;
   host_id: number | null;
@@ -24,7 +24,7 @@ export interface Certificate {
   name: string;
   location: string;
   notes: string;
-  /** `ok` / `missing` (checked), `manual`, `tracked` (OPNsense). */
+  /** `ok` / `missing` (checked), `manual`, `tracked` (OPNsense, BIG-IP). */
   status: string;
   detail: string;
   subject: string;
