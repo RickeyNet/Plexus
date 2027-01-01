@@ -8,10 +8,20 @@ import httpx
 import netcontrol.routes.meraki_topology as topology
 import pytest
 import routes.database as db
+import routes.db.monitoring as db_monitoring
 from fastapi import HTTPException
 from netcontrol.integrations.cisco_aci import client, metrics, sample, source
 from netcontrol.integrations.cisco_aci.normalize import build_snapshot
-from netcontrol.routes import entity_values, monitoring, net_guard, software, state, topology_availability, topology_sla
+from netcontrol.routes import (
+    entity_values,
+    monitoring,
+    net_guard,
+    software,
+    state,
+    topology_availability,
+    topology_sla,
+    vendor_alerts,
+)
 
 from mcp_helpers import admin_client, user_client
 from source_build_wait import wait_for_build
@@ -38,6 +48,9 @@ def server(monkeypatch):
 
 @pytest.fixture
 def api(monkeypatch, request, server):
+    monkeypatch.setattr(vendor_alerts, "TICK_SECONDS", 3600)
+    monkeypatch.setattr(vendor_alerts, "_CONFIG", {})
+    monkeypatch.setattr(vendor_alerts, "_LAST_CYCLE", {})
     return admin_client(monkeypatch, request)
 
 
@@ -265,6 +278,406 @@ async def _record_aci(ref, raw, hour):
     return await topology_availability.record_snapshot_states(
         "cisco_aci", ref, build_snapshot(raw), now=f"2026-12-01 {hour:02d}:00:00",
     )
+
+
+_FAULTS = "/api/monitoring/vendor-alerts?provider=cisco_aci"
+_POLL = "/api/monitoring/vendor-alerts/cisco_aci/poll"
+_ALERTS = "/api/monitoring/alerts?source=cisco_aci"
+
+
+def _poll_faults(api):
+    response = api.post(_POLL)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["ok"] and result["polled"] == 1, result
+    return result
+
+
+def test_aci_fault_replay_change_ack_and_explicit_clear(api, server, monkeypatch):
+    _add(api)
+    fault = {**sample.sample_fault(), "severity": "minor", "ack": "yes"}
+    server.data["faultInst"] = [fault]
+    first = _poll_faults(api)
+    assert first["new"] == first["alerted"] == 1
+    entry, = api.get(_FAULTS).json()["alerts"]
+    assert entry["severity"] == "warning" and entry["event_sub_type"] == "minor"
+    assert entry["entity_id"] == sample.LEAF and entry["detail"]["ack"] and entry["detail"]["confirmed"]
+    assert entry["detail"]["age_seconds"] > 0 and fault["descr"] not in str(entry)
+    alert, = api.get(_ALERTS).json()
+    assert alert["severity"] == "warning" and alert["subject_kind"] == "vendor_alert"
+    assert fault["descr"] not in str(alert)
+    monkeypatch.setattr(vendor_alerts, "OWNER", "replacement-worker")
+    assert _poll_faults(api)["alerted"] == 0
+    fault.update(ack="no", occur="4")
+    assert _poll_faults(api)["alerted"] == 0
+    changed, = api.get(_FAULTS).json()["alerts"]
+    assert not changed["detail"]["ack"] and changed["detail"]["occur"] == 4
+    assert changed["occurrences"] == 1
+    fault.update(severity="major", lastTransition="2026-12-01T00:00:01.004Z")
+    assert _poll_faults(api)["alerted"] == 1
+    escalated, = api.get(_ALERTS).json()
+    assert escalated["id"] == alert["id"] and escalated["severity"] == "critical"
+    fault.update(severity="warning", lastTransition="2026-12-01T00:00:01.006Z")
+    assert _poll_faults(api)["alerted"] == 0
+    current, = api.get(_FAULTS).json()["alerts"]
+    assert current["alert_key"] == entry["alert_key"] and current["severity"] == "warning"
+    clear = {**fault, "lc": "retaining", "severity": "cleared"}
+    for when in ("003", "006", "007"):
+        server.data["faultInst"] = [{**clear, "lastTransition": f"2026-12-01T00:00:01.{when}Z"}]
+        assert _poll_faults(api)["resolved"] == int(when == "007")
+    assert _poll_faults(api)["resolved"] == 0
+    server.data["faultInst"] = [fault]
+    assert not _poll_faults(api)["alerted"] and not api.get(_FAULTS).json()["alerts"]
+    closed, = api.get(_FAULTS + "&include_resolved=true").json()["alerts"]
+    assert closed["status"] == "resolved" and closed["detail"]["lc"] == "retaining"
+    assert api.raw.portal.call(db.get_monitoring_alert, alert["id"])["cleared_at"]
+
+
+@pytest.mark.parametrize("lifecycle", ["soaking", "raised-clearing", "unknown"])
+def test_aci_first_hold_blocks_stale_raises_across_restart(api, server, monkeypatch, lifecycle):
+    _add(api)
+    fault = sample.sample_fault()
+    server.data["faultInst"] = [{**fault, "lc": lifecycle, "lastTransition": "2026-12-01T00:02:00Z"}]
+    assert not _poll_faults(api)["new"]
+    monkeypatch.setattr(vendor_alerts, "OWNER", "replacement-worker")
+    for minute in (1, 2):
+        server.data["faultInst"] = [{**fault, "lastTransition": f"2026-12-01T00:0{minute}:00Z"}]
+        result = _poll_faults(api)
+        assert result["new"] == result["alerted"] == 0
+    hidden = api.get(_FAULTS + "&include_resolved=true").json()
+    assert hidden == {"alerts": [], "sources": [], "total": 0}
+    assert not api.get(_ALERTS).json()
+    server.data["faultInst"] = [{**fault, "lastTransition": "2026-12-01T00:03:00Z"}]
+    result = _poll_faults(api)
+    assert result["new"] == result["alerted"] == 1
+    assert api.get(_FAULTS).json()["total"] == 1
+
+
+def test_aci_fault_pending_conflict_and_missing_evidence(api, server):
+    _add(api)
+    fault = sample.sample_fault()
+    server.data["faultInst"] = [{**fault, "lc": "soaking", "lastTransition": "2026-12-01T00:00:00.002Z"}]
+    assert not _poll_faults(api)["new"]
+    server.data["faultInst"] = [fault]
+    assert _poll_faults(api)["alerted"] == 1
+    for second, (lc, severity) in enumerate((
+        ("raised-clearing", "major"), ("soaking-clearing", "cleared"), ("unknown", "cleared"),
+        ("raised", "cleared"), ("retaining", "major"), ("raised", "unfamiliar"),
+    ), 2):
+        server.data["faultInst"] = [{
+            **fault, "lastTransition": f"2026-12-01T00:00:0{second}Z", "lc": lc, "severity": severity,
+        }]
+        assert not _poll_faults(api)["resolved"]
+        held, = api.get(_FAULTS).json()["alerts"]
+        assert not held["detail"]["confirmed"] and held["severity"] == "critical"
+    server.data["faultInst"] = []
+    assert not _poll_faults(api)["resolved"]
+    assert not api.get(_FAULTS).json()["alerts"][0]["detail"]["confirmed"]
+    server.overrides["faultInst"] = [error("403", "private error")]
+    failed = api.post(_POLL).json()
+    assert failed["failed"] == 1 and "private error" not in str(failed)
+    assert not api.get(_FAULTS).json()["alerts"][0]["detail"]["confirmed"]
+    server.data["faultInst"] = [{**fault, "severity": "cleared", "lc": "retaining",
+                                 "lastTransition": "2026-12-01T00:00:05Z"}]
+    assert not _poll_faults(api)["resolved"]
+    server.data["faultInst"][0].update(lastTransition="2026-12-01T00:00:09Z", lc="")
+    assert _poll_faults(api)["resolved"] == 1
+
+
+def test_aci_short_fault_and_old_clear_do_not_page_or_close_new_occurrence(api, server):
+    _add(api)
+    fault = sample.sample_fault()
+    old = {**fault, "lc": "retaining", "severity": "cleared"}
+    server.data["faultInst"] = [old]
+    history = _poll_faults(api)
+    assert history["resolved"] == 1 and not history["alerted"] and not api.get(_ALERTS).json()
+    fresh = {**fault, "created": "2026-12-01T00:00:01.005Z", "lastTransition": "2026-12-01T00:00:01.006Z"}
+    server.data["faultInst"] = [fresh]
+    assert _poll_faults(api)["alerted"] == 1
+    server.data["faultInst"] = [{**old, "lastTransition": "2026-12-01T00:00:03Z"}]
+    assert not _poll_faults(api)["resolved"]
+    active, = api.get(_FAULTS).json()["alerts"]
+    assert not active["detail"]["confirmed"] and active["severity"] == "critical"
+    assert api.get(_FAULTS + "&include_resolved=true").json()["total"] == 2
+
+
+def test_aci_restart_finishes_committed_clear_after_fault_disappears(api, server, monkeypatch):
+    _add(api)
+    fault = sample.sample_fault()
+    server.data["faultInst"] = [fault]
+    _poll_faults(api)
+    alert, = api.get(_ALERTS).json()
+    fault.update(lc="retaining", severity="cleared", lastTransition="2026-12-01T00:01:00Z")
+
+    async def interrupted(*args):
+        raise RuntimeError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "resolve_cleared_vendor_alerts", interrupted)
+        assert api.post(_POLL).json()["failed"] == 1
+    assert not api.get(_FAULTS).json()["total"]
+    assert not api.raw.portal.call(db.get_monitoring_alert, alert["id"])["cleared_at"]
+    server.data["faultInst"] = []
+    monkeypatch.setattr(vendor_alerts, "OWNER", "replacement-worker")
+    _poll_faults(api)
+    assert api.raw.portal.call(db.get_monitoring_alert, alert["id"])["cleared_at"]
+
+
+def test_aci_fault_matches_only_explicit_host_down(api, server, monkeypatch):
+    path = _add(api)
+    assert _collect(api, path)["status"] == "completed"
+    imported = api.post(f"{path}/import-devices", json={"device_keys": [sample.LEAF], "new_group_name": "East"}).json()
+    group = imported["group"]["id"]
+    host, = api.get(f"/api/inventory/{group}/hosts").json()
+
+    async def down():
+        return {host["id"]: host["hostname"]}
+
+    monkeypatch.setattr(vendor_alerts, "reported_down_hosts", down)
+    server.data["fabricNode"] = [n for n in server.data["fabricNode"] if n["dn"] != sample.LEAF]
+    server.data["faultInst"] = [sample.sample_fault(), sample.sample_fault(sample.SPINE)]
+    assert _poll_faults(api)["alerted"] == 1
+    reader = user_client(api, "leaf-reader", features=["monitoring"], read_groups=[group])
+    entry, = reader.get(_FAULTS).json()["alerts"]
+    assert entry["alert_via"] == "host_down" and entry["host_id"] == host["id"]
+    assert entry["entity_id"] == sample.LEAF
+    assert not reader.get(_ALERTS).json()
+
+
+def test_aci_fault_on_missing_leaf_matches_tracked_outage(api, server):
+    ref = int(_add(api).rsplit("/", 1)[1])
+    raw = sample.build_sample_raw()
+    portal = api.raw.portal
+    portal.call(_record_aci, ref, raw, 0)
+    raw["fabricNode"][1]["fabricSt"] = "inactive"
+    raw["topSystem"][1]["state"] = "out-of-service"
+    portal.call(_record_aci, ref, raw, 1)
+    assert f"topo:cisco_aci:{ref}:device:{sample.LEAF}" in portal.call(db.list_open_monitoring_alert_keys, None)
+    server.data["fabricNode"] = [n for n in server.data["fabricNode"] if n["dn"] != sample.LEAF]
+    server.data["faultInst"] = [sample.sample_fault()]
+    assert not _poll_faults(api)["alerted"]
+    entry, = api.get(_FAULTS).json()["alerts"]
+    assert entry["alert_via"] == "topology" and entry["entity_type"] == "device"
+    assert entry["entity_id"] == sample.LEAF and not api.get(_ALERTS).json()
+
+
+@pytest.mark.parametrize("evidence", ["omitted", "denied", "clearing", "still-raised"])
+def test_aci_fault_covers_only_the_same_confirmed_outage(api, server, evidence):
+    ref = int(_add(api).rsplit("/", 1)[1])
+    raw = sample.build_sample_raw()
+    link = raw["fabricLink"][0]["dn"]
+    key = f"topo:cisco_aci:{ref}:link:{link}"
+    portal = api.raw.portal
+    portal.call(_record_aci, ref, raw, 0)
+    fault = {**sample.sample_fault(link), "cause": "link-down"}
+    server.data["faultInst"] = [fault]
+    assert _poll_faults(api)["alerted"] == 1
+    raw["ethpmPhysIf"][1]["operSt"] = "down"
+    portal.call(_record_aci, ref, raw, 1)
+    assert key not in portal.call(db.list_open_monitoring_alert_keys, None)
+    if evidence == "omitted":
+        server.data["faultInst"] = []
+    elif evidence == "denied":
+        server.overrides["faultInst"] = [error("403", "restricted")]
+    elif evidence == "clearing":
+        fault.update(lc="raised-clearing", lastTransition="2026-12-01T01:10:00Z")
+    assert api.post(_POLL).json()["ok"] == (evidence != "denied")
+    confirmed = evidence == "still-raised"
+    assert portal.call(db.vendor_alert_covers_entity, "cisco_aci", ref, "link", link, "") == confirmed
+    raw["ethpmPhysIf"][1]["operSt"] = "up"
+    portal.call(_record_aci, ref, raw, 2)
+    raw["ethpmPhysIf"][1]["operSt"] = "down"
+    portal.call(_record_aci, ref, raw, 3)
+    assert key in portal.call(db.list_open_monitoring_alert_keys, None)
+    entry, = api.get(_FAULTS).json()["alerts"]
+    assert entry["status"] == "open" and entry["detail"]["confirmed"] == confirmed
+
+
+def test_aci_reopened_fault_covers_only_the_next_outage(api, server, monkeypatch):
+    ref = int(_add(api).rsplit("/", 1)[1])
+    raw = sample.build_sample_raw()
+    link = raw["fabricLink"][0]["dn"]
+    key = f"topo:cisco_aci:{ref}:link:{link}"
+    portal = api.raw.portal
+
+    def record_link(state, hour):
+        raw["ethpmPhysIf"][1]["operSt"] = state
+        portal.call(_record_aci, ref, raw, hour)
+
+    record_link("up", 0)
+    fault = {**sample.sample_fault(link), "cause": "link-down"}
+    server.data["faultInst"] = [fault]
+    assert _poll_faults(api)["alerted"] == 1
+    original, = api.get(_FAULTS).json()["alerts"]
+    record_link("down", 1)
+    assert key not in portal.call(db.list_open_monitoring_alert_keys, None)
+    record_link("up", 2)
+    fault.update(lc="retaining", severity="cleared", lastTransition="2026-12-01T02:05:00Z")
+    assert _poll_faults(api)["resolved"] == 1
+
+    fault.update(lc="raised", severity="major", lastTransition="2026-12-01T02:30:00Z")
+    assert _poll_faults(api)["alerted"] == 1
+    monkeypatch.setattr(vendor_alerts, "OWNER", "replacement-worker")
+    assert _poll_faults(api)["alerted"] == 0
+    reopened, = api.get(_FAULTS).json()["alerts"]
+    assert reopened["alert_key"] == original["alert_key"]
+    assert reopened["started_at"] == original["started_at"]
+    record_link("down", 3)
+    assert key not in portal.call(db.list_open_monitoring_alert_keys, None)
+
+    record_link("up", 4)
+    assert _poll_faults(api)["alerted"] == 0
+    assert not portal.call(db.vendor_alert_covers_entity, "cisco_aci", ref, "link", link, "")
+    fault.update(severity="minor", lastTransition="2026-12-01T04:30:00Z")
+    assert _poll_faults(api)["alerted"] == 0
+    record_link("down", 5)
+    assert key in portal.call(db.list_open_monitoring_alert_keys, None)
+
+
+@pytest.mark.parametrize("next_read", ["omitted", "denied"])
+def test_aci_fault_covers_link_during_multibatch_publication(api, server, monkeypatch, next_read):
+    ref = int(_add(api).rsplit("/", 1)[1])
+    portal = api.raw.portal
+    raw = sample.build_sample_raw()
+    link = raw["fabricLink"][0]["dn"]
+    portal.call(_record_aci, ref, raw, 0)
+    raw["ethpmPhysIf"][1]["operSt"] = "down"
+    # APIC sorts by DN: the topology link precedes all 500 uni objects.
+    server.data["faultInst"] = [{**sample.sample_fault(link), "cause": "link-down"}] + [
+        {**sample.sample_fault(f"uni/tn-Sample/ap-App/epg-Web{i}"), "severity": "info"} for i in range(500)
+    ]
+    notices = []
+    paused, resume, projected = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    save = db.save_vendor_alert_feed_cursor
+    apply_states = db.apply_topology_entity_states
+
+    async def capture(event):
+        notices.append(event["dedup_key"])
+
+    async def pause_between_batches(*args, **kwargs):
+        saved = await save(*args, **kwargs)
+        if kwargs["events"] == 500:
+            paused.set()
+            await resume.wait()
+        return saved
+
+    async def record_down(*args, **kwargs):
+        result = await apply_states(*args, **kwargs)
+        projected.set()
+        return result
+
+    async def overlap():
+        async with asyncio.timeout(20), asyncio.TaskGroup() as tasks:
+            poll = tasks.create_task(vendor_alerts.run_poll_cycle("cisco_aci", force=True))
+            await paused.wait()
+            assert len(notices) == 1 and notices[0].startswith(f"vendor_alert:cisco_aci:{ref}:")
+            snapshot = tasks.create_task(_record_aci(ref, raw, 1))
+            await projected.wait()
+            # The state has committed, but its publisher must wait for the scan.
+            done, _ = await asyncio.wait({snapshot}, timeout=0.5)
+            resume.set()
+        assert not done
+        assert poll.result()["ok"] and poll.result()["sources"][0]["pages"] == 2
+        assert any(t["entity_id"] == link and t["new_state"] == "down" for t in snapshot.result()["alerts"])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db_monitoring, "_alert_created_hook", capture)
+        patch.setattr(db_monitoring, "_alert_grouping_hook", None)
+        patch.setattr(db, "save_vendor_alert_feed_cursor", pause_between_batches)
+        patch.setattr(db, "apply_topology_entity_states", record_down)
+        portal.call(overlap)
+    assert len(notices) == 1
+    assert portal.call(db.list_open_monitoring_alert_keys, None) == notices
+    assert portal.call(db.vendor_alert_covers_entity, "cisco_aci", ref, "link", link, "")
+    server.data["faultInst"] = []
+    if next_read == "denied":
+        server.overrides["faultInst"] = [error("403", "restricted")]
+    assert api.post(_POLL).json()["ok"] == (next_read == "omitted")
+    assert not portal.call(db.vendor_alert_covers_entity, "cisco_aci", ref, "link", link, "")
+
+
+def test_aci_fault_only_deduplicates_outage_on_exact_parent(api, server):
+    ref = int(_add(api).rsplit("/", 1)[1])
+    raw = sample.build_sample_raw()
+    link = raw["fabricLink"][0]["dn"]
+    portal = api.raw.portal
+    portal.call(_record_aci, ref, raw, 0)
+    raw["ethpmPhysIf"][1]["operSt"] = "down"
+    portal.call(_record_aci, ref, raw, 1)
+    assert f"topo:cisco_aci:{ref}:link:{link}" in portal.call(db.list_open_monitoring_alert_keys, None)
+    server.data["faultInst"] = [
+        {**sample.sample_fault(link), "cause": "link-down"},
+        {**sample.sample_fault(link), "dn": link + "/fault-F1234", "code": "F1234", "cause": "configuration-error"},
+        {**sample.sample_fault(link + "/child"), "cause": "link-down"},
+    ]
+    result = _poll_faults(api)
+    assert result["new"] == 3 and result["alerted"] == 2
+    covered, = [r for r in api.get(_FAULTS).json()["alerts"] if r["alert_via"] == "topology"]
+    assert covered["entity_id"] == link and covered["message"] == "link-down"
+    raw["ethpmPhysIf"][1]["operSt"] = "up"
+    portal.call(_record_aci, ref, raw, 2)
+    assert not _poll_faults(api)["alerted"]
+    assert api.get(_FAULTS).json()["total"] == 3
+
+
+def test_aci_fault_burst_across_pages_and_torn_read(api, server):
+    _add(api)
+    faults = [
+        {**sample.sample_fault(f"uni/tn-Sample/ap-App/epg-Web{i}"), "severity": "info"} for i in range(2601)
+    ]
+    faults[-1]["severity"] = "critical"
+    server.data["faultInst"] = faults
+    server.overrides["faultInst"] = [None, error("403", "partial")]
+    assert api.post(_POLL).json()["failed"] == 1
+    assert not api.get(_FAULTS).json()["total"]
+    first = _poll_faults(api)
+    assert server.pages("faultInst")[-6:] == list(range(6))
+    assert first["new"] == len(faults) and first["alerted"] == 1
+    assert api.get(_FAULTS + "&limit=1").json()["total"] == len(faults)
+    server.data["faultInst"] = [faults[0], dict(faults[0])]
+    assert api.post(_POLL).json()["failed"] == 1  # duplicate DNs make the page incomplete
+    server.data["faultInst"] = faults
+    replay = _poll_faults(api)
+    assert replay["new"] == replay["alerted"] == 0
+    for fault in faults:
+        fault.update(severity="cleared", lc="retaining", lastTransition="2026-12-01T00:02:00Z")
+    server.data["faultInst"] = faults
+    assert _poll_faults(api)["resolved"] == len(faults)
+    assert not api.get(_FAULTS).json()["total"]
+
+
+def test_aci_fault_access_change_fences_inflight_poll(api, server, monkeypatch):
+    path = _add(api)
+    server.data["faultInst"] = [sample.sample_fault()]
+    assert _poll_faults(api)["alerted"] == 1
+    other = user_client(api, "fault-reader", features=["monitoring"], read_groups=[])
+    assert not other.get(_FAULTS).json()["total"] and not other.get(_ALERTS).json()
+    assert other.post(_POLL).status_code == 403
+    portal = api.raw.portal
+    paused, resume = asyncio.Event(), asyncio.Event()
+    collect = topology.aci_collector.collect_faults
+
+    async def delayed(*args):
+        result = await collect(*args)
+        paused.set()
+        await asyncio.wait_for(resume.wait(), 20)
+        return result
+
+    monkeypatch.setattr(topology.aci_collector, "collect_faults", delayed)
+
+    async def poll():
+        return await vendor_alerts.run_poll_cycle("cisco_aci", force=True)
+
+    task = portal.start_task_soon(poll)
+    try:
+        portal.call(asyncio.wait_for, paused.wait(), 10)
+        server.username = "limited"
+        assert api.put(path, json={"options": {"username": server.username}}).status_code == 200
+    finally:
+        portal.call(resume.set)
+    assert task.result(timeout=10)["failed"] == 1
+    assert not api.get(_FAULTS + "&include_resolved=true").json()["total"]
+    assert not any(k.startswith("vendor_alert:cisco_aci:") for k in portal.call(db.list_open_monitoring_alert_keys, None))
 
 
 async def test_aci_uptime_outage_and_scheduled_sla():

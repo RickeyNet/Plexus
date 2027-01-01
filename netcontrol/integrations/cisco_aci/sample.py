@@ -20,6 +20,14 @@ WEB_IP = "192.0.2.101"
 BACKEND_IP = "192.0.2.102"
 
 
+def sample_fault(parent: str = LEAF) -> dict:
+    return {
+        "dn": parent + "/fault-F1543", "code": "F1543", "cause": "node-down", "severity": "major",
+        "lc": "raised", "created": "2026-12-01T00:00:00.001+00:00", "lastTransition": "2026-12-01T00:00:01.002Z",
+        "occur": "1", "ack": "no", "descr": "Example private APIC description",
+    }
+
+
 def build_sample_raw() -> dict:
     """Apply the same field projection and fabric identity checks as a live read."""
     data = sample_data()

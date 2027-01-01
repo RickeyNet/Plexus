@@ -48,6 +48,17 @@ async def _partition(client: CiscoAciClient, name: str, root: str, size: int) ->
     raise AssertionError
 
 
+async def collect_faults(client: CiscoAciClient, binding: dict | None) -> tuple[dict, list[dict], list[dict]]:
+    """Validate the fabric in the same session as the complete fault partition."""
+    if binding is not None and binding.get("address") != client.base_url:
+        raise CiscoAciApiError("binding", stop=True)
+    async with client.session():
+        nodes = await _partition(client, "fabricNode", "", 500)
+        observers = await _partition(client, "infraCont", "", 500)
+        confirmed = verify_identity(client.base_url, nodes, observers, binding)
+        return confirmed, nodes, await _partition(client, "faultInst", "", 500)
+
+
 async def _family(client: CiscoAciClient, raw: dict, name: str, size: int) -> bool:
     """Split an oversized pod by its visible nodes, keeping successful siblings."""
     children: dict[str, list[str]] = defaultdict(list)

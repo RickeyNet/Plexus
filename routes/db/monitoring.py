@@ -101,6 +101,7 @@ __all__ = [
     "ALERT_SOURCE_SUBJECTS",
     "ALERT_SOURCE_TYPES",
     "resolve_monitoring_alerts",
+    "resolve_cleared_vendor_alerts",
     "list_resolved_flapping_to_follow_up",
     "mark_flapping_resolve_followed_up",
     "get_entity_up_or_worse_changes",
@@ -1277,7 +1278,7 @@ ALERT_SOURCE_SUBJECTS: dict[str, str] = {
 }
 # The Source filter keys of the alerts a Cato check raised (their alert type).
 ALERT_SOURCE_TYPES: dict[str, str] = {"cato-egress": "cato_egress", "cato-shared-hosts": "cato_shared_host"}
-_INTEGRATION_SOURCES: tuple[str, ...] = ("meraki", "cato", "aws", "azure", "cisco_sdwan", "topology")
+_INTEGRATION_SOURCES: tuple[str, ...] = ("meraki", "cato", "aws", "azure", "cisco_sdwan", "cisco_aci", "topology")
 
 # A service alert's service (``subject_ref`` is its id) is readable when it
 # has a member and every member is placed on a host of the given groups: a
@@ -2141,6 +2142,18 @@ async def expire_alert_acknowledgements() -> int:
     finally:
         await db.close()
     return reopened
+
+
+async def resolve_cleared_vendor_alerts(provider: str, org_ref: int) -> int:
+    """Finish committed vendor clears in one pass, including after a restart."""
+    closed = await _resolve_alerts_where(
+        """subject_kind = 'vendor_alert' AND subject_ref IN (
+             SELECT provider || ':' || alert_key FROM vendor_alerts
+             WHERE provider = ? AND org_ref = ? AND status = 'resolved'
+           )""",
+        (provider, org_ref), "auto-resolved", notify=True,
+    )
+    return len(closed)
 
 
 async def resolve_monitoring_alerts(

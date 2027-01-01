@@ -27,7 +27,7 @@ from netcontrol.integrations.http_common import (
 from netcontrol.routes.net_guard import IPAddress
 from netcontrol.routes.outbound_http import OutboundRequestError, ResponseTooLargeError, send_request, tls_verify
 
-from .model import FIELDS, NODE, PARTITIONED, POD
+from .model import NODE, PARTITIONED, POD, READ_FIELDS
 
 MAX_SECONDS = 720
 MAX_BYTES = 256 * 1024 * 1024
@@ -191,7 +191,7 @@ class CiscoAciClient:
                 if name == LOGIN:
                     attrs["pwd"] = self._password
                 payload = {"aaaUser": {"attributes": attrs}}
-        elif name in FIELDS:
+        elif name in READ_FIELDS:
             path = f"/api/class/{name}.json"
             params = {"order-by": f"{name}.dn|asc", "page": page, "page-size": size}
             if name in PARTITIONED:
@@ -206,7 +206,7 @@ class CiscoAciClient:
         limit = min(16 * 1024 * 1024, MAX_BYTES - self.stats["bytes"])
         if limit <= 0:
             raise CiscoAciApiError("budget", stop=True)
-        if name in FIELDS:
+        if name in READ_FIELDS:
             if self.stats["pages"] >= MAX_PAGES:
                 raise CiscoAciApiError("budget", stop=True)
             self.stats["pages"] += 1
@@ -311,7 +311,7 @@ class CiscoAciClient:
         self._refresh_at = time.monotonic() + 0.8 * lifetime - min(100, lifetime / 4)
 
     async def page(self, name: str, page: int, size: int, root: str = "") -> dict:
-        if name not in FIELDS or not self._cookie:
+        if name not in READ_FIELDS or not self._cookie:
             raise ValueError("An authenticated APIC inventory read is required")
         async with self._lock:
             try:

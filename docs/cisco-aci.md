@@ -144,6 +144,44 @@ to `< 80` without a device or group scope. Each tenant alerts separately.
 Missing scores cannot clear this threshold alert. The next qualifying
 healthy score clears it.
 
+## APIC faults
+
+In **Monitoring > Alerts**, choose **Cisco ACI** under **Source**. The
+entries below the alerts show the affected object, fault code, cause and
+APIC severity. You can see how long a fault has been open, whether APIC
+acknowledged it and the occurrence count APIC reported. **Show resolved**
+includes faults that were already clear when Plexus first saw them.
+With restricted inventory access you see only entries linked to devices
+you can read.
+
+Administrators can use **Monitoring > Configure > Rules > Vendor alert
+feeds > Cisco ACI faults** to check errors, choose fabrics, change the
+interval or **Poll Now**. This feed runs independently of topology
+collection, every 15 minutes by default. It checks fabric identity and
+reads `faultInst`. The APIC 6.1 model lists the `admin` role for this
+read. Use read-only privileges. A successful inventory check alone does
+not confirm fault access.
+
+- **Critical** and **Major** raise critical alerts. **Minor** and
+  **Warning** raise warnings. **Info** appears in the feed only. A change
+  updates the entry; an escalation can raise the existing alert to critical.
+  Acknowledgement in APIC neither suppresses nor clears a fault.
+- A fault still **soaking** does not raise an alert. During clearing,
+  Plexus waits for a newer clear or a retained, resolved fault for that
+  same occurrence. Missing, conflicting or unread evidence leaves a fault
+  **Unconfirmed** and open. Compare its start and last sighting with APIC
+  before acting. Polling can miss short faults and clears between reads.
+  There is no historical replay.
+- Plexus matches the exact affected object. A recognized outage already
+  reported by availability or the linked device appears in the feed
+  without a second alert. An unconfirmed fault cannot silence a new
+  outage. After a recovery, a later outage can alert even if APIC still
+  lists the earlier fault. Other faults on the same device can still alert.
+  Faults do not change uptime, and a device coming back up does not clear
+  its APIC faults.
+- Changing login access or deleting a source removes the old feed entries
+  and closes their alerts without a recovery notice.
+
 ## Software versions and support
 
 Open **Network > Software > Versions** after collection. Each controller

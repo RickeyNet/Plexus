@@ -37,6 +37,9 @@ fabric, tenant and EPG health scores. `apply_topology_entity_states`
 stores them under the source revision lock; `entity_values.record_aci_values`
 judges the rules. Health rows have no uptime target.
 `cisco_aci/forwarding.py` projects groups and external attachments.
+`netcontrol/routes/cisco_aci_alerts.py` reads `faultInst` separately;
+`cisco_aci/faults.py` orders transitions per occurrence. Only an explicit
+APIC clear resolves a fault, even after an empty read.
 `meraki/subnets.py` indexes learned addresses only. `pathtrace/aci.py`
 checks the contracts and follows confirmed links to the destination or
 the L3Out policy boundary, including in the HTML export.

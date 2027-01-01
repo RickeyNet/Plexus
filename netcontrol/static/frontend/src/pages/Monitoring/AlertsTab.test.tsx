@@ -370,7 +370,7 @@ describe('AlertsTab', () => {
     const html = render();
     expect(html).toContain('aria-label="Filter by source"');
     expect(html).toContain('All sources');
-    expect(ALERT_SOURCES.map((s) => s.key)).toEqual(['meraki', 'cato', 'aws', 'azure', 'cisco_sdwan', 'topology']);
+    expect(ALERT_SOURCES.map((s) => s.key)).toEqual(['meraki', 'cato', 'aws', 'azure', 'cisco_sdwan', 'cisco_aci', 'topology']);
     // Every kind of alert of the one list: device, probe, path test, the integrations and the Cato checks.
     expect(ALERT_SOURCE_FILTERS.map((s) => s.key)).toEqual([
       'device',
@@ -383,6 +383,7 @@ describe('AlertsTab', () => {
       'aws',
       'azure',
       'cisco_sdwan',
+      'cisco_aci',
       'topology',
       'cato-egress',
       'cato-shared-hosts',
@@ -405,6 +406,7 @@ describe('AlertsTab', () => {
     expect(alertSourceEntries('device')).toBeNull();
     expect(alertSourceEntries('cato')).toEqual({ kind: 'vendor', provider: 'cato' });
     expect(alertSourceEntries('cisco_sdwan')).toEqual({ kind: 'vendor', provider: 'cisco_sdwan' });
+    expect(alertSourceEntries('cisco_aci')).toEqual({ kind: 'vendor', provider: 'cisco_aci' });
     expect(alertSourceEntries('cato-shared-hosts')).toEqual({ kind: 'check', check: 'cato-shared-hosts' });
   });
 

@@ -357,7 +357,7 @@ async def _clear_aci_monitoring(db, org_ref: int) -> None:
     for table in (
         "topology_entity_state", "topology_availability_transitions", "topology_entity_values",
         "topology_entity_value_daily", "topology_sla_target_status", "topology_sla_target_status_history",
-        "topology_rule_holds",
+        "topology_rule_holds", "vendor_alerts", "vendor_alert_feeds",
     ):
         await db.execute(
             f"DELETE FROM {table} WHERE provider = ? AND org_ref = ?",  # nosec B608 - fixed tables above

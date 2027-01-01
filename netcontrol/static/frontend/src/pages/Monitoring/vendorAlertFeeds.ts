@@ -99,6 +99,21 @@ export const VENDOR_ALERT_FEEDS: Record<string, VendorAlertFeedText> = {
     vendor: 'Cisco Catalyst SD-WAN',
     securityEvents: false,
   },
+  cisco_aci: {
+    title: 'Cisco ACI faults',
+    description:
+      'APIC faults, read every 15 minutes by default. An unconfirmed fault stays open until APIC reports a clear.',
+    emptyText: 'No APIC faults. Check the Cisco ACI source and its permission to read faultInst.',
+    sourceNoun: 'fabric',
+    settingsWhere: 'Monitoring > Configure > Rules > Vendor alert feeds',
+    subjectHeading: 'Affected object',
+    sourceHeading: 'Fabric',
+    viaHeading: 'APIC severity',
+    pollLabel: 'Read APIC faults',
+    costNote: 'Each poll checks fabric identity and reads the current faults in pages of up to 500.',
+    vendor: 'Cisco ACI',
+    securityEvents: false,
+  },
 };
 
 export function vendorAlertFeedText(provider: string): VendorAlertFeedText {

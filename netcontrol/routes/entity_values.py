@@ -268,7 +268,9 @@ async def close_source_alerts(org_ref: int, provider: str = PROVIDER) -> int:
         if provider == aci_metrics.PROVIDER:
             from netcontrol.routes.topology_sla import entity_ref_of
 
-            if not key.startswith(prefix) and not entity_ref_of(key).startswith(f"{provider}:{org_ref}:"):
+            if not key.startswith((prefix, f"vendor_alert:{provider}:{org_ref}:")) and not entity_ref_of(key).startswith(
+                f"{provider}:{org_ref}:"
+            ):
                 continue
         elif not key.startswith(prefix) or (":value:" not in key and ":rule:" not in key):
             continue

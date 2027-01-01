@@ -3335,7 +3335,7 @@ has a host is on that host and follows it.
    one kind: **Devices** (raised on a device by its polls, alert rules,
    traps and syslog), **Probes**, **Path tests**, **Saved paths**, **Watched and
    new addresses** (see [Network tools](network-tools.md#watch-an-address)), the alerts one integration
-   raised (**Meraki**, **Cato**, **AWS**, **Azure**, **Cisco Catalyst SD-WAN**, or **Integration
+   raised (**Meraki**, **Cato**, **AWS**, **Azure**, **Cisco Catalyst SD-WAN**, **Cisco ACI**, or **Integration
    availability**: a device, site or link that an integration collects went
    down; see [Availability](#availability)), or the alerts of the **Cato
    egress check** or **Cato shared hosts check**. A vendor feed or Cato check
@@ -3347,7 +3347,7 @@ has a host is on that host and follows it.
    alerts a page, newest first; **Newer** and **Older** move between pages.
    Every filter is kept in the page address, so a filtered list can be
    bookmarked or shared: `q` (the search), `source` (`device`, `probe`,
-   `path_test`, `saved_path`, `endpoint`, `meraki`, `cato`, `aws`, `azure`, `cisco_sdwan`, `topology`, `cato-egress`,
+   `path_test`, `saved_path`, `endpoint`, `meraki`, `cato`, `aws`, `azure`, `cisco_sdwan`, `cisco_aci`, `topology`, `cato-egress`,
    `cato-shared-hosts`), `severity` (`critical`, `warning`, `info`),
    `ack` (`open`, `ack`, `unresolved`, `resolved`, `all`), `owner` (`me`,
    `none`), `churn=1` (route churn) and `host`; a value
@@ -4608,14 +4608,15 @@ state (`?subject_kind=entity&subject_ref=<key>`).
 
 What the vendors report themselves is in the one [Alerts](#alerts) list:
 an active warning or critical alert of the **Meraki**, **Cato**, **AWS**,
-**Azure** and [**Cisco Catalyst SD-WAN**](cisco-sdwan.md#manager-alarms) feeds
+**Azure**, [**Cisco Catalyst SD-WAN**](cisco-sdwan.md#manager-alarms)
+and [**Cisco ACI**](cisco-aci.md#apic-faults) feeds
 can raise an alert there (on the inventory device it matched,
 else with no device). A muted, suppressed or already reported outage need
 not raise another alert. The list also includes warnings of the **Cato egress vs cloud
 allow-lists** and
 [**Cato shared hosts vs Azure**](cato-topology.md#shared-hosts-check-azure)
 checks on a device. Pick the feed or check in the **Source** filter
-(`?source=meraki`, `cato`, `aws`, `azure`, `cisco_sdwan`, `cato-egress`,
+(`?source=meraki`, `cato`, `aws`, `azure`, `cisco_sdwan`, `cisco_aci`, `cato-egress`,
 `cato-shared-hosts`): under its alerts the list then shows the feed's own
 entries, which also hold what raised no alert (info alerts, muted ones, the
 resolved ones with **Show resolved**), or the check's findings. These used
@@ -4623,7 +4624,7 @@ to be the **Vendor alerts** sub-tab (`/monitoring/alerts/vendor`, which now
 opens **Alerts**).
 
 Each feed's entries (**Meraki alerts**, **Cato alerts**, **AWS alerts**,
-**Azure alerts**, **Cisco Catalyst SD-WAN alarms**) have a search box that matches the alert's name and
+**Azure alerts**, **Cisco Catalyst SD-WAN alarms**, **Cisco ACI faults**) have a search box that matches the alert's name and
 message, its device, site or resource, the network, the organization or
 account and the event type, a severity filter, and, when the feed has
 alerts from more than one organization, account or subscription, a filter

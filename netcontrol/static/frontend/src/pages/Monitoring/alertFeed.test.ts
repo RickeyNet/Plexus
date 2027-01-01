@@ -84,6 +84,15 @@ describe('Azure backup failure notes', () => {
 });
 
 describe('alert feed rows', () => {
+  it('keeps acknowledgement and age visible for an unconfirmed ACI fault', () => {
+    const row = vendorAlertRow({
+      ...cato, provider: 'cisco_aci', event_sub_type: 'major',
+      detail: { confirmed: false, ack: true, age_seconds: 90000, occur: 3 },
+    });
+    expect(row.via).toBe('major');
+    expect(row.note).toBe('Unconfirmed · Open for 1d 1h · Acknowledged in APIC · APIC occurrences: 3');
+  });
+
   it('maps a vendor alert to a table row', () => {
     const row = vendorAlertRow(cato);
     expect(row.subject).toBe('Branch-Madison WAN 02');

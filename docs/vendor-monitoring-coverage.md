@@ -18,7 +18,9 @@ learned attachments and evaluate group contracts. These policy results
 do not contribute to uptime.
 Selected devices can be imported. [Software Versions](cisco-aci.md#software-versions-and-support)
 tracks APIC and ACI switches separately. No release has been qualified
-on a live fabric. There is no APIC fault feed.
+on a live fabric. The separate [APIC fault feed](cisco-aci.md#apic-faults)
+reads current faults every 15 minutes by default. Only explicit clears
+resolve them. Faults and clears between polls can be missed.
 
 ## Availability and SLA
 

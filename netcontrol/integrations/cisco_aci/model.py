@@ -57,6 +57,9 @@ FIELDS = {
     "healthInst": "cur updTs",
     **POLICY,
 }
+# Only the separate vendor feed reads faultInst. Never copy free-form APIC
+# descriptions, which can include unrelated objects or secrets, into a snapshot.
+READ_FIELDS = {**FIELDS, "faultInst": "code cause severity lc created lastTransition occur ack"}
 REQUIRED = ("fabricNode", "infraCont")
 PARTITIONED = {"l1PhysIf", "ethpmPhysIf", "tunnelIf", "bgpPeerEntry", "ospfAdjEp"}
 POD = re.compile(r"topology/pod-([1-9][0-9]*)")
@@ -154,7 +157,7 @@ def project(name: str, item: Any, root: str) -> dict[str, str]:
     if not isinstance(attrs, dict) or not isinstance(attrs.get("dn"), str):
         raise ValueError
     row = {"dn": attrs["dn"]}
-    for key in FIELDS[name].split():
+    for key in READ_FIELDS[name].split():
         if key in attrs:
             value = attrs[key]
             if type(value) not in (str, int):
@@ -198,6 +201,10 @@ def project(name: str, item: Any, root: str) -> dict[str, str]:
             relation = "rscEpToPathEp" if name == "fvRsCEpToPathEp" else "rspathAtt"
             if not _PATH.fullmatch(row["tDn"]) or parts[-1] != f"{relation}-[{row['tDn']}]":
                 raise ValueError
+    elif name == "faultInst":
+        if len(parts) < 2 or not re.fullmatch(r"fault-F[0-9]+", parts[-1]):
+            raise ValueError
+        row["parent"] = "/".join(parts[:-1])
     elif name in ("fabricHealthTotal", "healthInst"):
         # These classes also contain unrelated scores. Only exact parent
         # DNs are used by the health tracker.
