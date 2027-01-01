@@ -341,6 +341,9 @@ async def dispatch_pass() -> list[dict]:
     the notices of the runs that are over. Returns the decisions stored. A
     schedule that fails is logged and left for the next pass; the others
     are still decided."""
+    # A runner may disappear while this server stays up, or just before
+    # startup while its last heartbeat is still fresh.
+    freed_slot = await jobs.reap_interrupted_jobs(scheduled_only=True)
     await jobs.cancel_late_scheduled_jobs()
     await db.release_finished_job_schedule_runs()
     decided: list[dict] = []
@@ -358,7 +361,7 @@ async def dispatch_pass() -> list[dict]:
     # Not only after a new job: a scheduled job that is queued because its
     # kick was lost with a server, or that was approved on another, is found
     # here.
-    if await db.has_queued_scheduled_job():
+    if freed_slot or await db.has_queued_scheduled_job():
         await jobs.kick_job_queue()
     try:
         await job_schedule_notices.notify_pass()

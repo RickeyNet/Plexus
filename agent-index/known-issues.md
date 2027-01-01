@@ -21,10 +21,11 @@ Check before reporting. Add unfixed gaps; delete on fix. Track security privatel
   Cancelling a run on one server does not stop a runner on the other.
 - Job schedules: parts of the design
   (`docs/superpowers/specs/2026-12-29-job-schedules-design.md`) are not built.
-  `reap_orphaned_running_jobs` spares jobs of open schedule runs. Without a
-  runner heartbeat, a crash can leave a job running and its schedule busy. The
-  queue's capacity check is still per process. Disabling or deleting a
-  schedule's creator does not immediately cancel a waiting job (the start
+  `reap_orphaned_running_jobs` fails scheduled jobs after 90 seconds without
+  a heartbeat rather than waiting for manual reconciliation. A lost database
+  connection can look like a stopped runner. The queue's capacity check is
+  still per process. Disabling or deleting a schedule's creator does not
+  immediately cancel a waiting job (the start
   check in `netcontrol/job_schedule_guard.py` stops it). A cancelled running
   job frees its schedule at once, not
   when its runner has stopped. A dynamic group is resolved when the start is

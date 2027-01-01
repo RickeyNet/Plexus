@@ -60,6 +60,7 @@ __all__ = [
     "get_unmet_job_dependencies",
     "check_job_dependencies_met",
     "get_running_job_count",
+    "renew_job_runner",
     "reap_orphaned_running_jobs",
     "get_dashboard_stats",
 ]
@@ -79,6 +80,11 @@ JOB_FINISHED_STATUSES: tuple[str, ...] = ("success", "partial", "failed", "cance
 # before it started, or ended by a server restart. ``''``: it ran and failed.
 JOB_END_NOT_STARTED = "not_started"
 JOB_END_INTERRUPTED = "interrupted"
+
+# A workflow schedule links to the whole run rather than to each step's job.
+_OPEN_JOB_SCHEDULE = """EXISTS (
+    SELECT 1 FROM job_schedule_runs r WHERE r.closed_at IS NULL
+      AND (r.job_id = jobs.id OR r.workflow_run_id = jobs.workflow_run_id))"""
 
 
 def job_finished_condition(column: str = "status", *, finished: bool = True) -> tuple[str, tuple[str, ...]]:
@@ -399,11 +405,18 @@ async def finish_job(
         reason = ", end_reason = ?"
         params.append(end_reason)
     params.append(job_id)
-    condition = ""
+    # Once recovery has recorded an interruption, even a late result must
+    # agree with the failed run and its notice.
+    condition = " AND end_reason <> ?"
+    params.append(JOB_END_INTERRUPTED)
     if only_from is not None:
         current = tuple(only_from)
-        condition = f" AND status IN ({','.join('?' * len(current))})"
+        condition += f" AND status IN ({','.join('?' * len(current))})"
         params.extend(current)
+    if before_its_run:
+        # Another dispatcher may have won while this one was preparing.
+        # If the winner itself died before launch, its heartbeat will expire.
+        condition += f" AND NOT (status = 'running' AND {_OPEN_JOB_SCHEDULE})"
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
@@ -530,7 +543,7 @@ async def start_ansible_job(job_id: int) -> dict | None:
     """
     async with _job_start_transaction(job_id) as db:
         cursor = await db.execute(
-            """UPDATE jobs AS j SET status='running', started_at=?,
+            """UPDATE jobs AS j SET status='running', started_at=?, runner_heartbeat_at=clock_timestamp(),
                       ansible_environment_id=e.id, ansible_environment_name=e.name,
                       ansible_environment_version=e.version
                FROM ansible_environments e JOIN ansible_environment_versions v
@@ -559,7 +572,8 @@ async def start_job(job_id: int) -> bool:
     already moved the job, and the caller must NOT launch the runner."""
     async with _job_start_transaction(job_id) as db:
         cursor = await db.execute(
-            "UPDATE jobs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'",
+            "UPDATE jobs SET status = 'running', started_at = ?, runner_heartbeat_at = clock_timestamp() "
+            "WHERE id = ? AND status = 'queued'",
             (datetime.now(UTC).isoformat(), job_id),
         )
         return cursor.rowcount == 1
@@ -749,13 +763,35 @@ async def get_running_job_count() -> int:
         await db.close()
 
 
-async def reap_orphaned_running_jobs() -> list[int]:
-    """Fail interrupted local jobs at startup, except those of open schedule runs.
+async def renew_job_runner(job_id: int) -> bool | None:
+    """Renew the local runner's claim, returning whether it needs heartbeats.
 
-    Startup is not evidence that another server's runner stopped. Failing
-    a scheduled job would free its schedule for an overlapping start. Keep
-    the hold even after a crash with no reported result. A workflow schedule
-    links to the run rather than directly to each step's job.
+    None means the claim is gone: never launch in that case. The job id
+    identifies one attempt: only the queued -> running winner calls this,
+    and a retry always gets a new id. The UPDATE races recovery on the same
+    row, so either the heartbeat wins or the job is no longer running.
+    """
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"""UPDATE jobs SET runner_heartbeat_at = clock_timestamp()
+                WHERE id = ? AND status = 'running' AND remote_plan IS NULL
+                RETURNING {_OPEN_JOB_SCHEDULE} AS scheduled""",  # nosec B608 - fixed predicate
+            (job_id,),
+        )
+        row = await cursor.fetchone()
+        await db.commit()
+        return bool(row[0]) if row is not None else None
+    finally:
+        await db.close()
+
+
+async def reap_orphaned_running_jobs(*, scheduled_only: bool = False) -> list[int]:
+    """Fail local jobs whose runner stopped reporting. Outside open schedules
+    retain the startup-only cleanup. Remote jobs have their own leases.
+
+    Check expiry in the UPDATE itself so a concurrent renewal or completion
+    that wins the row lock is respected. Use the same database clock as start.
 
     Re-queuing is deliberately avoided: an interrupted config/
     firmware push must not silently re-execute - the operator re-runs it.
@@ -767,14 +803,14 @@ async def reap_orphaned_running_jobs() -> list[int]:
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            """UPDATE jobs SET status = 'failed', finished_at = ?, end_reason = ?
-               WHERE status = 'running' AND remote_plan IS NULL
-                 AND NOT EXISTS (
-                     SELECT 1 FROM job_schedule_runs r
-                     WHERE r.closed_at IS NULL
-                       AND (r.job_id = jobs.id OR r.workflow_run_id = jobs.workflow_run_id))
-               RETURNING id""",
-            (datetime.now(UTC).isoformat(), JOB_END_INTERRUPTED),
+            f"""UPDATE jobs SET status = 'failed', finished_at = clock_timestamp()::text, end_reason = ?
+                WHERE status = 'running' AND remote_plan IS NULL
+                  AND CASE WHEN {_OPEN_JOB_SCHEDULE}
+                           THEN runner_heartbeat_at IS NULL
+                             OR runner_heartbeat_at <= clock_timestamp() - INTERVAL '90 seconds'
+                           ELSE ? END
+                RETURNING id""",  # nosec B608 - fixed predicate
+            (JOB_END_INTERRUPTED, not scheduled_only),
         )
         ids = [row[0] for row in await cursor.fetchall()]
         await db.commit()

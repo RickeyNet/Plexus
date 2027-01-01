@@ -1142,9 +1142,10 @@ days** or **Last 30 days**.
 - **After a live job.** When a live job ends as `success` or `partial`, Plexus waits 15 seconds and
   re-polls the inventory hosts by SNMP if SNMP discovery is on for their
   group.
-- **Server restart.** At startup, Plexus marks running local jobs `failed`
-  unless they belong to an open [schedule run](#schedules). It does not
-  retry them.
+- **Server restart.** Starting a server leaves a [scheduled job](#schedules)
+  or scheduled workflow step running while its server still reports in.
+  Plexus marks other running local jobs **Failed** at startup. It never
+  retries an interrupted job automatically.
 - **List size.** The list shows the 100 newest jobs. **Load older jobs**
   adds 100 more, up to 200. Search and filters cover only the loaded jobs.
 - **Other users' jobs.** Everyone with the `jobs` feature sees all jobs in
@@ -1291,10 +1292,13 @@ check is made again for that start, as the creator is then.
   considered. The older ones are listed with it as one missed range.
 - **Busy.** While the job of the last run awaits approval, is queued or
   runs, the next start is **Skipped**. So is a start that fell before that
-  job ended. Nothing is caught up later. Starting another server leaves a
-  running scheduled job or workflow step alone. If the original server
-  crashed without reporting a result, the job can stay **Running**. Check
-  that work on the devices has stopped before cancelling it.
+  job ended. Nothing is caught up later.
+- **Interrupted runs.** The server running a local scheduled job reports
+  every 15 seconds. After 90 seconds without a report, Plexus marks the job
+  **Failed** at startup or on the next schedule check. The run closes, the
+  chosen channels get a failure notice and the next scheduled start can run.
+  An interrupted workflow step puts the workflow on hold for review.
+  Check the devices before repeating a change: it may have partly finished.
 - **Approval.** A task that needs approval gets a job that waits in
   **Approvals**, one for each start. An approval covers that job only.
 - **While waiting.** Before the job leaves the queue, Plexus checks that
@@ -1374,11 +1378,6 @@ full link. For a start that made no job, the link goes to the saved jobs.
   [Workflows: notices](workflows.md#notices).
   A PagerDuty, ServiceNow, Jira or Opsgenie channel opens an event or
   ticket for each notice and does not close it.
-
-Not in this version: a job that was running when its server stopped is
-marked failed at the next start of any server, as every job is. A paused,
-edited or deleted schedule does not cancel a job it already made. Cancel
-that job yourself.
 
 Task inputs and permissions (under the `playbooks` feature):
 

@@ -616,6 +616,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     depends_on      TEXT    NOT NULL DEFAULT '[]',
     queued_at       TEXT,
     started_at      TEXT,
+    runner_heartbeat_at TIMESTAMPTZ,
     finished_at     TEXT,
     cancelled_at    TEXT,
     cancelled_by    TEXT    DEFAULT '',

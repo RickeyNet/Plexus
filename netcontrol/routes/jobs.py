@@ -21,7 +21,7 @@ import ipaddress
 import json
 import os
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 
 import routes.database as db
@@ -543,22 +543,23 @@ def job_outputs(result: PlaybookResult, hosts: list[dict], secret_values: set[st
 
 async def _finish_with_outputs(
     job_id: int, result: PlaybookResult, hosts: list[dict], secret_values: set[str] | None
-) -> None:
-    """Store how a job ended together with what it hands to a workflow."""
+) -> str:
+    """Store the result and workflow outputs. A recovered job stays failed."""
     outputs, dropped = job_outputs(result, hosts, secret_values)
     for name in dropped:
         await db.add_job_event(
             job_id, "warning", f"Output '{name}' was dropped: its value holds a secret, which is never passed on."
         )
-    await db.finish_job(
+    recorded = await db.finish_job(
         job_id,
         status=result.status,
         hosts_ok=result.hosts_ok,
         hosts_failed=result.hosts_failed,
         hosts_skipped=result.hosts_skipped,
         outputs=outputs,
-        end_reason=result.end_reason,
+        **({"end_reason": result.end_reason} if result.end_reason else {}),
     )
+    return "failed" if recorded is False else result.status
 
 
 # ── Pydantic Models ──────────────────────────────────────────────────────────
@@ -1110,28 +1111,19 @@ async def _process_job_queue():
         LOGGER.exception("Queue processor error: %s", exc)
 
 
-async def reap_and_resume_jobs() -> None:
-    """Boot-time job-queue reconciliation. Call once from the app lifespan.
-
-    1. Reconcile remote jobs separately and fail leftover local jobs outside
-       open schedule runs. Another server may still be running a schedule.
-    2. Prime the queue so 'queued' jobs left from before the restart drain
-       (the processor is otherwise only kicked reactively by API actions).
-    """
-    global _shutting_down
-    _shutting_down = False
-    await remote_jobs.takeover()
+async def reap_interrupted_jobs(*, scheduled_only: bool) -> bool:
+    """Report each interruption once, on the server that freed its queue slot."""
     try:
-        orphaned = await db.reap_orphaned_running_jobs()
+        orphaned = await db.reap_orphaned_running_jobs(scheduled_only=scheduled_only)
     except Exception as exc:
-        LOGGER.warning("job reaper: failed to reset orphaned running jobs: %s", exc)
-        orphaned = []
+        LOGGER.warning("job reaper: failed to reset orphaned running jobs: %s", type(exc).__name__)
+        return False
     for job_id in orphaned:
         try:
             await db.add_job_event(
                 job_id,
                 "error",
-                "Job was interrupted by a server restart and marked failed. Re-run it if the change did not complete.",
+                "Job interrupted: the server stopped reporting. Check the devices before running it again.",
             )
         except Exception as exc:
             LOGGER.debug("job reaper: could not add event to job %s: %s", job_id, exc)
@@ -1141,6 +1133,16 @@ async def reap_and_resume_jobs() -> None:
             len(orphaned),
             orphaned,
         )
+    return bool(orphaned)
+
+
+async def reap_and_resume_jobs() -> None:
+    """Reconcile remote jobs, fail interrupted local jobs and drain the queue
+    at boot. Another server may still be running an open schedule's job."""
+    global _shutting_down
+    _shutting_down = False
+    await remote_jobs.takeover()
+    await reap_interrupted_jobs(scheduled_only=False)
     await _process_job_queue()
 
 
@@ -1150,7 +1152,7 @@ async def drain_running_jobs(grace_seconds: float | None = None) -> None:
     Gives a firmware push / config deploy a brief grace window to complete
     rather than being severed mid-device-write when the event loop tears
     down. Leave unfinished local jobs as-is rather than cancel mid-write.
-    Startup keeps open schedule runs busy even if the runner never reports.
+    A scheduled job keeps its hold until its runner finishes or stops reporting.
     """
     global _shutting_down
     _shutting_down = True  # stop the done-callback from launching new jobs
@@ -1560,41 +1562,38 @@ async def _start_queued_job(next_job: dict) -> bool:
             return True
         if not await _announce_job_start(job_id, environment is not None):
             return False
-        task = asyncio.create_task(
-            _run_ansible_job(
-                job_id,
-                playbook["content"],
-                hosts,
-                credentials,
-                group_name,
-                dry_run,
-                extra_vars=job_parameters,
-                environment=environment,
-                secret_redact_values=_secret_redact_values,
-            )
+        return await _start_local_runner(
+            job_id,
+            _run_ansible_job,
+            playbook["content"],
+            hosts,
+            credentials,
+            group_name,
+            dry_run,
+            extra_vars=job_parameters,
+            environment=environment,
+            secret_redact_values=_secret_redact_values,
         )
-    else:
-        # ── Python playbook path ──
-        pb_class = get_playbook_class(playbook["filename"])
-        if not pb_class:
-            await _fail_queued_job(job_id, f"No runner for '{playbook['filename']}'")
-            return True
-        if not await _announce_job_start(job_id, await db.start_job(job_id)):
-            return False
-        task = asyncio.create_task(
-            _run_job(
-                job_id,
-                pb_class,
-                hosts,
-                credentials,
-                template_commands,
-                dry_run,
-                _secret_redact_values,
-                job_parameters,
-                template_by_device_type,
-            )
-        )
-    return await track_job(job_id, task)
+
+    # ── Python playbook path ──
+    pb_class = get_playbook_class(playbook["filename"])
+    if not pb_class:
+        await _fail_queued_job(job_id, f"No runner for '{playbook['filename']}'")
+        return True
+    if not await _announce_job_start(job_id, await db.start_job(job_id)):
+        return False
+    return await _start_local_runner(
+        job_id,
+        _run_job,
+        pb_class,
+        hosts,
+        credentials,
+        template_commands,
+        dry_run,
+        _secret_redact_values,
+        job_parameters,
+        template_by_device_type,
+    )
 
 
 async def track_job(job_id: int, task: asyncio.Task) -> bool:
@@ -1615,6 +1614,57 @@ async def track_job(job_id: int, task: asyncio.Task) -> bool:
 
 
 # ── Job runners ──────────────────────────────────────────────────────────────
+
+
+_JOB_HEARTBEAT_SECONDS = 15
+
+
+async def _job_heartbeat_loop(job_id: int) -> None:
+    while True:
+        await asyncio.sleep(_JOB_HEARTBEAT_SECONDS)
+        try:
+            if not await db.renew_job_runner(job_id):
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.warning("Could not renew job %s heartbeat: %s", job_id, type(exc).__name__)
+
+
+async def _start_local_runner(job_id: int, runner: Callable[..., Awaitable[None]], *args, **kwargs) -> bool:
+    """Check the claim inside the task, after change recording and announcement.
+
+    Start renewal with the runner itself: the boot queue can already be
+    changing devices long before the app starts its background loops.
+    """
+    ready = asyncio.Event()
+
+    async def _run():
+        scheduled = await db.renew_job_runner(job_id)
+        if scheduled is None:
+            await _release_unstarted_job_stream(job_id)
+            return
+        ready.set()
+        if not scheduled:
+            await runner(job_id, *args, **kwargs)
+            return
+
+        heartbeat = asyncio.create_task(_job_heartbeat_loop(job_id), name=f"job {job_id} heartbeat")
+        try:
+            await runner(job_id, *args, **kwargs)
+        finally:
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
+
+    task = asyncio.create_task(_run())
+    await track_job(job_id, task)
+    # The queue waits for the claim check, not for device work. Also wake
+    # it on cancellation or a failed check, including before the first await.
+    task.add_done_callback(lambda _: ready.set())
+    await ready.wait()
+    if task.done() and not task.cancelled():
+        task.result()
+    return True
 
 
 async def _run_ansible_job(
@@ -1653,9 +1703,8 @@ async def _run_ansible_job(
         )
         await output.flush(event_writer)
         await event_writer.close()
-        await _finish_with_outputs(job_id, result, hosts, secret_redact_values)
-        final_status = result.status
-        job_succeeded = result.status == "success"
+        final_status = await _finish_with_outputs(job_id, result, hosts, secret_redact_values)
+        job_succeeded = final_status == "success"
     except asyncio.CancelledError:
         final_status = "cancelled"
         try:
@@ -1735,10 +1784,9 @@ async def _run_job(
         await event_writer.close()
         # The device results (counts, status) are the runner's: it reads
         # them from the same events this job stored.
-        await _finish_with_outputs(job_id, result, hosts, secret_redact_values)
-        final_status = result.status
+        final_status = await _finish_with_outputs(job_id, result, hosts, secret_redact_values)
         # A partial job changed the devices that finished.
-        devices_changed = result.status in (STATUS_SUCCESS, STATUS_PARTIAL)
+        devices_changed = final_status in (STATUS_SUCCESS, STATUS_PARTIAL)
     except asyncio.CancelledError:
         final_status = "cancelled"
         try:
