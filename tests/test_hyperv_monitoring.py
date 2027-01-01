@@ -31,7 +31,7 @@ from __future__ import annotations
 import copy
 import json
 import re
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import netcontrol.routes.entity_values as entity_values
 import netcontrol.routes.monitoring as monitoring_routes
@@ -44,11 +44,13 @@ from netcontrol.integrations.hyperv import availability, metrics, records, sampl
 from netcontrol.integrations.hyperv.report import VirtualizationReport
 from netcontrol.integrations.software import lifecycle
 from netcontrol.integrations.software.versions import PLATFORMS, windows_server_version
-from netcontrol.routes import hyperv_monitoring as monitor, hyperv_virtualization as sync, software
+from netcontrol.integrations.traffic import store_time
+from netcontrol.routes import hyperv_monitoring as monitor, hyperv_virtualization as sync, software, state as app_state
 from pydantic import ValidationError
 from routes.db import hyperv as store, server_agents as agents
 
-from test_hyperv_virtualization import _reported, _server
+from mcp_helpers import admin_client, user_client
+from test_hyperv_virtualization import _clusters, _machines, _reported, _server
 
 T0 = "2026-01-10 00:00:00"
 T1 = "2026-01-11 00:00:00"
@@ -926,6 +928,57 @@ async def test_an_uptime_sla_target_counts_switched_off_time_as_down(notices):
 
 
 # ── Values and their alerts, stored ──────────────────────────────────────────
+
+
+async def test_virtualization_health_limits_hosts_and_records_to_the_readers_group(monkeypatch, request):
+    monkeypatch.setattr(app_state, "API_RATE_LIMIT_TRACKER", {})
+    admin = admin_client(monkeypatch, request)
+    servers = await _domain()
+    lab, _, digest = servers[sample.LAB]
+    clusters, machines = await _clusters(), await _machines()
+    lab_id = str(clusters[sample.LAB]["id"])
+    build_id = str(machines["build-01"]["id"])
+
+    # Both reports must fall inside the health query's rolling seven-day window.
+    now = datetime.now(UTC)
+    await _agent_says(lab, sample.health(memory=97.3), sample.posture())
+    first = await monitor.record([lab], now=store_time(now - timedelta(minutes=1)))
+    assert first["values"]["raised"] == 1
+    # Memory recovers, the server's CPU is busy, and the VM's CPU is now unread.
+    await _agent_says(lab, sample.health(cpu=93.75), sample.posture())
+    await _reported(digest, _changed(sample.LAB, sample.BUILD, cpu_percent=None))
+    await monitor.record([lab], now=store_time(now))
+
+    built = admin.post("/api/sources/sample?provider=vsphere")
+    assert built.status_code == 201, built.text
+    response = admin.get("/api/virtualization/health")
+    assert response.status_code == 200, response.text
+    health = response.json()
+    assert {d["provider"] for d in health["datastores"]} == {"vsphere"}
+    assert {h["provider"] for h in health["hosts"]} == {"vsphere", "hyperv"}
+    assert {h["host_id"] for h in health["hosts"] if h["provider"] == "hyperv"} == {s[0] for s in servers.values()}
+    assert health["clusters"][str(clusters[sample.CLUSTER]["id"])]["entity"] == f"hyperv:{ORG}:service:{CLUSTER_ID}"
+    assert health["virtual_machines"][str(machines["web-01"]["id"])]["entity"] == f"hyperv:{ORG}:device:{WEB}"
+    assert any(vm["provider"] == "vsphere" for vm in health["virtual_machines"].values())
+
+    host = next(h for h in health["hosts"] if h["host_id"] == lab)
+    assert host["cluster_id"] == int(lab_id)
+    assert (host["load"]["cpu_pct"], host["alerts"], host["alert_severity"]) == (93.75, 1, "warning")
+    build = health["virtual_machines"][build_id]
+    assert build["entity"] == f"hyperv:{ORG}:device:{BUILD}"
+    assert build["sampled_at"] == store_time(now)
+    assert build["load"] == {"cpu_pct": None, "memory_mb": 2048}
+
+    group_id = (await db.get_host(lab))["group_id"]
+    reader = user_client(admin, "lab-reader", features=["virtualization"], read_groups=[group_id])
+    response = reader.get("/api/virtualization/health")
+    assert response.status_code == 200, response.text
+    scoped = response.json()
+    assert scoped["datastores"] == []
+    assert scoped["hosts"] == [host]
+    assert scoped["clusters"] == {lab_id: health["clusters"][lab_id]}
+    assert scoped["virtual_machines"] == {build_id: build}
+    assert scoped["virtual_machines"][build_id]["load"]["cpu_pct"] is None
 
 
 async def test_values_are_stored_once_per_report_and_a_value_not_read_is_a_gap():
