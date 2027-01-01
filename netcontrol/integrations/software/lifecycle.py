@@ -12,7 +12,12 @@ wins.
 
 An **entry** (``software_eol_entries``) gives one series of one platform its
 end-of-life date: the day security fixes stop. It is how every platform
-gets a status, and for OPNsense and vSphere it overrides the built-in date.
+gets a status, and it overrides a built-in date where one exists.
+
+Cisco Catalyst SD-WAN uses the published end of vulnerability/security
+support. The later contract support date is informational only. IOS XE
+shares its platform with inventory, so the built-in rule and its generated
+advisories are scoped to Manager sources.
 
 VMware ESXi and vCenter Server need no entry for the releases in
 ``VSPHERE_GENERAL_SUPPORT``. Their series is the first two numbers of the
@@ -58,9 +63,12 @@ from typing import Any
 from netcontrol.hardware_lifecycle import MAX_WARN_DAYS, days_until
 from netcontrol.integrations.software.versions import (
     PLATFORMS,
+    SDWAN_PLATFORMS,
+    SDWAN_XE_LIFECYCLE_PREFIX,
     canonical_version,
     compare_versions,
     extract_version,
+    sdwan_version,
     version_matches,
 )
 
@@ -100,6 +108,24 @@ ADVISORY_SOURCE = "lifecycle"
 ADVISORY_PREFIX = f"{ADVISORY_SOURCE}:"
 OPNSENSE = "opnsense"
 OPNSENSE_RELEASES_URL = "https://docs.opnsense.org/releases.html"
+
+# Table 1 of each Cisco release bulletin: End of Vulnerability/Security
+# Support, Last Date of Support. The two product lines have separate notices.
+_CISCO_BULLETINS = "https://www.cisco.com/c/en/us/products/collateral/"
+_SDWAN_SUPPORT = {
+    "20.6": ("2024-09-30", "2026-03-30"),
+    "20.9": ("2026-09-30", "2027-03-30"),
+    "20.12": ("2027-09-30", "2028-03-31"),
+    "20.15": ("2028-09-30", "2029-03-30"),
+    "20.18": ("2029-09-30", "2030-03-30"),
+}
+_SDWAN_XE_SUPPORT = {
+    "17.6": ("2024-09-30", "2026-03-31"),
+    "17.9": ("2026-09-30", "2027-03-31"),
+    "17.12": ("2027-09-30", "2028-03-31"),
+    "17.15": ("2028-09-30", "2029-03-31"),
+    "17.18": ("2029-09-30", "2030-03-30"),
+}
 
 # A major release's minor number -> (its successor's minor number, years
 # to add), as ``CORE_NEXT`` of opnsense/core's Makefile computes it.
@@ -170,14 +196,33 @@ def _windows_series(version: Any) -> str:
     return ".".join(str(int(part)) for part in match.groups()) if match else ""
 
 
-def series_of(platform: str, version: Any, entries: list[dict] | None = None) -> str:
+def _sdwan_support(platform: str, series: str, source: str) -> tuple[str, str, str] | None:
+    if platform not in SDWAN_PLATFORMS and platform != "ios-xe":
+        return None
+    release = series.replace(".", "-")
+    if platform == "ios-xe" and source == "cisco_sdwan" and series in _SDWAN_XE_SUPPORT:
+        path = f"ios-nx-os-software/ios-xe-17/ios-xe-{release}-x-eol.html"
+        return (*_SDWAN_XE_SUPPORT[series], _CISCO_BULLETINS + path)
+    if platform == "ios-xe" or series not in _SDWAN_SUPPORT:
+        return None
+    # 20.9 was the last vEdge release. Later notices cover control components.
+    if platform == "sdwan-vedge" and series not in ("20.6", "20.9"):
+        return None
+    bulletin = "viptela-software-release-20-6-v" if series == "20.6" else f"sdwan-release-{release}-x"
+    return (*_SDWAN_SUPPORT[series], f"{_CISCO_BULLETINS}routers/sd-wan/{bulletin}-eol.html")
+
+
+def series_of(platform: str, version: Any, entries: list[dict] | None = None, *, source: str = "") -> str:
     """The release series of ``version`` on ``platform`` (``""`` when there
     is none): OPNsense by its own rule, every other platform by the longest
     enabled entry of the platform the version belongs to. ESXi and vCenter
     take such an entry when one matches, else the release (``8.0``);
-    Windows Server likewise, else its build (``10.0.20348``)."""
+    Windows Server likewise, else its build (``10.0.20348``); Catalyst
+    SD-WAN likewise, else its major and minor release."""
     if platform == OPNSENSE:
         return _opnsense_series(version)
+    if platform == "sdwan-unclassified" and not sdwan_version(version):
+        return ""
     best = ""
     for entry in entries or []:
         series = str(entry.get("series") or "").strip()
@@ -192,6 +237,8 @@ def series_of(platform: str, version: Any, entries: list[dict] | None = None) ->
         return _vsphere_series(version)
     if not best and platform == WINDOWS_SERVER:
         return _windows_series(version)
+    if not best and (platform in SDWAN_PLATFORMS or (platform == "ios-xe" and source == "cisco_sdwan")):
+        return ".".join(sdwan_version(version).split(".")[:2])
     return best
 
 
@@ -264,6 +311,7 @@ def evaluate(
     entries: list[dict] | None = None,
     *,
     reported: Any = "",
+    source: str = "",
     warn_days: int = DEFAULT_WARN_DAYS,
 ) -> dict[str, Any]:
     """The end-of-life status of one device on ``today``.
@@ -277,7 +325,7 @@ def evaluate(
     line saying why), ``successor`` (the series that supersedes it, when
     known) and the entry's ``url`` and ``release_date``.
     """
-    series = series_of(platform, version, entries)
+    series = series_of(platform, version, entries, source=source)
     result: dict[str, Any] = {
         "series": series,
         "status": "unknown",
@@ -302,6 +350,15 @@ def evaluate(
             url=str(entry.get("url") or ""),
             release_date=str(entry.get("release_date") or ""),
             basis=f"Administrator entry: {label} {series} ends on {entry['eol_date']}.",
+        )
+    elif support := _sdwan_support(platform, series, source):
+        published, last_support, url = support
+        result.update(
+            date=published,
+            source="published",
+            url=url,
+            basis=f"Cisco security fixes for {label} {series} end on {published}. "
+            f"Last date of contract support: {last_support}.",
         )
     elif platform == OPNSENSE:
         estimate = opnsense_estimate(series)
@@ -402,13 +459,14 @@ def fleet_statuses(
     statuses: dict[str, dict[str, Any]] = {}
     for device in devices:
         platform = str(device.get("platform") or "")
-        series = series_of(platform, device.get("version"), entries)
+        series = series_of(platform, device.get("version"), entries) if platform == OPNSENSE else ""
         statuses[str(device.get("device_key") or "")] = evaluate(
             platform,
             device.get("version"),
             today,
             entries,
             reported=evidence.get((platform, series), ""),
+            source=str(device.get("source") or ""),
             warn_days=warn_days,
         )
     return statuses
@@ -436,19 +494,29 @@ def lifecycle_advisories(
 ) -> list[dict[str, Any]]:
     """One advisory per series that is ending or end of life and runs on at
     least one tracked device: ``high`` once end of life (no more security
-    fixes), ``low`` while ending. It matches every version of the series
-    on the platform (``<series>.*``), names no CVE, and carries the status
-    it was generated for as ``status``."""
+    fixes), ``low`` while ending. It normally matches the series on the
+    platform (``<series>.*``), names no CVE, and carries the status it
+    was generated for as ``status``."""
     statuses = fleet_statuses(devices, entries, today, warn_days=warn_days)
     by_series: dict[tuple[str, str], dict[str, Any]] = {}
+    sdwan_versions: dict[tuple[str, str], set[str]] = {}
     for device in devices:
         status = statuses.get(str(device.get("device_key") or ""))
         if not status or status["status"] not in ("ending", "end_of_life"):
             continue
-        by_series.setdefault((str(device.get("platform") or ""), status["series"]), status)
+        key = (str(device.get("platform") or ""), status["series"])
+        by_series.setdefault(key, status)
+        if status["source"] == "published" and (key[0] in SDWAN_PLATFORMS or key[0] == "ios-xe"):
+            # A more specific administrator entry may extend support for
+            # just one rebuild. Do not alert it through the broader series.
+            sdwan_versions.setdefault(key, set()).add(device["version"])
     advisories: list[dict[str, Any]] = []
     for (platform, series), status in sorted(by_series.items()):
         label = PLATFORMS.get(platform, PLATFORMS["other"])["label"]
+        advisory_id = lifecycle_advisory_id(platform, series)
+        if platform == "ios-xe" and status["source"] == "published":
+            advisory_id = SDWAN_XE_LIFECYCLE_PREFIX + series
+            label = f"{label} (Catalyst SD-WAN)"
         ended = status["status"] == "end_of_life"
         when = status["date"] or ""
         if ended:
@@ -458,14 +526,14 @@ def lifecycle_advisories(
         successor = status.get("successor") or ""
         advisories.append(
             {
-                "advisory_id": lifecycle_advisory_id(platform, series),
+                "advisory_id": advisory_id,
                 "source": ADVISORY_SOURCE,
                 "title": title,
                 "severity": "high" if ended else "low",
                 "cvss": None,
                 "platform": platform,
                 "product_match": "",
-                "affected_versions": [series_spec(series)],
+                "affected_versions": sorted(sdwan_versions.get((platform, series), ())) or [series_spec(series)],
                 "fixed_versions": [successor] if successor else [],
                 "cves": [],
                 "device_keys": [],

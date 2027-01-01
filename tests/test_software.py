@@ -22,6 +22,7 @@ import netcontrol.app as app_module
 import netcontrol.routes.software as software_routes
 import pytest
 import routes.database as db_module
+from netcontrol.integrations.cisco_sdwan import normalize as sdwan, sample as sdwan_sample
 from netcontrol.integrations.fmc.normalize import build_snapshot as build_fmc_snapshot
 from netcontrol.integrations.fmc.sample import build_sample_raw as build_fmc_raw
 from netcontrol.integrations.meraki.normalize import build_snapshot as build_meraki_snapshot
@@ -1390,10 +1391,7 @@ def test_api_psirt_secret_that_cannot_be_decrypted_is_a_400(api):
         assert "enter it again" in resp.json()["error"]["message"]
 
 
-def test_api_psirt_sync_stores_advisories_for_the_tracked_versions(api, monkeypatch):
-    _seed_hosts()
-    assert api.post("/api/sources/sample?provider=fmc").status_code == 201
-    api.get("/api/software/overview")
+def _install_psirt(monkeypatch):
     fake = _FakePsirt()
     monkeypatch.setattr(software_routes, "_PSIRT_TRANSPORT", httpx.MockTransport(fake.handler))
     original = software_routes._psirt_client
@@ -1404,6 +1402,14 @@ def test_api_psirt_sync_stores_advisories_for_the_tracked_versions(api, monkeypa
         return client
 
     monkeypatch.setattr(software_routes, "_psirt_client", _fast_client)
+    return fake
+
+
+def test_api_psirt_sync_stores_advisories_for_the_tracked_versions(api, monkeypatch):
+    _seed_hosts()
+    assert api.post("/api/sources/sample?provider=fmc").status_code == 201
+    api.get("/api/software/overview")
+    fake = _install_psirt(monkeypatch)
 
     api.put("/api/software/settings", json={"psirt_client_id": "client", "psirt_client_secret": "wrong"})
     assert api.post("/api/software/psirt/test").status_code == 400
@@ -1441,7 +1447,7 @@ def test_api_psirt_sync_stores_advisories_for_the_tracked_versions(api, monkeypa
 
     # Cisco answers the same advisory for another platform's version: the
     # versions and bug IDs add up (Cisco's spelling, each once, invalid ones
-    # dropped), and the advisory matches on version alone from then on.
+    # dropped), with the platform of each answer retained separately.
     fake.answers["15.2(4)E10"] = [{**_ADVISORY, "bugIDs": ["cscyy67890", "not-a-bug", "CSCxx12345"]}]
     job = _wait(api, api.post("/api/software/psirt/sync").json()["job_id"])
     assert job["status"] == "completed" and job["result"]["alerts"]["new"] == 1
@@ -1457,6 +1463,55 @@ def test_api_psirt_sync_stores_advisories_for_the_tracked_versions(api, monkeypa
     job = _wait(api, api.post("/api/software/psirt/sync").json()["job_id"])
     assert job["status"] == "failed" and "rejected the client ID or secret" in job["error"]
     assert api.get("/api/software/settings").json()["settings"]["psirt_last_sync_status"] == "failed"
+
+
+def test_sdwan_psirt_shared_id_retains_the_confirmed_edge_alert(api, monkeypatch):
+    _seed_hosts()
+    _delete_host(9001)  # Only the Manager edge runs IOS XE.
+    raw = sdwan_sample.build_sample_raw()
+    raw["devices"][3]["version"] = "17.9.4a"
+    raw["observations"] = sdwan.observations(raw)
+
+    async def snapshots():
+        return [(7, sdwan.build_snapshot(raw))]
+
+    monkeypatch.setattr(software_routes, "latest_snapshots", snapshots)
+    fake = _install_psirt(monkeypatch)
+    api.post("/api/software/refresh")
+    api.put("/api/software/settings", json={"psirt_client_id": "client", "psirt_client_secret": "secret"})
+    advisory_id = _ADVISORY["advisoryId"]
+    key = "cisco_sdwan:7:d:unit-4"
+
+    def sync():
+        job = _wait(api, api.post("/api/software/psirt/sync").json()["job_id"])
+        assert job["status"] == "completed", job
+        overview = api.get("/api/software/overview").json()
+        alert, = (a for a in overview["alerts"] if a["device_key"] == key and a["advisory_id"] == advisory_id)
+        assert not alert["resolved_at"]
+        return alert["id"]
+
+    first = sync()
+    assert api.post(f"/api/software/alerts/{first}/acknowledge").status_code == 200
+    # Only the other OS answers this time. The previous XE evidence must
+    # survive the merge even before the next explicit XE confirmation.
+    fake.answers = {"15.2(4)E10": [_ADVISORY]}
+    assert sync() == first
+    fake.answers["17.9.4a"] = [_ADVISORY]
+    assert sync() == first
+    overview = api.get("/api/software/overview").json()
+    assert next(a for a in overview["alerts"] if a["id"] == first)["acknowledged_at"]
+    advisory = next(a for a in overview["advisories"] if a["advisory_id"] == advisory_id)
+    assert advisory["platform"] == ""
+    assert sorted(advisory["psirt_releases"]) == ["ios-xe:17.9.4a", "ios:15.2(4)E10"]
+    coverage = next(c for c in overview["advisory_coverage"] if c["platform"] == "ios-xe")
+    assert coverage["advisories"] == 1
+    edge = next(d for d in overview["devices"] if d["device_key"] == key)
+    # Same flat version list, but no XE confirmation for this release.
+    assert not advisory_applies(edge, {**advisory, "psirt_releases": ["ios:17.9.4a", "ios-xe:17.9.5"]})
+    assert not advisory_applies(edge, {**advisory, "psirt_releases": []})
+    raw["devices"][3]["version"] = "17.9.5"
+    raw["observations"] = sdwan.observations(raw)
+    assert api.post("/api/software/refresh").json()["alerts"]["resolved"] == 1
 
 
 def _count_version_reads(monkeypatch) -> list[int]:

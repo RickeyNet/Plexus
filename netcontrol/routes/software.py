@@ -5,7 +5,7 @@ What runs what:
 * :func:`refresh_software` gathers the software version of every device
   Plexus knows - inventory hosts (what SNMP or SSH stored on the host), the
   UPS behind an APC card (firmware from the monitoring poll), the devices
-  of the latest topology collection of every Meraki, Cato, Cisco FMC,
+  of the latest topology collection of every Meraki, Cato, Cisco FMC, Catalyst SD-WAN,
   Panorama, Appgate and OPNsense source, the ESXi hosts and the vCenter of
   every vSphere source (``snapshot_devices``), the version of Windows of
   every Hyper-V server that reports through its agent
@@ -17,7 +17,7 @@ What runs what:
   topology collection, and on **Refresh**.
 * Advisories come from five places: entered by hand, imported as JSON,
   synced from Cisco PSIRT (openVuln), which asks Cisco about every distinct
-  version of every Cisco platform in the tracked set, synced from the
+  eligible version of each supported Cisco platform, synced from the
   GitHub repository security advisories of the monitored applications
   (:mod:`software_ghsa`), or generated for release series that are ending
   or end of life (:mod:`software_eol`, source ``lifecycle``). Cisco field
@@ -91,6 +91,9 @@ from netcontrol.integrations.software.versions import (
     normalize_bug_ids,
     normalize_field_notice_id,
     normalize_severity,
+    psirt_release_key,
+    psirt_releases,
+    sdwan_psirt_eligible,
     severity_at_least,
     snapshot_device_key,
     snapshot_devices,
@@ -709,7 +712,9 @@ def _psirt_targets(devices: list[dict]) -> list[tuple[str, str]]:
     targets = {
         (_PSIRT_PLATFORMS[d["platform"]], d["version"])
         for d in devices
-        if d.get("platform") in _PSIRT_PLATFORMS and d.get("version")
+        if d.get("platform") in _PSIRT_PLATFORMS
+        and d.get("version")
+        and (d.get("source") != "cisco_sdwan" or sdwan_psirt_eligible(d))
     }
     return sorted(targets)
 
@@ -907,7 +912,8 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                     platform = os_platform
                     if existing and existing.get("platform") != os_platform:
                         # Answered for more than one platform (now or by an
-                        # earlier sync): match on version only, and stay so.
+                        # earlier sync): keep one shared catalogue ID. The
+                        # per-query evidence below survives this merge.
                         platform = ""
                     await db.upsert_software_advisory(
                         {
@@ -915,6 +921,7 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                             "source": "cisco-psirt",
                             "platform": platform,
                             "affected_versions": [version],
+                            "psirt_releases": [psirt_release_key(os_platform, version)],
                             # Cisco's bugIDs in its spelling; merged across versions.
                             "bug_ids": normalize_bug_ids(advisory.get("bug_ids") or [])[0],
                             # Cisco's Security Impact Rating: enrichment keeps it.
@@ -1160,11 +1167,25 @@ def _advisory_coverage(devices: list[dict], advisories: list[dict], raw: dict[st
     keys: dict[str, set[str]] = {}
     for device in devices:
         keys.setdefault(str(device.get("platform") or "other"), set()).add(str(device["device_key"]))
+    # A successful query for another OS must not imply coverage of an
+    # IOS XE platform consisting entirely of unqueryable Manager builds.
+    xe = [d for d in devices if d.get("platform") == "ios-xe"]
+    manager_xe_only = bool(xe) and all(d.get("source") == "cisco_sdwan" for d in xe)
+    manager_releases = {
+        psirt_release_key("ios-xe", d["version"]) for d in xe if manager_xe_only and sdwan_psirt_eligible(d)
+    }
+    if manager_xe_only and not manager_releases:
+        feeds["cisco-psirt"]["platforms"] -= {"ios-xe"}
     stored = {advisory.get("source") for advisory in advisories}
     usable = [a for a in advisories if a.get("enabled") and a.get("source") in counted]
 
     def _concerns(advisory: dict, platform: str) -> bool:
         named = advisory.get("platform") or ""
+        if advisory["source"] == "cisco-psirt" and platform == "ios-xe" and manager_xe_only:
+            if manager_releases.isdisjoint(psirt_releases(advisory)):
+                return False
+        if platform == "sdwan-unclassified" and not named:
+            return False
         if named:
             if named != platform:
                 return False

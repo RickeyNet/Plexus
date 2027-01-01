@@ -25,6 +25,7 @@ from netcontrol.integrations.software.versions import (
     advisory_match_confidence,
     advisory_search_terms,
     find_advisory_matches,
+    psirt_releases,
 )
 
 import routes.database as _dbcore
@@ -79,8 +80,9 @@ _DEVICE_FIELDS = (
 )
 # ``device_keys`` (migration 0091): the tracked devices an advisory is
 # limited to; empty means every device it otherwise matches. ``bug_ids``
-# (migration 0185): the Cisco bug IDs it names.
-_ADVISORY_LISTS = ("affected_versions", "fixed_versions", "cves", "device_keys", "bug_ids")
+# (migration 0185): the Cisco bug IDs it names. ``psirt_releases``
+# (migration 0290): the platform:version pairs confirmed by Cisco.
+_ADVISORY_LISTS = ("affected_versions", "fixed_versions", "cves", "device_keys", "bug_ids", "psirt_releases")
 _ADVISORY_FIELDS = (
     "source",
     "title",
@@ -102,6 +104,7 @@ _ADVISORY_FIELDS = (
     # Migration 0185: the kind of catalogue entry and its Cisco bug IDs.
     "kind",
     "bug_ids_json",
+    "psirt_releases_json",
 )
 # The severity sources CVE enrichment may change (``default``: the source
 # gave none; ``enriched``: set by enrichment). ``vendor`` and ``admin`` are kept.
@@ -413,7 +416,7 @@ async def upsert_software_advisory(
 ) -> dict | None:
     """Create or replace an advisory by ``advisory_id``.
 
-    With ``merge_lists`` the affected versions, fixed versions and CVEs
+    With ``merge_lists`` the affected versions, PSIRT releases, fixes and CVEs
     already stored are kept and the new ones added, which is how a PSIRT
     sync accumulates the versions Cisco answered for one advisory.
     An advisory without a ``device_keys`` field keeps the stored one (an
@@ -434,6 +437,11 @@ async def upsert_software_advisory(
     advisory["advisory_id"] = advisory_id
     now = _now()
     existing = await get_software_advisory(advisory_id)
+    if existing and advisory.get("source") == existing.get("source") == "cisco-psirt":
+        # Capture a legacy single-platform answer before a second OS clears
+        # its platform. An edit to the catalogue must also retain the evidence.
+        existing["psirt_releases"] = psirt_releases(existing)
+        advisory.setdefault("psirt_releases", existing["psirt_releases"])
     for name in ("device_keys", "bug_ids"):
         if name not in advisory:
             advisory[name] = list((existing or {}).get(name) or [])

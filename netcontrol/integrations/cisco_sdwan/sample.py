@@ -17,7 +17,7 @@ def sample_data() -> dict:
         (2, "vsmart", "vsmart", "10", "20.18.1"),
         (3, "vbond", "vbond", "10", "20.18.1"),
         (4, "vedge", "vedge-C8000V", "20", "17.18.1a"),
-        (5, "vedge", "vedge-cloud", "30", "20.15.2"),
+        (5, "vedge", "vedge-cloud", "30", "20.9.8"),
     ):
         common = {
             "uuid": f"unit-{num}", "system-ip": f"192.0.2.{num}", "host-name": f"orchard-{num}",

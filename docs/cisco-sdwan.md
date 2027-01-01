@@ -176,6 +176,63 @@ The history keeps each new timestamp once. Late readings at or before the newest
 readings per tunnel in one collection, or gaps between collections longer
 than an hour can leave gaps in history.
 
+## Software versions and support
+
+Open **Software > Versions** and select **Cisco Catalyst SD-WAN**. Each
+device that reports a version has one history per source and UUID, even
+after a rename. Plexus uses the device list first, then the same UUID's
+inventory record if the version is missing. If neither has a version, the
+device stays off the list. The **Version** row in the source keeps the
+original build. For example, `v17.09.04a` appears as `17.9.4a` in the
+tracker, and `20.12.6.1-42` keeps the build suffix.
+
+| Manager evidence | Platform in Software Versions |
+|---|---|
+| `vmanage`, `vsmart`, `vbond` | Manager, Controller, Validator respectively |
+| `vedge` with model `vedge-C8000V`, `vedge-C8200-1N-4T`, `vedge-C8200L-1N-4T` or `vedge-C8300-` followed by `1N1S` or `2N2S` and `-4T2X` or `-6T` | Cisco IOS XE |
+| `vedge` with model `vedge-cloud`, `vedge-100`, `vedge-1000`, `vedge-2000` or `vedge-5000` | Cisco SD-WAN vEdge |
+| Unknown or conflicting role, unknown or conflicting edge model, or an unrecognized build format | Cisco Catalyst SD-WAN (unclassified). History is retained. The version number alone cannot identify the OS. |
+
+**Security advisories.** With [Cisco PSIRT](software-versions.md) configured,
+Plexus queries plain IOS XE edge releases (16, 17 or 26, three numbers
+and an optional patch letter). It skips extra build components rather
+than checking a shorter version. If Cisco returns the same advisory for
+several operating systems, the edge stays matched only if Cisco confirmed
+that release for IOS XE. Older shared records without that evidence need
+a new confirmation. Coverage is shown per platform,
+so a successful IOS XE sync does not mean every build was checked.
+
+For Manager, Controller, Validator and vEdge, the
+[openVuln software lookup](https://developer.cisco.com/docs/psirt/obtain-advisory-by-software/)
+has no verified version query. A product search alone cannot establish
+which releases are affected. Enter or import the affected ranges from
+Cisco's notices for each platform separately, for example `>=20.18.1,<20.18.2`
+for Controller. Use the same process for IOS XE builds the sync skips.
+Unclassified devices require an explicit unclassified platform and a
+parseable release to match a notice. Opaque builds are for history only.
+
+**Software End of Life** uses Cisco's end of vulnerability/security support
+for warnings and alerts. The badge details also give the later last date of
+contract support. These dates come from the release bulletins for
+[SD-WAN](https://www.cisco.com/c/en/us/products/routers/sd-wan/eos-eol-notice-listing.html)
+and [IOS XE](https://www.cisco.com/c/en/us/products/ios-nx-os-software/ios-xe-17/eos-eol-notice-listing.html).
+
+| Manager, Controller, Validator | IOS XE edge | Security fixes end | Last support, SD-WAN / IOS XE |
+|---|---|---|---|
+| 20.6 | 17.6 | 2024-09-30 | 2026-03-30 / 2026-03-31 |
+| 20.9 | 17.9 | 2026-09-30 | 2027-03-30 / 2027-03-31 |
+| 20.12 | 17.12 | 2027-09-30 | 2028-03-31 / 2028-03-31 |
+| 20.15 | 17.15 | 2028-09-30 | 2029-03-30 / 2029-03-31 |
+| 20.18 | 17.18 | 2029-09-30 | 2030-03-30 / 2030-03-30 |
+
+vEdge uses the SD-WAN dates for 20.6 and 20.9 only:
+[20.9 was the last vEdge release](https://www.cisco.com/c/en/us/td/docs/routers/sdwan/release/notes/vedge-20-9/sd-wan-rel-notes-20-9.html).
+These are software dates, not a check of hardware eligibility or a service
+contract. The table is built in. Plexus has no verified date mapping for
+other series or unidentified software. They show **Unknown** unless a
+[series entry](software-versions.md#entries) applies. Entries take precedence;
+an IOS XE entry also covers inventory hosts on that release.
+
 ## Limits
 
 Plexus expects Manager to send changes in time order. It can handle missing
@@ -195,11 +252,7 @@ fast status check, expiry timer when collection stops, Manager alarm feed,
 policy or route read.
 
 The response fields, timestamps and model mappings have not been verified
-on a live fabric. The collector retains reported software versions and
-distinguishes controller roles and two example edge models. An ambiguous
-model stays unclassified. **Software Versions** tracks recognized platforms.
-Only identified IOS XE edges use the existing Cisco version advisory check;
-Manager build suffixes and other product mappings still need qualification. See
+on a live fabric. See
 [vendor monitoring coverage](vendor-monitoring-coverage.md).
 
 ## API

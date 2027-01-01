@@ -57,6 +57,7 @@ counts. Each source with matching devices also has its own tab.
 
 | Source | Devices | Version read | Platform |
 |---|---|---|---|
+| [Cisco Catalyst SD-WAN](cisco-sdwan.md#software-versions-and-support) | Every controller and edge with a reported version, by source and UUID | Manager's device list, falling back to device inventory. Keeps build suffixes. | Manager (`sdwan-manager`), Controller (`sdwan-controller`), Validator (`sdwan-validator`), vEdge (`sdwan-vedge`), IOS XE (`ios-xe`) or `sdwan-unclassified` |
 | Inventory | every host with a stored software version | `software_version` of the host (SNMP sysDescr, or SSH `show version` read by inventory **Discover devices** / **Sync** with the Plexus service credential or a picked one; that read also sets the host's model, serial and device type, so IOS XE switches are `cisco_xe` without SNMP) | from the host's driver: `cisco_ios` is IOS XE when the version is 16.x or later, `cisco_nxos`, `cisco_xr`, `cisco_ftd` (ASA when the model says so), `juniper_junos`, `arista_eos`, `fortinet_fortios`, `paloalto_panos`, `aruba_aoscx` (AOS-CX), `aruba_osswitch` and `hp_procurve` (AOS-Switch), `aruba_instant_on` (Instant On), `netgear_prosafe`, `netgear_smart` and `netgear_ap` (Netgear managed switch, smart switch, access point), `apc_ups` (APC Network Management Card: the card's firmware), `synology_dsm` (Synology DSM: SYNOLOGY-SYSTEM-MIB `version`, `DSM 7.2.1-69057 Update 5` is tracked as `7.2.1-69057-5`, ordered by version, build, then update; see [synology.md](synology.md)); otherwise guessed from the text, else **Other** |
 | Inventory (APC UPS) | every `apc_ups` host the monitoring poll has read | the UPS firmware (`upsAdvIdentFirmwareRevision`, `UPS 09.3 (ID18)` is shown as `9.3`), as a device of its own named `<host> (UPS)` | APC Smart-UPS firmware (`apc-ups`); see [apc-ups.md](apc-ups.md) |
 | Inventory (SNMP firewalls) | `checkpoint_gaia`, `sonicwall_sonicos`, `watchguard_firebox` hosts with a stored version | Discovery reads `svnVersion`, `snwlSysFirmwareVersion` or `wgSoftwareVersion` respectively. For Fireware, sysA is the running version and sysB is recovery. | Check Point Gaia (`gaia`), SonicWall SonicOS (`sonicos`), WatchGuard Fireware (`fireware`). See [Device definitions](monitoring.md#device-definitions). |
@@ -325,7 +326,12 @@ was answered for as its affected version (later syncs add further versions
 to the same advisory), Cisco's Security Impact Rating as the severity, the
 CVSS base score, the CVEs, the Cisco bug IDs, the first fixed releases and
 the publication URL. An advisory Cisco answers for versions of more than
-one platform matches on version alone. The advisories are then matched
+one platform matches on version alone, except for devices from
+[Catalyst SD-WAN Manager](cisco-sdwan.md#software-versions-and-support):
+only plain IOS XE releases are queried, and Plexus remembers the platform
+and version of each answer even when the advisory ID is shared. A shared
+record saved without those pairs needs a new IOS XE confirmation to match
+an edge. The advisories are then matched
 like any other. A sync runs as a
 background job whose progress is shown on the page; a version Cisco has no
 advisory for is simply skipped, and a refused login stops the sync and is
@@ -570,6 +576,9 @@ support of a device model) is the **Lifecycle** tab
 - **VMware ESXi and vCenter Server** take the release, the first two
   numbers of the version (`8.0.3-24022510` is series `8.0`), unless an
   entry matches the version.
+- **[Cisco Catalyst SD-WAN](cisco-sdwan.md#software-versions-and-support)**
+  uses the first two numbers for identified platforms. The linked table
+  lists the releases with built-in security support dates.
 - **Every other platform** has the series an administrator's entry names.
   An entry covers the versions it is a prefix of on a version component
   boundary: `17.9` covers `17.9.4a` and `17.9.5`, not `17.90.1`. When two
@@ -585,7 +594,8 @@ Anyone with the `software` feature can see the list. Entries can also be
 imported over the API (create or replace
 by platform and series, source `import`). An entry is how every platform
 gets a status; for OPNsense it overrides the built-in estimate, and for
-VMware ESXi and vCenter Server the built-in published date.
+VMware ESXi, vCenter Server, Windows Server and Cisco Catalyst SD-WAN
+the built-in published date.
 
 ### The OPNsense estimate
 
@@ -756,6 +766,11 @@ acknowledged like any other advisory's without anyone opening the page:
 - when no device runs the series any more (it was upgraded) or the series is
   supported again (an entry moved the date), the advisory is withdrawn: it
   keeps its settings but affects no version, so its alerts resolve.
+
+For built-in Catalyst SD-WAN dates the advisory lists only the tracked
+versions using that date, so a more specific series entry can override it.
+The built-in IOS XE advisory uses `lifecycle:sdwan-ios-xe:<series>` and
+applies only to devices collected through Manager.
 
 ### Meraki advisories in Settings
 
@@ -948,7 +963,8 @@ After an update, a Meraki source that synced before reads `ok` with an empty
   relative to your own fleet. End of life is known for OPNsense (estimated
   from the release cadence, confirmed by the firewall), for VMware ESXi and
   vCenter Server 6.5 to 8.0 and Windows Server 2016 to 2025 on a Hyper-V
-  server (lists of published dates built into Plexus, not feeds) and for
+  server, and selected [Catalyst SD-WAN releases](cisco-sdwan.md#software-versions-and-support)
+  (lists of published dates built into Plexus, not feeds) and for
   the series an
   administrator enters; there is no end-of-life feed for the other vendors.
 - VMware security advisories (VMSA) are not synced. Broadcom publishes them

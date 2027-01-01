@@ -12,13 +12,29 @@ from urllib.parse import quote
 from netcontrol.integrations import link_metrics
 from netcontrol.integrations.availability import edge_entity_id, edge_state
 from netcontrol.integrations.meraki.normalize import SCHEMA_VERSION, _layout, kv_section
+from netcontrol.integrations.software.versions import sdwan_build
 from netcontrol.integrations.traffic import parse_time
 
 from . import source
 from .client import BUCKETS
 
 _CONTROLLERS = {"vmanage": "sdwan-manager", "vsmart": "sdwan-controller", "vbond": "sdwan-validator"}
-_EDGE_MODELS = {"vedge-c8000v": "ios-xe", "vedge-cloud": "sdwan-vedge"}
+# Manager calls both families "vedge". Match reviewed device models, never
+# infer the OS from the release number or a generic edge role.
+_EDGE_MODELS = {
+    "vedge-c8000v": "ios-xe",
+    "vedge-c8200-1n-4t": "ios-xe",
+    "vedge-c8200l-1n-4t": "ios-xe",
+    "vedge-c8300-1n1s-4t2x": "ios-xe",
+    "vedge-c8300-1n1s-6t": "ios-xe",
+    "vedge-c8300-2n2s-4t2x": "ios-xe",
+    "vedge-c8300-2n2s-6t": "ios-xe",
+    "vedge-cloud": "sdwan-vedge",
+    "vedge-100": "sdwan-vedge",
+    "vedge-1000": "sdwan-vedge",
+    "vedge-2000": "sdwan-vedge",
+    "vedge-5000": "sdwan-vedge",
+}
 _SITE_STATES = {"siteup": "up", "sitepartial": "degraded", "sitedown": "down"}
 _NODE_STATUS = {"up": "online", "down": "offline", "degraded": "alerting", "unknown": "unknown"}
 _EDGE_STATUS = {"up": "reachable", "down": "unreachable", "degraded": "degraded", "unknown": "unknown"}
@@ -274,10 +290,12 @@ def _device(detail: dict, live: dict, now_ms: int) -> dict:
     sites = {d["site-id"] for d in (detail, live) if d.get("site-id")}
     if len(ips) > 1 or len(sites) > 1:
         state = "unknown"
+    live_build = sdwan_build(live.get("version"))
+    version = live_build or sdwan_build(detail.get("version"))
     return {
         "role": role, "platform": platform or "unclassified",
-        "version": live.get("version") or detail.get("version"),
-        "version_source": "devices" if live.get("version") else "inventory" if detail.get("version") else None,
+        "version": version or None,
+        "version_source": "devices" if live_build else "inventory" if version else None,
         "state": state, "access_warning": _word(live.get("reachability")) == "auth-failed",
         "system-ip": next(iter(ips)) if len(ips) == 1 else None,
         "site-id": next(iter(sites)) if len(sites) == 1 else None,

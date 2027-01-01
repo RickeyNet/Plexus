@@ -99,7 +99,8 @@ export function SoftwareEolCard({ canWrite, isAdmin, platformLabel, platforms }:
         cadence (a series ends when its successor ships) and confirmed by the firewall's own major-upgrade report;
         an entry here overrides the estimate. VMware ESXi and vCenter Server 6.5 to 8.0 use the vendor's published
         end of general support, and Windows Server 2016 to 2025 on a Hyper-V server its published end of extended
-        support; an entry overrides it and is needed for any other release. A series counts as ending {storedWarnDays} days before its end of life.
+        support. Selected Cisco Catalyst SD-WAN releases use Cisco's published end of security fixes.
+        An entry overrides these dates and is needed for other releases. A series counts as ending {storedWarnDays} days before its end of life.
       </div>
       {isAdmin && (
         <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginBottom: '0.5rem' }}>

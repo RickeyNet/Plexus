@@ -3,7 +3,7 @@
 import asyncio
 import json
 import ssl
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import netcontrol.routes.meraki_topology as topology
@@ -11,9 +11,10 @@ import pytest
 import routes.database as db
 from netcontrol.integrations.availability import extract_entity_states
 from netcontrol.integrations.cisco_sdwan import client, normalize, sample, source
-from netcontrol.integrations.software.versions import snapshot_devices
+from netcontrol.integrations.software import lifecycle
+from netcontrol.integrations.software.versions import advisory_applies, snapshot_device_key, snapshot_devices
 from netcontrol.integrations.traffic import store_time
-from netcontrol.routes import monitoring, net_guard, state, topology_availability
+from netcontrol.routes import monitoring, net_guard, software, state, topology_availability
 
 from mcp_helpers import admin_client, user_client
 from saml_fake import make_key_and_cert
@@ -161,6 +162,112 @@ def test_unreachable_manager_pauses_uptime_without_an_outage_or_false_recovery(a
 def _snapshot(raw):
     raw["observations"] = normalize.observations(raw)
     return normalize.build_snapshot(raw)
+
+
+def _tracked(raw):
+    devices = snapshot_devices(_snapshot(raw), source.PROVIDER)
+    return {d["node_id"]: {**d, "device_key": snapshot_device_key(source.PROVIDER, 7, d)} for d in devices}
+
+
+def test_sdwan_versions_keep_full_builds_and_use_only_the_same_devices_inventory():
+    raw = sample.build_sample_raw()
+    raw["devices"][0]["version"] = "20.18.1.2-42"
+    raw["devices"][1]["version"] = " N/A "
+    raw["controllers"][1]["version"] = "20.12.6.1"
+    del raw["devices"][2]["version"], raw["controllers"][2]["version"]
+    raw["devices"][3].update({"version": "v17.09.04a", "device-model": "vedge-C8300-1N1S-6T"})
+    raw["edges"][0]["deviceModel"] = "vedge-C8300-1N1S-6T"
+    raw["devices"][4]["device-model"] = raw["edges"][1]["deviceModel"] = "vedge-2000"
+    devices = _tracked(raw)
+    assert {key: (d["platform"], d["version"]) for key, d in devices.items()} == {
+        "d:unit-1": ("sdwan-manager", "20.18.1.2-42"),
+        "d:unit-2": ("sdwan-controller", "20.12.6.1"),
+        "d:unit-4": ("ios-xe", "17.9.4a"),
+        "d:unit-5": ("sdwan-vedge", "20.9.8"),
+    }
+    assert raw["observations"]["devices"]["unit-2"]["version_source"] == "inventory"
+    edge = devices["d:unit-4"]
+    assert edge["raw_version"] == "v17.09.04a"
+    assert software._psirt_targets(list(devices.values())) == [("iosxe", "17.9.4a")]
+    notice = {"source": "cisco-psirt", "platform": "ios-xe", "affected_versions": ["17.9.4a"]}
+    assert advisory_applies(edge, notice)
+    assert not advisory_applies(edge, {**notice, "platform": ""})
+    assert not advisory_applies(edge, {**notice, "affected_versions": ["17.9.4"]})
+    assert not advisory_applies(devices["d:unit-5"], {**notice, "platform": "", "affected_versions": ["20.9.8"]})
+
+
+@pytest.mark.parametrize("build,model,platform", [
+    ("17.18.1a-125", "vedge-C8000V", "ios-xe"),
+    ("17.18.1a (custom build)", "vedge-C8000V", "sdwan-unclassified"),
+    ("17.18.1a", "vedge-cloud", "sdwan-unclassified"),  # conflicting models
+    ("17.18.1a", "unknown", "sdwan-unclassified"),
+])
+def test_sdwan_uncertain_versions_are_tracked_without_an_ios_xe_verdict(build, model, platform):
+    raw = sample.build_sample_raw()
+    raw["devices"][3].update({"version": build, "device-model": model})
+    if model == "unknown":
+        raw["edges"][0]["deviceModel"] = model
+    edge = _tracked(raw)["d:unit-4"]
+    assert (edge["platform"], edge["version"], edge["raw_version"]) == (platform, build, build)
+    assert edge["device_key"] == "cisco_sdwan:7:d:unit-4"
+    assert snapshot_device_key(source.PROVIDER, 8, edge) != edge["device_key"]
+    assert software._psirt_targets([edge]) == []
+    notice = {"enabled": True, "source": "cisco-psirt", "platform": "ios-xe", "affected_versions": ["17.18.1a"]}
+    assert not advisory_applies(edge, notice)
+    assert software._advisory_coverage([edge], [notice], {})[0]["reason"] == "no_advisory_source"
+
+
+def test_sdwan_published_support_and_scoped_lifecycle_alerts():
+    devices = _tracked(sample.build_sample_raw())
+    edge = devices["d:unit-4"]
+    host = {**edge, "source": "inventory", "device_key": "host:1"}
+    fleet = [*devices.values(), host]
+    today = date(2029, 9, 30)
+    statuses = lifecycle.fleet_statuses(fleet, [], today)
+    for device in devices.values():
+        status = statuses[device["device_key"]]
+        assert status["source"] == "published" and status["status"] == "end_of_life"
+        assert status["url"].startswith("https://www.cisco.com/")
+        if device["platform"] == "sdwan-vedge":
+            assert status["date"] == "2026-09-30" and "2027-03-30" in status["basis"]
+        else:
+            assert status["date"] == "2029-09-30" and "2030-03-30" in status["basis"]
+    assert statuses["host:1"]["status"] == "unknown"
+    xe = next(a for a in lifecycle.lifecycle_advisories(fleet, [], today) if a["platform"] == "ios-xe")
+    assert advisory_applies(edge, xe) and not advisory_applies(host, xe)
+    assert lifecycle.evaluate("sdwan-controller", "20.18.1", today - timedelta(days=60))["status"] == "ending"
+    assert lifecycle.evaluate("sdwan-vedge", "20.15.2", today)["status"] == "unknown"
+    assert lifecycle.evaluate("sdwan-validator", "20.90.1", today)["status"] == "unknown"
+    override = {"platform": "sdwan-manager", "series": "20.18.1", "eol_date": "2031-01-01"}
+    manager = devices["d:unit-1"]
+    later = {**manager, "device_key": "second", "version": "20.18.2"}
+    assert lifecycle.fleet_statuses([manager], [override], today)[manager["device_key"]]["source"] == "entry"
+    notice, = lifecycle.lifecycle_advisories([manager, later], [override], today)
+    assert advisory_applies(later, notice) and not advisory_applies(manager, notice)
+
+
+def test_sdwan_collection_tracks_changes_and_resolves_only_the_matching_advisory(api, server):
+    path = _add(api)
+    assert _build(api, path)["status"] == "completed"
+    key = f"cisco_sdwan:{path.rsplit('/', 1)[1]}:d:unit-2"
+    notice = {"advisory_id": "example-controller", "platform": "sdwan-controller",
+              "affected_versions": [">=20.18.1,<20.18.2"]}
+    assert api.post("/api/software/advisories", json=notice).status_code == 201
+
+    def matches():
+        overview = api.get("/api/software/overview?source=cisco_sdwan").json()
+        assert len(overview["devices"]) == 5
+        return [a["device_key"] for a in overview["alerts"] if a["advisory_id"] == notice["advisory_id"]]
+
+    # Manager and Validator have the very same release, but a different platform.
+    assert matches() == [key]
+    server.data["devices"]["data"][1].update({"host-name": "renamed", "version": "20.18.2"})
+    assert _build(api, path)["status"] == "completed"
+    assert matches() == []
+    topology._SNAPSHOT_CACHE.clear()
+    assert api.post("/api/software/refresh").json()["changed"] == 0
+    history = api.get("/api/software/history", params={"device_key": key}).json()["history"]
+    assert {(h["version"], bool(h["seen_until"])) for h in history} == {("20.18.1", True), ("20.18.2", False)}
 
 
 async def _record_at(raw, ref, stamp_ms):

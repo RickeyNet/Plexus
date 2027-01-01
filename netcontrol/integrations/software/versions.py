@@ -67,6 +67,7 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "sdwan-controller": {"label": "Cisco Catalyst SD-WAN Controller", "psirt": None},
     "sdwan-validator": {"label": "Cisco Catalyst SD-WAN Validator", "psirt": None},
     "sdwan-vedge": {"label": "Cisco SD-WAN vEdge", "psirt": None},
+    "sdwan-unclassified": {"label": "Cisco Catalyst SD-WAN (unclassified)", "psirt": None},
     "aos-cx": {"label": "Aruba AOS-CX", "psirt": None},
     "aos-switch": {"label": "Aruba AOS-Switch / HP ProCurve", "psirt": None},
     "instant-on": {"label": "Aruba Instant On", "psirt": None},
@@ -288,6 +289,67 @@ def canonical_version(text: Any) -> str:
     return (
         version.replace("-", ".") if "-" in version and version.replace("-", "").replace(".", "").isdigit() else version
     )
+
+
+SDWAN_PLATFORMS = ("sdwan-manager", "sdwan-controller", "sdwan-validator", "sdwan-vedge")
+SDWAN_XE_LIFECYCLE_PREFIX = "lifecycle:sdwan-ios-xe:"
+_SDWAN_RELEASE = re.compile(
+    r"(?:version\s+|v)?(\d{1,2})\.(\d{1,2})(?:\.(\d{1,4})([a-z]?(?:\.\d+)*(?:-[a-z0-9]+(?:[._-][a-z0-9]+)*)?))?",
+    re.IGNORECASE | re.ASCII,
+)
+_SDWAN_IOS_XE = re.compile(r"(?:16|17|26)\.[0-9]{1,2}\.[0-9]{1,3}[a-z]?")
+
+
+def sdwan_build(raw: Any) -> str:
+    """A Manager version field, excluding missing-value markers. Keep opaque builds for history."""
+    text = str(raw or "").strip()
+    return "" if text.lower() in {"-", "--", "0", "0.0.0", "n/a", "na", "none", "null", "unknown", "not available"} else text
+
+
+def sdwan_version(raw: Any) -> str:
+    """Parse the whole release, never just the first number in a model or part of a build."""
+    match = _SDWAN_RELEASE.fullmatch(sdwan_build(raw))
+    if not match:
+        return ""
+    major, minor, patch, suffix = match.groups()
+    release = f"{int(major)}.{int(minor)}"
+    return f"{release}.{int(patch)}{suffix}" if patch else release
+
+
+def sdwan_psirt_eligible(device: dict) -> bool:
+    """Only an identified IOS XE edge with a plain release can use the OS query.
+
+    Recheck the raw field too: an older tracker row may have dropped a build suffix.
+    """
+    version = str(device.get("version") or "")
+    return (
+        device.get("platform") == "ios-xe"
+        and bool(_SDWAN_IOS_XE.fullmatch(version))
+        and sdwan_version(device.get("raw_version") or version) == version
+    )
+
+
+def psirt_release_key(platform: str, version: str) -> str:
+    """One exact OS query. Normalize padded IOS XE numbers as Manager does."""
+    if platform == "ios-xe":
+        version = sdwan_version(version) or version
+    return f"{platform}:{version}"
+
+
+def psirt_releases(advisory: dict) -> list[str]:
+    """Confirmed pairs, including old single-platform PSIRT answers.
+
+    Never reconstruct a cross-product from a shared advisory's flat version
+    list. Only subsequent OS-specific answers can qualify those releases.
+    """
+    if advisory.get("source") != "cisco-psirt":
+        return []
+    if pairs := advisory.get("psirt_releases"):
+        return pairs
+    platform = advisory.get("platform")
+    if not platform:
+        return []
+    return [psirt_release_key(platform, v) for v in advisory.get("affected_versions") or []]
 
 
 # A DSM release: version, build and the update number, written as Synology's
@@ -603,7 +665,9 @@ def snapshot_platform(provider: str, node: dict) -> str:
         return "bigip" if kind == "appliance" else ""
     if provider == "cisco_sdwan":
         platform = str(node.get("platform") or "")
-        return platform if platform in ("sdwan-manager", "sdwan-controller", "sdwan-validator", "sdwan-vedge", "ios-xe") else ""
+        if platform == "ios-xe" or platform in SDWAN_PLATFORMS:
+            return platform
+        return "sdwan-unclassified" if kind == "appliance" else ""
     if provider == "opnsense":
         # The firewall itself; its OpenVPN servers and gateways carry no version.
         return "opnsense" if kind == "appliance" else ""
@@ -643,7 +707,13 @@ def snapshot_devices(snapshot: dict, provider: str) -> list[dict[str, Any]]:
         platform = snapshot_platform(provider, node)
         if not raw_version or not platform or (kind == "cloud" and platform not in _MANAGER_PLATFORMS):
             continue
-        version = canonical_version(raw_version)
+        if provider == "cisco_sdwan":
+            version = sdwan_version(raw_version)
+            if not version:
+                # Retain an unfamiliar build without treating a substring as a known release.
+                platform, version = "sdwan-unclassified", sdwan_build(raw_version)
+        else:
+            version = canonical_version(raw_version)
         if not version:
             continue
         inventory = node.get("inventory") if isinstance(node.get("inventory"), dict) else {}
@@ -661,6 +731,7 @@ def snapshot_devices(snapshot: dict, provider: str) -> list[dict[str, Any]]:
                 "major_upgrade": canonical_version(_version_row(node, MAJOR_UPGRADE_ROW_KEYS)),
                 "host_id": inventory.get("host_id") if inventory else None,
             }
+            | ({"source": provider} if provider == "cisco_sdwan" else {})
             # The firmware status a collector read (Meraki), for the firmware findings.
             | ({"firmware_status": node["firmware_status"]} if isinstance(node.get("firmware_status"), dict) else {})
             # The hardware end-of-sale / end-of-support status a collector read (Meraki).
@@ -794,6 +865,19 @@ def advisory_applies(device: dict, advisory: dict) -> bool:
         return False
     platform = str(advisory.get("platform") or "")
     if platform and platform != str(device.get("platform") or ""):
+        return False
+    # IOS XE is shared with inventory. The built-in SD-WAN dates cover
+    # only Manager devices; a normal administrator entry still covers both.
+    if advisory.get("source") == "lifecycle" and str(advisory.get("advisory_id")).startswith(SDWAN_XE_LIFECYCLE_PREFIX):
+        if device.get("source") != "cisco_sdwan":
+            return False
+    if device.get("source") == "cisco_sdwan" or device.get("platform") in SDWAN_PLATFORMS:
+        if advisory.get("source") == "cisco-psirt":
+            if not sdwan_psirt_eligible(device):
+                return False
+            if psirt_release_key(device["platform"], device["version"]) not in psirt_releases(advisory):
+                return False
+    if device.get("platform") == "sdwan-unclassified" and (not platform or not sdwan_version(device.get("version"))):
         return False
     product = str(advisory.get("product_match") or "").strip().lower()
     if product and product not in str(device.get("model") or "").lower():
