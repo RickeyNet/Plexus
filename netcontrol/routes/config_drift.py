@@ -37,7 +37,7 @@ from netcontrol.object_scope import (
     scoped,
     ws_scope,
 )
-from netcontrol.routes import opnsense_masking
+from netcontrol.routes import bigip_backup, opnsense_masking
 from netcontrol.routes.auth import _get_user_features
 from netcontrol.routes.config_visibility import (
     mask_commands,
@@ -92,8 +92,8 @@ class ConfigDriftStatusUpdate(BaseModel):
     status: str  # "resolved" or "accepted"
 
 
-# A capture's credential_id may be left out (None): an OPNsense firewall is
-# never read over SSH (its snapshot is its newest config.xml backup), and
+# A capture's credential_id may be left out (None): OPNsense and BIG-IP
+# are never read over SSH (their snapshot is the newest backup), and
 # any other host of the capture then fails with NO_CREDENTIAL_MESSAGE.
 class ConfigSnapshotCaptureRequest(BaseModel):
     host_id: int
@@ -189,7 +189,7 @@ def _is_launcher(job: dict, session: dict | None) -> bool:
 
 NO_CREDENTIAL_MESSAGE = (
     "No credential chosen: this device is read over SSH and needs one. "
-    "Without a credential only OPNsense firewalls are captured (from their config.xml backup)"
+    "Without a credential only OPNsense and BIG-IP devices are captured (from their newest backup)"
 )
 
 
@@ -205,7 +205,8 @@ async def _capture_credential(request: Request, credential_id: int | None) -> di
 
 
 async def _capture_for_drift(host: dict, credentials: dict | None, *, max_age_seconds: int = 0) -> str:
-    """The configuration text a drift snapshot of ``host`` stores. An
+    """The configuration text a drift snapshot of ``host`` stores. BIG-IP
+    uses its latest complete API backup. An
     OPNsense firewall is never read over SSH: its snapshot is its newest
     config.xml backup, normalized and with secrets masked (raises
     ``OpnsenseBackupMissing`` without one). Any other host is read from the
@@ -213,6 +214,8 @@ async def _capture_for_drift(host: dict, credentials: dict | None, *, max_age_se
     ``CaptureCredentialMissing`` without them); ``max_age_seconds`` accepts
     a backup the device confirmed within that window instead
     (``get_device_config``)."""
+    if bigip_backup.is_host(host):
+        return await bigip_backup.snapshot_text(host["id"])
     if opnsense_masking.is_opnsense_host(host):
         return await opnsense_masking.drift_snapshot_text(host)
     if not credentials:
@@ -221,11 +224,18 @@ async def _capture_for_drift(host: dict, credentials: dict | None, *, max_age_se
     return stored.config_text
 
 
+async def _save_snapshot(host_id: int, config_text: str, *, capture_method: str) -> int:
+    # Persist the read-only origin even if the inventory link changes later.
+    if bigip_backup.is_config(config_text):
+        capture_method = f"bigip-{capture_method}"
+    return await db.create_config_snapshot(host_id=host_id, config_text=config_text, capture_method=capture_method)
+
+
 async def snapshot_and_analyze(host_id: int, config_text: str, *, capture_method: str) -> dict:
     """Store ``config_text`` as the host's newest drift snapshot and compare
     it with the host's baseline (``_analyze_drift_for_host``). The result
     also carries ``snapshot_id``."""
-    snapshot_id = await db.create_config_snapshot(
+    snapshot_id = await _save_snapshot(
         host_id=host_id,
         config_text=config_text,
         capture_method=capture_method,
@@ -242,6 +252,8 @@ def _drift_form(text: str) -> str:
 
 
 def _capture_failed(host: dict, exc: Exception) -> HTTPException:
+    if isinstance(exc, bigip_backup.BackupError):
+        return HTTPException(status_code=409, detail=bigip_backup.NO_BACKUP)
     if isinstance(exc, opnsense_masking.OpnsenseBackupMissing):
         return HTTPException(status_code=409, detail=opnsense_masking.NO_BACKUP_MESSAGE)
     if isinstance(exc, CaptureCredentialMissing):
@@ -360,7 +372,7 @@ async def _capture_job_body(
             )
             try:
                 config_text = await _capture_for_drift(h, credentials)
-                sid = await db.create_config_snapshot(
+                sid = await _save_snapshot(
                     host_id=h["id"],
                     config_text=config_text,
                     capture_method="manual",
@@ -770,23 +782,19 @@ async def _run_revert_job(
 # ── Background loops ─────────────────────────────────────────────────────────
 
 
-async def _refresh_opnsense_snapshot(host_id: int) -> int | None:
-    """Take a new drift snapshot of an OPNsense host from its newest config
-    backup when that differs from its latest snapshot (the collection, not
-    a drift capture, brings new backups in). Returns the new snapshot id,
-    or ``None`` when the host is no OPNsense firewall, has no backup, or
-    nothing changed."""
+async def _refresh_api_snapshot(host_id: int) -> int | None:
+    """Snapshot an API host only when its latest good backup changed."""
     host = await db.get_host(host_id)
-    if not host or not opnsense_masking.is_opnsense_host(host):
+    if not host or not (bigip_backup.is_host(host) or opnsense_masking.is_opnsense_host(host)):
         return None
     try:
-        text = await opnsense_masking.drift_snapshot_text(host)
-    except opnsense_masking.OpnsenseBackupMissing:
+        text = await _capture_for_drift(host, None)
+    except (bigip_backup.BackupError, opnsense_masking.OpnsenseBackupMissing):
         return None
     latest = await db.get_latest_config_snapshot(host_id)
     if latest and latest.get("config_text") == text:
         return None
-    return await db.create_config_snapshot(host_id=host_id, config_text=text, capture_method="scheduled")
+    return await _save_snapshot(host_id=host_id, config_text=text, capture_method="scheduled")
 
 
 async def _run_config_drift_check_once() -> dict:
@@ -806,7 +814,7 @@ async def _run_config_drift_check_once() -> dict:
 
     async def _check_one(host_id: int) -> dict:
         async with semaphore:
-            await _refresh_opnsense_snapshot(host_id)
+            await _refresh_api_snapshot(host_id)
             return await _analyze_drift_for_host(host_id)
 
     results = await asyncio.gather(
@@ -1027,7 +1035,7 @@ async def capture_config_snapshot(body: ConfigSnapshotCaptureRequest, request: R
         config_text = await _capture_for_drift(host, cred)
     except Exception as exc:
         raise _capture_failed(host, exc) from None
-    snapshot_id = await db.create_config_snapshot(
+    snapshot_id = await _save_snapshot(
         host_id=body.host_id,
         config_text=config_text,
         capture_method="manual",
@@ -1067,7 +1075,7 @@ async def capture_group_config_snapshots(body: ConfigGroupCaptureRequest, reques
         async with sem:
             try:
                 config_text = await _capture_for_drift(h, cred)
-                sid = await db.create_config_snapshot(
+                sid = await _save_snapshot(
                     host_id=h["id"],
                     config_text=config_text,
                     capture_method="manual",
@@ -1490,6 +1498,11 @@ async def revert_drift_event(body: ConfigDriftRevertRequest, request: Request):
         raise HTTPException(status_code=404, detail="Host not found")
 
     baseline = await db.get_config_baseline_for_host(event["host_id"])
+    if (
+        bigip_backup.is_host(host) or bigip_backup.is_config((baseline or {}).get("config_text"))
+        or bigip_backup.is_capture(event)
+    ):
+        raise HTTPException(status_code=400, detail=bigip_backup.READ_ONLY)
     # No write path to an OPNsense firewall: its drift is accepted or fixed
     # on the firewall, never pushed back from Plexus.
     if opnsense_masking.is_opnsense_host(host) or opnsense_masking.is_opnsense_text(

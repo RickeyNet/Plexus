@@ -10,12 +10,14 @@ vendor's published pages and the code as it stands, and have not been
 reviewed by the owner.
 
 **Built so far** (`netcontrol/integrations/bigip/`, tests
-`tests/test_bigip_collection.py`): the client of step 2 and the reading
+`tests/test_bigip_collection.py`, `tests/test_bigip_source.py`): the client of step 2 and the reading
 half of step 3, for rows 1 to 10, 12, 13 and 19 (sign-in, devices, high
 availability, virtual servers, pools and members). Step 1 was not done: no
 lab device was available, so `sample.py` is invented from the pages below,
 not recorded, and every [lab] item is still open. The code therefore keeps
-the status answers as the device names them and interprets none of them.
+the status answers as the device names them. The source maps device
+failover states and versions, supports scheduled collection, sample data
+and inventory import, and checks access and chassis identity.
 Differences from the text below, all Plexus decisions:
 
 - A `401` on a read takes one new token and repeats the request; a second
@@ -31,9 +33,9 @@ Differences from the text below, all Plexus decisions:
   until no `nextLink` is left.
 
 Not built: virtual addresses, translation and certificates (rows 11, 14 to
-18), the snapshot, states, the status pass, software tracking, the source
-form and the pages (the rest of step 3 and steps 4 to 8). No BIG-IP source
-can be added yet.
+18), non-device states, the status pass, service pages and the scale check.
+Each check and collection closes its own token. The shared Sources workflow
+blocks deletion during collection. See [F5 BIG-IP](../../f5-big-ip.md).
 
 ## How to read this document
 
@@ -82,7 +84,10 @@ Out: BIG-IQ, BIG-IP Next, the F5OS platform layer itself, F5 Distributed
 Cloud, and the DNS, access, web application firewall and network firewall
 modules. No configuration writes, no command execution, no archive or key
 download, no traffic capture. Path trace through a BIG-IP is a later design;
-this one only stores the translation facts it will need.
+this one only stores the translation facts it will need. (Built since:
+`netcontrol/integrations/bigip/forwarding.py`, from rows 9, 12 to 14 and 16
+and the static routes, `/mgmt/tm/net/route`; see
+`docs/f5-big-ip.md`, "Topology map and path trace".)
 
 ## Sign-in with a read-only account
 

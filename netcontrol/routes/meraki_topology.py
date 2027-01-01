@@ -104,6 +104,14 @@ from netcontrol.integrations.aws.sample import build_sample as build_aws_sample
 from netcontrol.integrations.azure.normalize import build_snapshot as build_azure_snapshot
 from netcontrol.integrations.azure.reachability import Reachability as AzureReachability
 from netcontrol.integrations.azure.sample import build_sample as build_azure_sample
+from netcontrol.integrations.bigip import sample as bigip_sample, source as bigip_source
+from netcontrol.integrations.bigip.client import (
+    BigIpApiError,
+    BigIpClient,
+    validate_base_url as validate_bigip_base_url,
+)
+from netcontrol.integrations.bigip.collector import collect_bigip, collect_extras
+from netcontrol.integrations.bigip.normalize import build_snapshot as build_bigip_snapshot
 from netcontrol.integrations.cato.client import (
     DEFAULT_BASE_URL as CATO_BASE_URL,
     CatoApiError,
@@ -134,7 +142,7 @@ from netcontrol.integrations.fmc.sample import build_sample_raw as build_fmc_sam
 from netcontrol.integrations.gcp.normalize import build_snapshot as build_gcp_snapshot
 from netcontrol.integrations.gcp.reachability import Reachability as GcpReachability
 from netcontrol.integrations.gcp.sample import build_sample as build_gcp_sample
-from netcontrol.integrations.http_common import guard_api_host
+from netcontrol.integrations.http_common import CA_PEM_INVALID, guard_api_host
 from netcontrol.integrations.meraki import payload_cache, switch_diagnostics
 from netcontrol.integrations.meraki.client import (
     DEFAULT_BASE_URL,
@@ -251,7 +259,7 @@ from netcontrol.object_scope import (
     require_group,
     scoped,
 )
-from netcontrol.routes import background_jobs, opnsense_reach, state
+from netcontrol.routes import background_jobs, bigip_backup, opnsense_reach, state
 from netcontrol.routes.cloud_collectors import skipped_note
 from netcontrol.routes.cloud_visibility import discovery_progress
 from netcontrol.routes.failure_simulation import impact as failure_impact_report, resolve_picks, simulate_flow
@@ -297,6 +305,7 @@ SAMPLE_PANORAMA_NAME = "Sample Palo Alto Panorama (demo data)"
 SAMPLE_APPGATE_NAME = "Sample Appgate SDP (demo data)"
 SAMPLE_OPNSENSE_NAME = "Sample OPNsense firewall (demo data)"
 SAMPLE_VSPHERE_NAME = "Sample VMware vCenter (demo data)"
+SAMPLE_BIGIP_NAME = "Sample F5 BIG-IP (demo data)"
 SAMPLE_AWS_NAME = "Sample AWS Account (demo data)"
 SAMPLE_AZURE_NAME = "Sample Azure Subscription (demo data)"
 SAMPLE_GCP_NAME = "Sample GCP Project (demo data)"
@@ -325,6 +334,7 @@ PROVIDER_APPGATE = "appgate"
 PROVIDER_OPNSENSE = "opnsense"
 # A VMware vCenter or one ESXi host: its inventory, read and stored, not drawn.
 PROVIDER_VSPHERE = vsphere_source.PROVIDER
+PROVIDER_BIGIP = bigip_source.PROVIDER
 PROVIDERS = (
     PROVIDER_MERAKI,
     PROVIDER_CATO,
@@ -333,8 +343,9 @@ PROVIDERS = (
     PROVIDER_APPGATE,
     PROVIDER_OPNSENSE,
     PROVIDER_VSPHERE,
+    PROVIDER_BIGIP,
 )
-PROVIDERS_TEXT = "meraki, cato, fmc, panorama, appgate, opnsense or vsphere"
+PROVIDERS_TEXT = "meraki, cato, fmc, panorama, appgate, opnsense, vsphere or bigip"
 SAMPLE_ORG_NAMES = (
     SAMPLE_ORG_NAME,
     SAMPLE_CATO_NAME,
@@ -344,6 +355,7 @@ SAMPLE_ORG_NAMES = (
     SAMPLE_APPGATE_NAME,
     SAMPLE_OPNSENSE_NAME,
     SAMPLE_VSPHERE_NAME,
+    SAMPLE_BIGIP_NAME,
 )
 # Not organization providers: AWS, Azure and GCP accounts are Cloud Visibility accounts.
 PROVIDER_AWS = "aws"
@@ -810,6 +822,13 @@ def _provider_of(org: dict) -> str:
 
 
 def _clean_base_url(raw: str | None, provider: str = PROVIDER_MERAKI) -> str:
+    if provider == PROVIDER_BIGIP:
+        try:
+            return validate_bigip_base_url(raw or "")
+        except ValueError:
+            raise HTTPException(
+                status_code=400, detail="Enter the BIG-IP HTTPS management URL (host and port only)"
+            ) from None
     if provider == PROVIDER_VSPHERE:
         try:
             return validate_vsphere_base_url(raw or "")
@@ -888,6 +907,8 @@ async def _checked_base_url(raw: str | None, provider: str) -> str:
 
 
 def _options_for(provider: str, raw: object) -> dict[str, Any]:
+    if provider == PROVIDER_BIGIP:
+        return bigip_source.sanitize_options(raw)
     if provider == PROVIDER_CATO:
         return sanitize_cato_options(raw)
     if provider == PROVIDER_FMC:
@@ -921,6 +942,8 @@ def _vsphere_instance_id(raw: str) -> str:
 def _check_secret(provider: str, secret: str) -> None:
     """Refuse a secret the provider cannot use: an OPNsense entry's must be
     ``<API key>:<API secret>`` with both halves set."""
+    if provider == PROVIDER_BIGIP and not secret.strip():
+        raise HTTPException(status_code=400, detail=bigip_source.NO_PASSWORD)
     if provider == PROVIDER_OPNSENSE:
         try:
             split_opnsense_credentials(secret)
@@ -937,6 +960,14 @@ def _check_options(provider: str, options: Any) -> None:
     store it empty, which means Cato's default range), or a vSphere CA
     certificate that is not one (it would be stored empty, which means the
     system trust store)."""
+    if provider == PROVIDER_BIGIP:
+        try:
+            cleaned = bigip_source.sanitize_options(options)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=CA_PEM_INVALID) from None
+        if not cleaned["username"]:
+            raise HTTPException(status_code=400, detail=bigip_source.NO_USERNAME)
+        return
     if provider == PROVIDER_VSPHERE:
         try:
             vsphere_source.check_options(options)
@@ -952,7 +983,7 @@ def _check_options(provider: str, options: Any) -> None:
 
 def _source_destination(provider: str, base_url: Any, options: Any) -> dict[str, Any]:
     """Where a source's stored key is sent: the address (scheme, host, port)
-    and whether the certificate is verified; for vSphere also the CA
+    and whether the certificate is verified; for vSphere and BIG-IP also the CA
     certificate that decides which server is trusted with it."""
     default = {PROVIDER_MERAKI: DEFAULT_BASE_URL, PROVIDER_CATO: CATO_BASE_URL}.get(provider, "")
     cleaned = _options_for(provider, options)
@@ -960,7 +991,7 @@ def _source_destination(provider: str, base_url: Any, options: Any) -> dict[str,
         "address": url_origin(base_url or default),
         "verify_tls": bool(cleaned.get("verify_tls", True)),
     }
-    if provider == PROVIDER_VSPHERE:
+    if provider in (PROVIDER_VSPHERE, PROVIDER_BIGIP):
         destination["CA certificate"] = str(cleaned.get("ca_pem") or "")
     return destination
 
@@ -975,7 +1006,7 @@ def _refuse_key_reuse(current: dict, provider: str, updates: dict[str, Any]) -> 
     )
     new["verify_tls"] = compared_tls_verify(old["verify_tls"], new["verify_tls"])
     # What the person typed as the entry's secret.
-    secret = "password" if provider == PROVIDER_VSPHERE else "API key"
+    secret = "password" if provider in (PROVIDER_VSPHERE, PROVIDER_BIGIP) else "API key"
     try:
         refuse_secret_reuse(
             old,
@@ -1248,6 +1279,7 @@ async def list_meraki_orgs_api(request: Request):
         "appgate_default_options": dict(APPGATE_DEFAULT_OPTIONS),
         "opnsense_default_options": dict(OPNSENSE_DEFAULT_OPTIONS),
         "vsphere_default_options": dict(vsphere_source.DEFAULT_OPTIONS),
+        "bigip_default_options": dict(bigip_source.DEFAULT_OPTIONS),
     }
 
 
@@ -1271,7 +1303,7 @@ async def create_meraki_org_api(body: MerakiOrgCreate, request: Request):
         provider=provider,
         org_id=org_id,
         base_url=await _checked_base_url(body.base_url, provider),
-        api_key=body.api_key.strip(),
+        api_key=body.api_key if provider == PROVIDER_BIGIP else body.api_key.strip(),
         options=_options_for(provider, body.options),
         auto_collect=body.auto_collect,
         collect_interval_seconds=_clean_collect_interval(body.collect_interval_seconds),
@@ -1345,12 +1377,20 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
         updates["org_id"] = body.org_id.strip()
     if body.base_url is not None:
         updates["base_url"] = await _checked_base_url(body.base_url, provider)
+    if provider == PROVIDER_BIGIP:
+        # Checking the address can yield to a scheduled build or another edit.
+        current = await _get_org_or_404(org_ref)
+        if org_ref in _running_builds or bigip_backup.source_lock(org_ref).locked():
+            raise HTTPException(status_code=409, detail="Wait for the BIG-IP collection to finish before editing")
     if body.api_key and body.api_key.strip():
         _check_secret(provider, body.api_key)
-        updates["api_key"] = body.api_key.strip()
+        updates["api_key"] = body.api_key if provider == PROVIDER_BIGIP else body.api_key.strip()
     if body.options is not None:
-        _check_options(provider, body.options)
-        updates["options"] = _options_for(provider, body.options)
+        options = body.options
+        if provider == PROVIDER_BIGIP:
+            options = {**(current.get("options") or {}), **options}
+        _check_options(provider, options)
+        updates["options"] = _options_for(provider, options)
     _refuse_key_reuse(current, provider, updates)
     if provider == PROVIDER_VSPHERE:
         if "org_id" in updates:
@@ -1368,7 +1408,14 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
         # Negative: NULL, the global interval.
         own = body.status_interval_seconds
         updates["status_interval_seconds"] = -1 if own is None else _clean_status_interval(own)
-    org = await db.update_meraki_org(org_ref, **updates)
+    try:
+        org = await db.update_meraki_org(
+            org_ref, expected=current if provider == PROVIDER_BIGIP else None, **updates
+        )
+    except db.MerakiOrgChanged:
+        raise HTTPException(
+            status_code=409, detail="The source changed while you were saving. Reopen Edit and try again."
+        ) from None
     if not org:
         raise HTTPException(status_code=409, detail="An organization or account with this name already exists")
     await _audit(
@@ -1385,13 +1432,16 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
 @scoped("admin")
 async def delete_meraki_org_api(org_ref: int, request: Request):
     org = await _get_org_or_404(org_ref)
+    if _provider_of(org) == PROVIDER_BIGIP and bigip_backup.source_lock(org_ref).locked():
+        raise HTTPException(status_code=409, detail="Wait for the BIG-IP collection to finish before deleting")
     if org_ref in _running_builds:
         raise HTTPException(status_code=409, detail="A topology build is running for this organization")
     await db.delete_meraki_org(org_ref)
     await db.delete_source_status_read(_provider_of(org), org_ref)
     if _provider_of(org) == PROVIDER_VSPHERE:
         await _virtualization_source_deleted()
-        await _vsphere_values_source_deleted(org_ref)
+    if _provider_of(org) in (PROVIDER_VSPHERE, PROVIDER_BIGIP):
+        await _values_source_deleted(org_ref, _provider_of(org))
     payload_cache.forget(org_ref)
     _topology_changed()
     await _audit(
@@ -1408,8 +1458,8 @@ async def delete_meraki_org_api(org_ref: int, request: Request):
 @scoped("admin")
 async def validate_meraki_org_api(org_ref: int):
     """Check the stored credentials of a source: the organizations a Meraki
-    key can see, or a sign-in to a Cato, FMC, Panorama, Appgate, OPNsense or
-    vSphere entry."""
+    key can see, or a sign-in to a Cato, FMC, Panorama, Appgate, OPNsense,
+    vSphere or BIG-IP entry."""
     org = await _get_org_or_404(org_ref)
     api_key = await db.get_meraki_org_api_key(org_ref)
     if not api_key:
@@ -1427,6 +1477,8 @@ async def validate_meraki_org_api(org_ref: int):
         return await _validate_opnsense(org, api_key)
     if _provider_of(org) == PROVIDER_VSPHERE:
         return await _validate_vsphere(org, api_key)
+    if _provider_of(org) == PROVIDER_BIGIP:
+        return await _validate_bigip(org, api_key)
     try:
         async with MerakiClient(api_key, base_url=org["base_url"] or DEFAULT_BASE_URL, max_retries=1) as client:
             visible = await client.get_all("organizations")
@@ -1630,6 +1682,49 @@ async def _validate_opnsense(org: dict, secret: str) -> dict:
     }
 
 
+async def _bigip_client(org: dict, password: str) -> BigIpClient:
+    # The password and public settings are read separately. Never send a
+    # newly saved password to the previous address or trust a previous CA.
+    current = await db.get_meraki_org(org["id"])
+    if not current or any(current.get(k) != org.get(k) for k in ("base_url", "options", "org_id")):
+        raise BigIpApiError("BIG-IP source changed", kind="changed")
+    return BigIpClient(org["base_url"], password=password, **bigip_source.sanitize_options(org.get("options")))
+
+
+async def _validate_bigip(org: dict, password: str) -> dict:
+    try:
+        async with await _bigip_client(org, password) as client:
+            device = await bigip_source.check_access(client, org.get("org_id") or "")
+    except BigIpApiError as exc:
+        reason, message = bigip_source.failure(exc.kind)
+        return {"ok": False, "reason": reason, "message": message, "organizations": []}
+    return {
+        "ok": True,
+        "message": f"Signed in to F5 BIG-IP {device.get('hostname') or org['name']}. Read access confirmed.",
+        "organizations": [],
+    }
+
+
+async def _collect_bigip(org: dict, password: str, progress) -> dict:
+    progress({"phase": "signing in"})
+    async with await _bigip_client(org, password) as client:
+        raw = await collect_bigip(client, lambda label: progress({"phase": label}))
+        # Optional network, appliance health and certificate reads.
+        if raw["parts"]["devices"]["complete"] and not raw["stopped"]:
+            raw.update(await collect_extras(client, lambda label: progress({"phase": label})))
+            raw["stats"] = dict(client.stats)
+    # The collector keeps optional failures as warnings. Without the device
+    # list there is no usable inventory: keep the last good snapshot instead.
+    devices = raw["parts"]["devices"]
+    if not devices["complete"]:
+        raise BigIpApiError("Could not read BIG-IP devices", kind=devices["reason"])
+    chassis = bigip_source.check_device(raw["source"], org.get("org_id") or "")
+    if chassis and not org.get("org_id"):
+        await db.update_meraki_org(org["id"], org_id=chassis)
+    raw["name"] = org["name"]
+    return raw
+
+
 VSPHERE_NO_USERNAME = "Set the vSphere user name on this entry"
 
 
@@ -1801,29 +1896,36 @@ async def _virtualization_changed(org: dict, snapshot: dict) -> None:
         LOGGER.warning("vsphere: virtual machine sync failed for source %s", org.get("id"), exc_info=True)
 
 
-async def _vsphere_values_changed(org: dict, snapshot: dict) -> None:
-    """A vSphere collection was stored and its availability recorded: store
-    the CPU, memory, storage, disk latency and traffic values it read and
-    judge the alerts on them (``netcontrol.routes.entity_values``).
-    Best-effort; never raises."""
+async def _values_changed(org: dict, snapshot: dict) -> None:
+    """Judge measured values after the availability tracker knows the entities."""
+    provider = _provider_of(org)
     try:
-        from netcontrol.routes.entity_values import record_vsphere_values
+        from netcontrol.routes.entity_values import record_bigip_values, record_vsphere_values
 
-        await record_vsphere_values(int(org["id"]), snapshot)
+        record = record_bigip_values if provider == PROVIDER_BIGIP else record_vsphere_values
+        await record(int(org["id"]), snapshot)
     except Exception:  # noqa: BLE001 - the collection is already stored
-        LOGGER.warning("vsphere: measured values not recorded for source %s", org.get("id"), exc_info=True)
+        LOGGER.warning("%s: measured values not recorded for source %s", provider, org.get("id"), exc_info=True)
 
 
-async def _vsphere_values_source_deleted(org_ref: int) -> None:
-    """A vSphere source was deleted: close the alerts on its measured
-    values, which no collection would judge again. Best-effort; never
-    raises."""
+async def _values_source_deleted(org_ref: int, provider: str) -> None:
+    """A vSphere source (or a BIG-IP one, ``provider``) was deleted: close
+    the alerts on its measured values, which no collection would judge
+    again. Best-effort; never raises."""
     try:
         from netcontrol.routes.entity_values import close_source_alerts
 
-        await close_source_alerts(org_ref)
+        await close_source_alerts(org_ref, provider)
+        if provider == PROVIDER_BIGIP:
+            from netcontrol.routes.topology_availability import finish_removal
+
+            # A deleted source will never report the virtual servers again.
+            result = await db.apply_topology_entity_states(
+                provider, org_ref, [], clean_types=("device", "link", "service", "certificate")
+            )
+            await finish_removal(result["removed"])
     except Exception:  # noqa: BLE001 - the source is already deleted
-        LOGGER.warning("vsphere: alerts of deleted source %s not closed", org_ref, exc_info=True)
+        LOGGER.warning("%s: alerts of deleted source %s not closed", provider, org_ref, exc_info=True)
 
 
 async def _note_vsphere_inventory_hosts(snapshot: dict) -> None:
@@ -1870,6 +1972,10 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
     # earlier collections saw are carried forward (``remote_users``).
     previous = await latest_snapshot_of(org["id"])
     apply_user_directory(snapshot, previous[1] if previous else None, now=datetime.now(UTC))
+    if _provider_of(org) == PROVIDER_BIGIP:
+        from netcontrol.routes.topology_availability import check_bigip_attachments
+
+        await check_bigip_attachments(org["id"], snapshot)
     if _provider_of(org) == PROVIDER_VSPHERE:
         await _note_vsphere_inventory_hosts(snapshot)
     # Tunnel traffic rates since the last reading of each tunnel's counters.
@@ -1888,8 +1994,9 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
     await _availability_changed(_provider_of(org), org["id"], snapshot, f"snapshot:{snapshot_id}")
     if _provider_of(org) == PROVIDER_MERAKI:
         _floor_plans_changed(org)
+    if _provider_of(org) in (PROVIDER_VSPHERE, PROVIDER_BIGIP):
+        await _values_changed(org, snapshot)
     if _provider_of(org) == PROVIDER_VSPHERE:
-        await _vsphere_values_changed(org, snapshot)
         await _virtualization_changed(org, snapshot)
     return {
         "snapshot_id": snapshot_id,
@@ -1919,6 +2026,7 @@ _SNAPSHOT_BUILDERS = {
     PROVIDER_APPGATE: build_appgate_snapshot,
     PROVIDER_OPNSENSE: build_opnsense_snapshot,
     PROVIDER_VSPHERE: vsphere_source.build_snapshot,
+    PROVIDER_BIGIP: build_bigip_snapshot,
     # A capture stored under the legacy key builds the same way.
     "anyconnect": build_fmc_snapshot,
 }
@@ -1967,6 +2075,10 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
             raw = await _collect_opnsense(org, api_key, options, progress)
         elif provider == PROVIDER_VSPHERE:
             raw = await _collect_vsphere(org, api_key, options, progress)
+        elif provider == PROVIDER_BIGIP:
+            async with bigip_backup.source_lock(org_ref):
+                raw = await _collect_bigip(org, api_key, progress)
+                await bigip_backup.after_collection(org_ref, raw)
         else:
             async with MerakiClient(
                 api_key,
@@ -1993,7 +2105,7 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
 
         progress({"phase": "building map"})
         # A vSphere source has no such option: nothing of it is drawn.
-        inventory_enrich = bool(options.get("inventory_enrich"))
+        inventory_enrich = provider == PROVIDER_BIGIP or bool(options.get("inventory_enrich"))
         inventory = await load_inventory_index() if inventory_enrich else None
         # Layout of a large organization is CPU-bound; keep it off the event loop.
         builder = _SNAPSHOT_BUILDERS.get(provider, build_snapshot)
@@ -2055,6 +2167,9 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
         LOGGER.warning("opnsense: build failed for %s: %s", org["name"], redact_value(f"{exc} {exc.detail}"))
         # While the build is still held, so no other collection runs meanwhile.
         await opnsense_reach.failed(org_ref, unreachable=exc.unreachable)
+    except BigIpApiError as exc:
+        _, error = bigip_source.failure(exc.kind)
+        LOGGER.warning("bigip: build failed for source %s: %s", org_ref, exc.kind)
     except VsphereApiError as exc:
         error = _vsphere_error_message(exc)
         # The message and detail never hold the password or the session.
@@ -2208,6 +2323,28 @@ async def _build_opnsense_sample(user: str) -> dict:
     return {"ok": True, "org_ref": org["id"], **result}
 
 
+async def _build_bigip_sample(user: str) -> dict:
+    started = time.monotonic()
+    org = await db.get_meraki_org_by_name(SAMPLE_BIGIP_NAME)
+    if not org:
+        org = await db.create_meraki_org(
+            SAMPLE_BIGIP_NAME,
+            provider=PROVIDER_BIGIP,
+            base_url=bigip_sample.BIGIP_URL,
+            options=bigip_source.sanitize_options({"username": bigip_sample.SAMPLE_USERNAME}),
+            auto_collect=False,
+            created_by=user,
+        )
+    if not org or _provider_of(org) != PROVIDER_BIGIP or org.get("has_api_key"):
+        raise HTTPException(status_code=409, detail="A source with the sample BIG-IP name already exists")
+    raw = bigip_sample.build_sample_raw()
+    raw["name"] = org["name"]
+    async with bigip_backup.source_lock(org["id"]):
+        await bigip_backup.after_collection(org["id"], raw)
+    result = await _store_snapshot(org, build_bigip_snapshot(raw), user=user, started=started)
+    return {"ok": True, "org_ref": org["id"], **result}
+
+
 async def _build_vsphere_sample(user: str) -> dict:
     started = time.monotonic()
     org = await db.get_meraki_org_by_name(SAMPLE_VSPHERE_NAME)
@@ -2287,6 +2424,7 @@ async def build_sample_topology_api(request: Request, provider: str = Query(defa
     firewalls, ``provider=appgate`` the demo Appgate SDP collective,
     ``provider=opnsense`` the demo OPNsense firewall,
     ``provider=vsphere`` the demo VMware vCenter,
+    ``provider=bigip`` the demo F5 BIG-IP pair,
     ``provider=aws`` / ``provider=azure`` / ``provider=gcp`` the demo AWS
     account in Cloud Visibility."""
     await refuse_scoped(request)
@@ -2304,6 +2442,8 @@ async def build_sample_topology_api(request: Request, provider: str = Query(defa
         return await _build_opnsense_sample(user)
     if provider == PROVIDER_VSPHERE:
         return await _build_vsphere_sample(user)
+    if provider == PROVIDER_BIGIP:
+        return await _build_bigip_sample(user)
     if provider in _CLOUD_BY_PROVIDER:
         return await _build_cloud_sample(_CLOUD_BY_PROVIDER[provider], user)
     started = time.monotonic()

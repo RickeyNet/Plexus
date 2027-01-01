@@ -12,6 +12,8 @@ export interface ConfigDriftSummary {
 }
 
 export interface ConfigDriftEvent {
+  source_provider?: string;
+  capture_method?: string | null;
   id: number;
   host_id: number;
   hostname?: string | null;
@@ -60,7 +62,7 @@ export interface ConfigBackupPolicy {
   name: string;
   group_id: number;
   group_name?: string | null;
-  /** null: no credential, the policy backs up API-read devices (OPNsense) only. */
+  /** null: no credential, the policy backs up OPNsense and BIG-IP only. */
   credential_id: number | null;
   enabled: boolean;
   interval_seconds: number;
@@ -70,6 +72,8 @@ export interface ConfigBackupPolicy {
 }
 
 export interface ConfigBackup {
+  source_provider?: string;
+  device_type?: string | null;
   id: number;
   host_id?: number;
   hostname?: string | null;
@@ -380,7 +384,7 @@ export function useStartCaptureSingleJob() {
       credentialId,
     }: {
       hostId: number;
-      // null: no credential (only OPNsense firewalls are captured).
+      // null: no credential (only OPNsense and BIG-IP are captured).
       credentialId: number | null;
     }) =>
       apiRequest<{ job_id: string }>(
@@ -400,7 +404,7 @@ export function useStartCaptureGroupJob() {
       credentialId,
     }: {
       groupId: number;
-      // null: no credential (only OPNsense firewalls are captured).
+      // null: no credential (only OPNsense and BIG-IP are captured).
       credentialId: number | null;
     }) =>
       apiRequest<{ job_id: string }>('/config-drift/snapshots/capture-job', {

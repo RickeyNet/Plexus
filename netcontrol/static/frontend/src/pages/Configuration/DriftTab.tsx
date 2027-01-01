@@ -32,6 +32,7 @@ import {
   type DriftGroup,
   filterDriftEvents,
   groupDriftEvents,
+  isBigIpConfig,
   statusColor,
 } from './helpers';
 import { useCanWriteHost, writeControl } from './scopeGating';
@@ -397,7 +398,7 @@ function DriftEventCard({
           color: 'var(--text-muted)',
         }}
       >
-        {ev.device_type || ''} • {formatBackendDateTime(ev.detected_at, '')}
+        {isBigIpConfig(ev) ? 'BIG-IP (read only, revert unavailable)' : ev.device_type || ''} • {formatBackendDateTime(ev.detected_at, '')}
       </div>
       <div
         style={{
@@ -418,10 +419,14 @@ function DriftEventCard({
               <MenuItem {...writeControl(canWrite, isBusy)} onSelect={() => onResolve(ev.id)}>
                 Resolve
               </MenuItem>
-              <MenuSeparator />
-              <MenuItem danger {...writeControl(canWrite)} onSelect={() => onShowRevert(ev.id)}>
-                Revert
-              </MenuItem>
+              {!isBigIpConfig(ev) && (
+                <>
+                  <MenuSeparator />
+                  <MenuItem danger {...writeControl(canWrite)} onSelect={() => onShowRevert(ev.id)}>
+                    Revert
+                  </MenuItem>
+                </>
+              )}
             </>
           )}
         </KebabMenu>
@@ -496,6 +501,9 @@ function DriftGroupCard({
           <div className="card-title" style={{ fontSize: '1rem' }}>
             {groupTitle}
           </div>
+          {evs.length === 1 && isBigIpConfig(evs[0]) && (
+            <div className="text-muted">BIG-IP is read only. Revert is unavailable.</div>
+          )}
           <div
             className="drift-diff-stats"
             style={{ marginTop: '0.25rem' }}
@@ -539,10 +547,14 @@ function DriftGroupCard({
                   >
                     Resolve
                   </MenuItem>
-                  <MenuSeparator />
-                  <MenuItem danger {...writeControl(canWriteGroup)} onSelect={() => onShowRevert(evs[0].id)}>
-                    Revert
-                  </MenuItem>
+                  {!isBigIpConfig(evs[0]) && (
+                    <>
+                      <MenuSeparator />
+                      <MenuItem danger {...writeControl(canWriteGroup)} onSelect={() => onShowRevert(evs[0].id)}>
+                        Revert
+                      </MenuItem>
+                    </>
+                  )}
                 </>
               )}
             </KebabMenu>

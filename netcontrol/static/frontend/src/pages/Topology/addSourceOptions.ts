@@ -24,6 +24,7 @@ const ORG_DESCRIPTIONS: Record<CloudProvider, string> = {
   appgate: 'An Appgate SDP collective: its Controllers, Gateways, sites, entitlements and connected users',
   opnsense: 'An OPNsense firewall: its interfaces, gateways, VPN tunnels, routes and firmware audit',
   vsphere: 'A VMware vCenter or one ESXi host: its clusters, hosts, virtual machines, datastores and virtual switches',
+  bigip: 'F5 BIG-IP appliances and peers, failover, virtual servers, pools, certificates and software versions',
 };
 
 const CLOUD_DESCRIPTIONS: Record<CloudAccountProvider, string> = {

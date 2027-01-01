@@ -930,7 +930,7 @@ configuration change message, the policy downloads `config.xml` over this
 source's API key and stores it the same way, with the policy and the run's
 method (`scheduled`, `manual`, `syslog`). This works whatever the **Config
 backup** option says, and the policy needs no credential for it: choose
-**None (API-backed devices only, such as OPNsense)** for a group of
+**None (OPNsense and BIG-IP only)** for a group of
 firewalls only. Plexus finds the source from the inventory host its newest
 collection matched, so collect the source and import the firewall before
 the first run. A failed download is an `error` backup that says why (no

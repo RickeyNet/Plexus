@@ -22,6 +22,8 @@ them); see [appgate-topology.md](appgate-topology.md), and an OPNsense
 firewall (its interfaces, gateways, IPsec, WireGuard and OpenVPN tunnels,
 firmware and security audit, and its config.xml as a configuration backup);
 see [opnsense-topology.md](opnsense-topology.md).
+[F5 BIG-IP](f5-big-ip.md) adds appliances, their failover peers and paths
+through virtual servers to pool members.
 AWS accounts, Azure subscriptions and
 GCP projects discovered by Cloud Visibility join the map as well; see
 [aws-topology.md](aws-topology.md), [azure-topology.md](azure-topology.md) and
@@ -36,7 +38,8 @@ other hardening controls; see [meraki-compliance.md](meraki-compliance.md).
 1. Open **Network → Topology** and click **Sources** in the toolbar. The
    dialog lists everything that feeds the map (Meraki organizations, Cato
    accounts, Cisco FMCs, Palo Alto Panoramas, Appgate SDP collectives, OPNsense
-   firewalls, AWS accounts, neighbor discovery of the inventory, and **All other devices
+   firewalls, VMware vSphere, F5 BIG-IP appliances, AWS, Azure and GCP,
+   neighbor discovery of the inventory, and **All other devices
    (SSH)**, which reads every inventory device the integrations do not
    cover: its route table and running configuration for the
    [path trace](path-trace.md#inventory-devices-and-configuration-backups)
@@ -70,8 +73,8 @@ A **read-only** organization administrator key is sufficient. Plexus issues
 only `GET` requests and never changes Meraki configuration. The key is stored
 encrypted and is never returned by the API or shown in the UI again.
 
-**A key the server cannot read:** the key of every source (Meraki, Cato,
-FMC, Panorama, Appgate, OPNsense) is encrypted with the install's key file,
+**A key the server cannot read:** the key or password of each source (Meraki, Cato,
+FMC, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP) is encrypted with the install's key file,
 `netcontrol.key`. A database that moved to an install with another key file
 (for example from a run from source to Docker Compose, which keeps its own
 key in the `plexus-db` volume) holds keys this server cannot decrypt. The
@@ -106,7 +109,7 @@ belong to no inventory group).
   above 105%.
 - The map opens in the **Tidy tree** layout, top to bottom. Each source is
   a region of its own, framed and titled, side by side from left to right: the
-  inventory, then Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate SDP, OPNsense, AWS, Azure and GCP. Links between
+  inventory, then the integrations present on the map, including F5 BIG-IP. Links between
   sources are still drawn, but they do not pull a device into another
   source's region, and they go around the sources rather than through them:
   up from each end, around the other sites' boxes and devices, to a lane
@@ -253,9 +256,8 @@ belong to no inventory group).
 - Where Plexus and Meraki both report the same link, the Plexus-discovered
   link is shown, since it carries utilization and spanning-tree state.
 - The source selector narrows the map: **All sources**, **Inventory only**,
-  **All integrations** (every Meraki, Cato, Cisco FMC and AWS device), or
-  one integration alone (**Meraki only**, **Cato only**, **Cisco FMC only**,
-  **AWS only**; only the integrations on the map are offered). A single
+  **All integrations**, or one integration alone (for example, **F5 BIG-IP
+  only**; only the integrations on the map are offered). A single
   integration keeps its own devices and the links between them; a link to
   another integration (a Cato or Meraki VPN to an AWS gateway, an FTD's
   **Managed by FMC** link to an FMC in another box) is hidden with the other
@@ -394,7 +396,11 @@ its VLAN ID, and the sites that hold it in the **Preview** column (the same
 goes for Cato and Appgate network ranges and the connected subnets and
 VPN address pools of a Cisco FMC's FTDs and of a Palo Alto Panorama's
 firewalls, and the connected subnets and VPN address pools of an OPNsense
-firewall). Static routes, the subnets behind non-Meraki VPN peers and local
+firewall). For [F5 BIG-IP](f5-big-ip.md#topology-map-and-path-trace), IPAM
+lists the connected subnets of the active appliance's self IPs. Viewing
+topology subnets in IPAM requires unrestricted inventory access.
+
+Static routes, the subnets behind non-Meraki VPN peers and local
 networks that are only advertised into the VPN are not rows here: they
 refer to address space and do not configure it. Neither are the addresses
 of connected Cato and Appgate remote users, which
@@ -660,7 +666,8 @@ collection is marked *partial*; the rest of the data is still used.
 ## After adding a source
 
 Adding a Meraki organization, Cato account, Cisco FMC, Palo Alto Panorama,
-Appgate SDP collective or OPNsense firewall (admins: **Add source** at the top of the sidebar or
+Appgate SDP collective, OPNsense firewall or [F5 BIG-IP appliance](f5-big-ip.md)
+(admins: **Add source** at the top of the sidebar or
 in the Dashboard header, from any page, or **Sources → Add Source** on the
 Topology page) does not just close
 the form: the dialog goes on through three steps. **Close** leaves at any
@@ -683,9 +690,11 @@ step; the source stays saved and a running collection carries on.
    which you can select to switch to **Full** in place. For new devices choose:
    - **Inventory group**: a new top-level group, named after the source by
      default, or an existing one.
-   - **SNMP profile**: an existing profile, assigned to the group, which is
-     what makes the monitoring poller poll its hosts over SNMP (every
-     inventory host is pinged). It is preselected when there is only one; a
+   - For **F5 BIG-IP**, the import step ends with the device and group
+     selections. New devices use source status. The SNMP, backup policy
+     and polling options below are not shown.
+   - **SNMP profile**: an existing profile, assigned to the group for
+     devices using full polling. It is preselected when there is only one; a
      group that already has another profile keeps it. With no profile yet,
      the step links to where profiles are created. No community or SNMPv3
      user is ever created here.
@@ -694,7 +703,7 @@ step; the source stays saved and a running collection carries on.
      kept 30 days, signing in with a credential you choose (the service
      credential named in Settings by default). A group that already has a
      policy keeps it, and the policy covers the new hosts.
-   - **Monitoring**: polling follows from being in the inventory; when
+   - **Monitoring**: for devices set to a polling mode, when
      monitoring is turned off in Settings the step says so and offers to
      turn it on.
 
@@ -707,13 +716,14 @@ What each source's devices become:
 | Cisco FMC | managed FTDs (ASAs) with a management address | `cisco_ftd` (`cisco_asa`) | ping, SNMP polling; no backup (the configuration lives in the FMC) |
 | Palo Alto Panorama | managed firewalls with a management address | `paloalto_panos` | ping, SNMP polling; no backup (the configuration lives in Panorama) |
 | Appgate SDP | Controllers, Gateways and other appliances with an address | ICMP-only | ping |
+| F5 BIG-IP | the appliance and peers with management addresses | ICMP-only | source status by default, optional ping; [read-only backups](f5-big-ip.md#configuration-backups) through each appliance's own source |
 | OPNsense | the firewall (the API address when that is an IP address, else its LAN address) | `opnsense` (no SSH driver) | ping, SNMP polling; config backup from the OPNsense collection (config.xml over the API), not from a backup policy |
 
 A source whose collection has no device addresses (a Cato account whose
 Sockets report no LAN address, for example) lists nothing and says why.
 Status, versions and alerts of the source's own devices keep coming from the
-source's collection either way; importing adds the inventory pipeline
-(ICMP latency and loss, SLA targets, SNMP where supported) on top.
+source's collection either way. Inventory polling depends on the device's
+[monitoring mode](monitoring.md#monitoring-mode-per-group-and-host).
 
 AWS accounts, Azure subscriptions and GCP projects are added under Cloud
 Visibility: a new account is discovered at once, and the page says whether
@@ -722,7 +732,8 @@ scheduled discovery is on (it is off by default) with a button to turn it on.
 ## Scheduled collection
 
 Meraki organizations, Cato accounts, Cisco FMCs, Palo Alto Panoramas,
-Appgate SDP collectives and OPNsense firewalls are collected on a schedule as well as by **Collect
+Appgate SDP collectives, OPNsense firewalls, vSphere and F5 BIG-IP sources
+are collected on a schedule as well as by **Collect
 Now**, so their map, MAC tracking clients and availability stay current
 without anyone clicking. It is on by default: after an upgrade every source
 that has an API key or password is collected hourly.
@@ -762,7 +773,8 @@ Settings > Monitoring; 0: none). See
 ## Availability tracking
 
 Every stored collection of a Meraki organization, Cato account, Cisco FMC,
-Palo Alto Panorama, Appgate SDP collective or OPNsense firewall, and every AWS, Azure or GCP
+Palo Alto Panorama, Appgate SDP collective, OPNsense firewall, vSphere or
+F5 BIG-IP source, and every AWS, Azure or GCP
 discovery (scheduled or **Discover**), also records the state of what it
 reports, so devices Plexus knows only through an API get uptime and outage
 history like polled devices. The results are under **Monitoring > Availability & SLA >
@@ -804,6 +816,7 @@ What is tracked, per source:
 | Cisco FMC | FTDs | outside uplinks, site-to-site tunnels, HA and cluster links |
 | Palo Alto Panorama | firewalls | uplinks, site-to-site tunnels, HA links |
 | Appgate SDP | Controllers, Gateways and other appliances | sites, appliance peer links |
+| [F5 BIG-IP](f5-big-ip.md#availability-and-sla) | appliance and peers | floating traffic groups per device and configuration sync (links), virtual servers, pools and members (services), certificates in use |
 | OPNsense | the firewall, OpenVPN server instances | gateways (as uplinks), IPsec connections, WireGuard peers and OpenVPN client instances (as tunnels), CARP groups (as links, one per interface and VHID) |
 | AWS | instances drawn on the map, transit, VPN, NAT and Direct Connect gateways, Direct Connect connections | site-to-site VPN connections, Direct Connect (circuits), VPC peerings, transit gateway and VPN gateway attachments (links), managed services (RDS / Aurora, load balancers, VPC endpoints, EFS, ElastiCache, OpenSearch, MSK, Redshift) |
 | Azure | virtual machines drawn on the map, virtual network gateways, firewalls, NAT gateways, ExpressRoute circuits | gateway connections (VPN), ExpressRoute connections (circuits), VNet peerings, gateway attachments (links), managed services (load balancers, application gateways, private endpoints) |
@@ -1026,11 +1039,12 @@ discovery, like any other entity.
 
 How it behaves:
 
-- An entity seen for the first time is a baseline and raises no alert.
+- An entity seen for the first time sets a baseline for state changes.
+  Certificate expiry and appliance health are checked even on the first reading.
 - An entity in an earlier collection and missing from the latest one is
   removed when the collection read everything that defines what exists, and
-  otherwise turns `unknown` (*not in last collection*) and comes back when
-  it reappears; see [Removed entities](#removed-entities).
+  otherwise normally turns `unknown` (*not in last collection*). BIG-IP
+  preserves unseen records on incomplete reads; see [Removed entities](#removed-entities).
 - A muted entity raises no alert and is left off the Dashboard; see
   [Muting](#muting).
 - Uptime is time-weighted between collections: (time up + time degraded) /
@@ -1047,18 +1061,24 @@ How it behaves:
   [likely outage cause](meraki-alerts.md#likely-outage-cause) is also stored
   and listed under **Alerts**, and it closes when the site or link is back,
   with no recovery notice; so is an alert listed in a
-  [down summary](alert-notification-channels.md#down-summary). Any other is
+  [down summary](alert-notification-channels.md#down-summary). BIG-IP
+  state, failover and expiry alerts are stored even before import. Any other is
   handed straight to the notification channels.
 - A member of a redundancy group whose role changes between `MASTER` and
-  `BACKUP` from one collection to the next (an OPNsense CARP group) raises a
+  `BACKUP` (an OPNsense CARP group, or active and standby for a BIG-IP
+  floating traffic group) raises a
   failover warning the same way (metric `topology failover`, dedup key
   `topo:<provider>:<org_ref>:link:<entity_id>:failover:<new role>`), even
   though both roles are up. A repeat of the same failover is counted on the
-  open alert until it is acknowledged; a group seen for the first time, or
-  coming back from `INIT`, `DISABLED` or a missing collection, raises none.
-  Mutes apply to it like to any other alert.
+  open alert until it is acknowledged. A first reading or a return from
+  `INIT` or `DISABLED` raises no failover warning. If an incomplete BIG-IP
+  read misses a traffic group,
+  its previous state still counts toward uptime and its role is retained.
+  A change from active to standby across that gap can therefore raise a
+  warning. Mutes apply to it like to any other alert.
 - A certificate (an OPNsense firewall's certificates in use and the CAs
-  they depend on; entity type `certificate`) is `up` while valid and
+  they depend on, or a [BIG-IP virtual server's certificate or chain](f5-big-ip.md#virtual-server-certificates);
+  entity type `certificate`) is `up` while valid and
   `degraded` from 30 days before its end and once expired, never `down`,
   so it adds no downtime. It alerts on its expiry tier instead of its state
   (metric `topology certificate`, dedup key
@@ -1074,7 +1094,7 @@ How it behaves:
   (`retention_days`) are deleted.
 - Collections are what drive it: AWS, Azure and GCP follow the cloud
   discovery schedule (hourly by default, when enabled under Cloud
-  Visibility); Meraki, Cato, FMC, Panorama, Appgate and OPNsense follow the source
+  Visibility); Meraki, Cato, FMC, Panorama, Appgate, OPNsense, vSphere and F5 BIG-IP follow the source
   collection schedule (see [Scheduled collection](#scheduled-collection))
   and **Collect Now** in the Sources dialog.
 
@@ -1265,11 +1285,14 @@ everything:
 | Meraki devices | was stored at all (a collection that cannot list the networks and devices fails and stores nothing) |
 | Meraki uplinks and tunnels | had no failed organization-wide call |
 | Cato, FMC, Panorama, Appgate | finished with no collection warnings and no site marked not collected (a Cato link measurement that was refused does not count) |
+| F5 BIG-IP | read the full availability data for devices, HA and services, including member status. Certificate removal depends separately on reading and matching certificate files and profile assignments |
 | OPNsense | finished with no collection warnings other than informational ones (a pending firmware update, audit findings, config.xml not stored, a CARP VIP in `INIT` or a CARP demotion) |
 | AWS, Azure, GCP | finished with no warnings and drew no *not collected* network (a peered VPC or VNet outside the collected accounts and regions). A cloud that always has such a peering never removes on its own: its gone entities stay `unknown` until the retention cleanup |
 
-In any other case the entity turns `unknown` (*not in last collection*) as
-before, and is deleted by the retention cleanup if it never comes back.
+On an incomplete BIG-IP read, unseen entities of the affected types keep
+their last observation. For other sources an unseen entity that cannot
+be removed turns `unknown` (*not in last collection*). Retention cleanup
+deletes old records if the entity never comes back.
 
 A Meraki source limited to some networks (by tag or name) tracks only
 the devices of those networks: narrowing the filter removes the devices of

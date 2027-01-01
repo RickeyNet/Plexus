@@ -30,8 +30,7 @@ export function CaptureSnapshotModal({ onClose, onJobStarted }: Props) {
   const group = useStartCaptureGroupJob();
   const [hostId, setHostId] = useState<number | null>(null);
   const [groupId, setGroupId] = useState<number | null>(null);
-  // null: nothing chosen yet; NO_CREDENTIAL: OPNsense firewalls only (their
-  // snapshot is their config.xml backup, never read over SSH).
+  // null: nothing chosen yet; NO_CREDENTIAL: read from API backups only.
   const [credId, setCredId] = useState<PolicyCredentialChoice>(null);
   const [targetError, setTargetError] = useState<string | null>(null);
   const [credError, setCredError] = useState<string | null>(null);
@@ -47,7 +46,7 @@ export function CaptureSnapshotModal({ onClose, onJobStarted }: Props) {
     setSaveError(null);
     const missingTarget = !hostId && !groupId;
     setTargetError(missingTarget ? 'Please select a host or group' : null);
-    setCredError(credId == null ? 'Choose a credential, or None for OPNsense firewalls only' : null);
+    setCredError(credId == null ? 'Choose a credential, or None for OPNsense and BIG-IP only' : null);
     if (missingTarget || credId == null) return;
     const credentialId = policyCredentialId(credId);
     const onSuccess = (res: { job_id: string }) => {
@@ -150,7 +149,7 @@ export function CaptureSnapshotModal({ onClose, onJobStarted }: Props) {
             required
           >
             <option value="">Select credentials…</option>
-            <option value={NO_CREDENTIAL}>None (OPNsense firewalls only)</option>
+            <option value={NO_CREDENTIAL}>None (OPNsense and BIG-IP only)</option>
             {(creds.data || []).map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -163,9 +162,8 @@ export function CaptureSnapshotModal({ onClose, onJobStarted }: Props) {
             className="text-muted"
             style={{ fontSize: '0.85em', marginTop: '0.25rem' }}
           >
-            Devices read over SSH use this credential. An OPNsense firewall is
-            captured from its newest config.xml backup and needs none; with
-            None, every SSH device of the group fails.
+            OPNsense and BIG-IP use their newest successful backup. With None,
+            every SSH device in the group fails.
           </p>
         </div>
       </form>

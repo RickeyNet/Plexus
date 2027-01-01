@@ -1,0 +1,205 @@
+"""Collect Manager inventory, site buckets, TLOCs and directed BFD sessions.
+
+Status: unwired - collection only, pending source registration and fabric qualification.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from functools import partial
+from ipaddress import IPv4Address
+from typing import Any
+
+from .client import BUCKETS, READS, CiscoSdwanApiError, CiscoSdwanClient
+from .normalize import manager_ids, observations
+
+_INVENTORY = ("controllers", "edges", "devices")
+_DEVICE = ("uuid", "host-name", "system-ip", "site-id", "version", "lastupdated", "reachability")
+_DETAIL = (*_DEVICE, "deviceType", "deviceModel", "platformFamily")
+_FIELDS = {
+    "controllers": _DETAIL,
+    "edges": _DETAIL,
+    "devices": (*_DEVICE, "device-type", "personality", "device-model", "status"),
+    **dict.fromkeys(BUCKETS, ("site-id", "uuid", "system-ip", "lastupdated")),
+    "transports": ("system-ip", "color", "bfdSessionsUp", "bfdSessionsDown",
+                   "controlConnectionsUp", "controlConnectionsDown"),
+    "tunnels": ("vdevice-dataKey", "vdevice-name", "system-ip", "local-color", "color", "proto", "state", "lastupdated"),
+}
+_KEYS = {
+    **dict.fromkeys(_INVENTORY, ("uuid",)),
+    **dict.fromkeys(BUCKETS, ("site-id", "uuid")),
+    "transports": ("system-ip", "color"),
+    "tunnels": ("vdevice-dataKey",),
+}
+MAX_PAGES = 100
+
+
+def _rows(name: str, body: Any) -> list:
+    if isinstance(body, dict):
+        if "error" in body or "errors" in body:
+            raise CiscoSdwanApiError("Manager returned an error object")
+        if name == "transports":
+            if "system-ip" not in body:
+                raise CiscoSdwanApiError("Missing transport identity")
+            return [body]
+        if name != "tunnels" and "pageInfo" in body:
+            page = body["pageInfo"]
+            if not isinstance(page, dict) or page.get("moreEntries") or page.get("hasMoreData"):
+                raise CiscoSdwanApiError("Unexpected continuation on a single response")
+            if "count" in page and isinstance(body.get("data"), list) and page["count"] != len(body["data"]):
+                raise CiscoSdwanApiError("Inconsistent Manager row count")
+        body = body.get("data")
+    elif name in BUCKETS or name == "tunnels":
+        raise CiscoSdwanApiError("Missing Manager data envelope")
+    if not isinstance(body, list):
+        raise CiscoSdwanApiError("Missing Manager row list")
+    return body
+
+
+def _project(name: str, item: Any) -> dict:
+    if not isinstance(item, dict) or "error" in item:
+        raise CiscoSdwanApiError("Invalid Manager row")
+    row = {key: item[key] for key in _FIELDS[name] if key in item}
+    for key, value in row.items():
+        if value is None:
+            continue
+        if type(value) not in (int, str) or len(str(value)) > 1024:
+            raise CiscoSdwanApiError("Invalid Manager field")
+        if key == "site-id":
+            row[key] = str(value)
+    for key in _KEYS[name]:
+        if not isinstance(row.get(key), str) or not row[key].strip():
+            raise CiscoSdwanApiError("Missing Manager row identity")
+    if name == "tunnels" and any(
+        not isinstance(row.get(k), str) or not row[k].strip() for k in ("local-color", "color", "proto")
+    ):
+        raise CiscoSdwanApiError("Missing BFD path identity")
+    for key in ("system-ip", "vdevice-name"):
+        if key == "vdevice-name" and name != "tunnels":
+            continue
+        if name in _INVENTORY and not row.get(key):
+            continue  # An unassigned edge can have a UUID but no system IP.
+        try:
+            IPv4Address(str(row.get(key)))
+        except ValueError:
+            raise CiscoSdwanApiError("Invalid Manager system IP") from None
+    return row
+
+
+def _check_binding(raw: dict, binding: dict) -> None:
+    """Never attach another Manager's data to an already confirmed source."""
+    if (
+        binding.get("address") != raw["address"]
+        or binding.get("server") != raw["server"]
+        or not set(binding.get("managers") or ()).intersection(raw["managers"])
+    ):
+        raise CiscoSdwanApiError("Manager binding could not be confirmed", "binding", stop=True)
+
+
+async def _read(client: CiscoSdwanClient, name: str, size: int, probe: bool) -> tuple[list[dict], int, bool]:
+    # This staging belongs to one attempt. Never return a prefix as a dataset.
+    seen: dict[tuple, dict] = {}
+    cursor = ""
+    cursors: set[str] = set()
+    for number in range(1, MAX_PAGES + 1):
+        body = await client.page(name, count=size, cursor=cursor)
+        rows = _rows(name, body)
+        before = len(seen)
+        for item in rows:
+            row = _project(name, item)
+            key = tuple(row[k] for k in _KEYS[name])
+            if seen.setdefault(key, row) != row:
+                raise CiscoSdwanApiError("Conflicting rows for one Manager identity")
+        if name != "tunnels":
+            return list(seen.values()), number, False
+        info = body.get("pageInfo")
+        if not isinstance(info, dict) or type(info.get("moreEntries")) is not bool:
+            raise CiscoSdwanApiError("Missing BFD completion flag")
+        if "count" in info and (type(info["count"]) is not int or info["count"] != len(rows)):
+            raise CiscoSdwanApiError("Inconsistent BFD page count")
+        if len(rows) > size or (number > 1 or info["moreEntries"]) and len(seen) == before:
+            raise CiscoSdwanApiError("Invalid or non-advancing BFD page")
+        if not info["moreEntries"]:
+            return list(seen.values()), number, False
+        next_id = info.get("endId")
+        if not isinstance(next_id, str) or not next_id.strip() or len(next_id) > 8192 or next_id in cursors:
+            raise CiscoSdwanApiError("Missing or repeated BFD cursor")
+        cursor = next_id
+        if probe:
+            return list(seen.values()), number, True
+        cursors.add(cursor)
+    raise CiscoSdwanApiError("BFD page limit reached", "limit")
+
+
+async def _collect(
+    client: CiscoSdwanClient, progress: Callable[[str], None] | None, page_size: int, probe: bool,
+    binding: dict | None,
+) -> dict[str, Any]:
+    if not 1 <= page_size <= 10_000:
+        raise ValueError("BFD count must be between 1 and 10000")
+    parts: dict[str, dict] = {}
+    errors: list[str] = []
+    raw: dict[str, Any] = {"address": client.base_url, "parts": parts, "errors": errors}
+    if binding is not None and binding.get("address") != client.base_url:
+        raise CiscoSdwanApiError("Manager origin changed", "binding", stop=True)
+    stopped = False
+    async with client.session():
+        raw["server"] = client.server
+        for name in READS:
+            if name == BUCKETS[0]:
+                raw["managers"] = manager_ids(raw)
+                if binding is not None:
+                    _check_binding(raw, binding)
+            raw[name] = None
+            part: dict[str, Any] = {"complete": False, "items": 0, "pages": 0, "reason": "not_tried"}
+            parts[name] = part
+            if stopped:
+                continue
+            if progress:
+                progress(f"Cisco SD-WAN: {name}")
+            part["attempted_at"] = datetime.now(UTC).isoformat()
+            try:
+                rows, pages, more = await client.dataset(partial(_read, client, name, page_size, probe))
+            except CiscoSdwanApiError as exc:
+                errors.append(f"{name}: {exc.detail}")
+                part.update(reason=exc.kind, error=exc.detail)
+                stopped = exc.stop
+            else:
+                raw[name] = rows
+                part.update(complete=not more, items=len(rows), pages=pages,
+                            reason="partial" if more else "verified" if rows else "empty")
+    raw["stats"] = dict(client.stats)
+    raw["stopped"] = stopped
+    if not raw["managers"]:
+        errors.append("No undisputed Manager identity was visible in inventory")
+    raw["inventory_complete"] = bool(raw["managers"]) and all(parts[n]["complete"] for n in _INVENTORY)
+    raw["complete"] = not errors and all(part["complete"] for part in parts.values())
+    return raw
+
+
+async def collect_cisco_sdwan(
+    client: CiscoSdwanClient, progress: Callable[[str], None] | None = None, *, page_size: int = 1000,
+    binding: dict | None = None,
+) -> dict[str, Any]:
+    """Return projected evidence and observations, not a publishable snapshot.
+
+    A failed sign-in or unsupported Manager raises. Individual read failures
+    leave that part None and preserve successful parts, including empty lists.
+    Pass the confirmed check_access binding on subsequent collections.
+    Never replace inventory when inventory_complete is false.
+    """
+    raw = await _collect(client, progress, page_size, False, binding)
+    raw["observations"] = observations(raw)
+    return raw
+
+
+async def check_access(client: CiscoSdwanClient, *, binding: dict | None = None) -> dict[str, Any]:
+    """Check the required reads and probe optional ones without following BFD cursors."""
+    raw = await _collect(client, None, 1000, True, binding)
+    ok = raw["inventory_complete"] and not raw["stopped"]
+    return {
+        "ok": ok,
+        "binding": {key: raw[key] for key in ("address", "server", "managers")} if ok else None,
+        "parts": raw["parts"], "errors": raw["errors"],
+    }

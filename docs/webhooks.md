@@ -189,7 +189,7 @@ notification channels including the SMTP server of an email channel, SIEM
 sinks, federation peers, secrets providers including the AWS Secrets
 Manager endpoint URL, identity providers, the RADIUS, TACACS+ and LDAP
 servers, the application syslog forwarder, sync connections, Git data
-sources, and the topology source APIs: FMC, Panorama, Appgate, OPNsense,
+sources, and the topology source APIs: FMC, Panorama, Appgate, OPNsense, F5 BIG-IP,
 Cato, Meraki and the FDM API of a Cisco FTD host) first passes one guard
 (`netcontrol/routes/net_guard.py`):
 
@@ -218,7 +218,7 @@ refused like `169.254.169.254`.
 webhooks, notification webhooks and Teams cards, SIEM HTTPS sinks,
 federation peers, secrets providers, the ChatOps bots, the OIDC and SAML
 identity providers, sync connections, the IPAM and DHCP providers, the
-topology source APIs (FMC, Panorama, Appgate, OPNsense, Cato, Meraki, FDM)
+topology source APIs (FMC, Panorama, Appgate, OPNsense, F5 BIG-IP, Cato, Meraki, FDM)
 and an NVD or CISA KEV mirror
 connect only to the addresses the check approved: the first that accepts
 the connection, trying at most three in order (so a name with an
@@ -226,9 +226,13 @@ unreachable IPv6 address still works over IPv4). The request keeps the
 host name for the `Host` header, the TLS server name (SNI) and the
 certificate check, so a second DNS answer (DNS rebinding) cannot send it
 anywhere else. SIEM TCP and TLS sinks connect to the checked addresses
-the same way; a UDP sink sends to the first one. A request that goes through an HTTP proxy from the
-environment (`HTTPS_PROXY`, minus `NO_PROXY`) is not pinned: the proxy
-resolves the name. A client that stays open (a topology source API, a
+the same way; a UDP sink sends to the first one.
+
+For topology sources, a refused address stops the collection. Direct
+connections, including those to F5 BIG-IP, use a checked address.
+If an environment proxy applies to a request (`HTTPS_PROXY`, subject to
+`NO_PROXY`), the proxy resolves the name and the connection is not pinned.
+A client that stays open (a topology source API, a
 sync connection) checks its host again at most every 30 seconds and keeps
 the address it uses while the check still approves it. Git data sources,
 the AWS Secrets Manager endpoint, the SMTP server of an email channel, the
@@ -243,10 +247,6 @@ pinned.
 connections, so the check runs before each one but the connection itself
 resolves the name again:
 
-- The topology source API clients (FMC, Panorama, Appgate, OPNsense,
-  Cato, Meraki, FDM) check the source address when a collection opens
-  its connection. A refused address fails that collection the same way as
-  a device that cannot be reached, with a message that names the guard.
 - The SMTP server of an email channel, before each message.
 - The RADIUS, TACACS+ and LDAP servers, before each login. A refused
   server fails the login as an unreachable server does (local fallback

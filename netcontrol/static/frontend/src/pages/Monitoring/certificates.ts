@@ -84,7 +84,7 @@ export function daysLeftText(days: number | null): string {
   return `${days} day${days === 1 ? '' : 's'}`;
 }
 
-/** Where a certificate is: `fw1:443`, a manual entry's name, an OPNsense entry's name. */
+/** Where a certificate is: `fw1:443`, or a manual or tracked entry's name. */
 export function certificateWhere(cert: Certificate): string {
   if (cert.source === 'scan') return `${cert.hostname ?? cert.ip_address ?? `host ${cert.host_id}`}:${cert.port}`;
   return cert.name || cert.common_name || 'certificate';
@@ -94,6 +94,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   scan: 'Checked',
   manual: 'Manual',
   opnsense: 'OPNsense',
+  bigip: 'BIG-IP',
 };
 
 /** "RSA 2048", "EC 256", or "-". */
@@ -212,9 +213,9 @@ export const CERT_PARAM = 'cert';
 export const CERT_FILTER_PARAM = 'filter';
 export const CERT_SEARCH_PARAM = 'q';
 
-/** A certificate key from the URL (`scan:12`, `manual:3`, `opnsense:<source>:<entity>`), else null. */
+/** A certificate key from the URL (`scan:12`, `manual:3`, `opnsense:<source>:<entity>`, `bigip:<source>:<entity>`), else null. */
 export function parseCertKey(value: string | null): string | null {
-  if (!value || value.length > 300 || !/^(scan|manual|opnsense):\S+$/.test(value)) return null;
+  if (!value || value.length > 300 || !/^(scan|manual|opnsense|bigip):\S+$/.test(value)) return null;
   return value;
 }
 
@@ -223,7 +224,7 @@ export function parseCertFilter(value: string | null): CertificateFilter | null 
   return CERTIFICATE_FILTERS.some((f) => f.key !== 'all' && f.key === value) ? (value as CertificateFilter) : null;
 }
 
-/** The id of a checked or manual certificate from its key; null for an OPNsense one (no id). */
+/** The id of a checked or manual certificate from its key; null for an OPNsense or BIG-IP one (no id). */
 export function certIdOfKey(key: string): number | null {
   const m = /^(?:scan|manual):(\d+)$/.exec(key);
   return m ? Number(m[1]) : null;
@@ -258,7 +259,7 @@ export function certificateReasons(cert: Certificate): string[] {
 
 /**
  * The alerts of a certificate, every state: by its key (`scan:12`,
- * `manual:3`: its expiry, weak key and replaced alerts; an OPNsense one's:
+ * `manual:3`: its expiry, weak key and replaced alerts; a tracked one's:
  * the alerts of its entity), not by the name the alerts carry.
  */
 export function certificateAlertsLink(cert: Certificate): string {

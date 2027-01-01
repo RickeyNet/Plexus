@@ -30,6 +30,54 @@ from netcontrol.routes.outbound_http import GuardRefusedError, OutboundRequestEr
 MAX_RETRY_AFTER_SECONDS = 60.0
 MAX_BACKOFF_SECONDS = 30.0
 
+MAX_CA_PEM_CHARS = 65536
+CA_PEM_INVALID = (
+    "CA certificate: paste one or more certificates in PEM form "
+    "(-----BEGIN CERTIFICATE----- ... -----END CERTIFICATE-----), and no private key"
+)
+_PEM_ANY_BEGIN = "-----BEGIN"
+_PEM_CERT_BEGIN = "-----BEGIN CERTIFICATE-----"
+_PEM_CERT_END = "-----END CERTIFICATE-----"
+
+
+def _certificate_blocks(text: str) -> list[str]:
+    """The certificate blocks of ``text`` in order, or none when it holds a
+    PEM block of another kind (a private key) or one that never ends. One
+    pass with plain searches: the text is what a person pasted, and a
+    pattern that looks ahead for each block's end is slow on crafted text."""
+    blocks: list[str] = []
+    pos = 0
+    while (start := text.find(_PEM_ANY_BEGIN, pos)) >= 0:
+        if not text.startswith(_PEM_CERT_BEGIN, start):
+            return []
+        end = text.find(_PEM_CERT_END, start + len(_PEM_CERT_BEGIN))
+        if end < 0:
+            return []
+        pos = end + len(_PEM_CERT_END)
+        blocks.append(text[start:pos])
+    return blocks
+
+
+def clean_ca_pem(raw: object) -> str:
+    """The CA bundle as it is stored: its certificate blocks, each on its
+    own lines. Raises ``ValueError`` for text that holds anything else in
+    PEM form (a private key), no certificate, or one that does not parse."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    if len(text) > MAX_CA_PEM_CHARS:
+        raise ValueError(CA_PEM_INVALID)
+    blocks = _certificate_blocks(text)
+    if not blocks:
+        raise ValueError(CA_PEM_INVALID)
+    bundle = "\n".join("\n".join(line.strip() for line in b.splitlines() if line.strip()) for b in blocks)
+    try:
+        # With ``cadata`` nothing but the bundle is loaded: it only has to parse.
+        ssl.create_default_context(cadata=bundle)
+    except (ssl.SSLError, ValueError):
+        raise ValueError(CA_PEM_INVALID) from None
+    return bundle + "\n"
+
 
 def validate_https_host(url: str, label: str, *, ignored_paths: tuple[str, ...] = ()) -> str:
     """Normalise and validate the address of an API host.

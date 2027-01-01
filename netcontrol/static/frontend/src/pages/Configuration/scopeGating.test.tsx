@@ -90,6 +90,12 @@ vi.mock('@/api/intendedRemediation', () => ({
 vi.mock('@/components/DialogProvider-context', () => ({
   useDialogs: () => ({ confirm: async () => true, alert: async () => {} }),
 }));
+// Show the menu contents in place so unavailable actions can't hide behind a closed menu.
+vi.mock('@/components/Menu', () => ({
+  KebabMenu: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  MenuItem: ({ children }: { children: ReactNode }) => <span>{children}</span>,
+  MenuSeparator: () => <hr />,
+}));
 // The real Modal portals into document.body; render it in place.
 vi.mock('@/components/Modal', () => ({
   Modal: ({ isOpen, title, children, footer }: { isOpen?: boolean; title?: string; children: ReactNode; footer?: ReactNode }) =>
@@ -140,6 +146,25 @@ describe('Raw backup download', () => {
 });
 
 describe('Backups tab', () => {
+  it('explains why BIG-IP has no restore or revert, including after a source link changes', () => {
+    state.scope = { restricted: false, write_group_ids: [] };
+    state.features = ['config-backups', 'config-backups.write', 'config-drift', 'config-drift.write'];
+    BACKUPS.push({ id: 1, host_id: 50, status: 'success', captured_at: '', capture_method: 'bigip-api' });
+    EVENTS[1].source_provider = 'bigip';
+    try {
+      const history = render(<BackupsTab />, '/configuration/backups/history');
+      expect(history).toContain('Restore is unavailable');
+      expect(history).toContain('>Diff<');
+      expect(history).not.toContain('>Restore<');
+      const drift = render(<DriftTab onCaptureStarted={() => {}} onRevertStarted={() => {}} />);
+      expect(drift).toContain('Revert is unavailable');
+      expect(drift.match(/>Revert</g)).toHaveLength(1); // only the other device
+    } finally {
+      BACKUPS.pop();
+      delete EVENTS[1].source_provider;
+    }
+  });
+
   it('disables Run Now on a policy of a read-only group', () => {
     const html = render(<BackupsTab />, POLICIES_PATH);
     const readOnly = button(html, 'Run Now', html.indexOf('read-only-site'));

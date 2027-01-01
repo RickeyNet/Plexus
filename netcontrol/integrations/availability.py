@@ -223,6 +223,8 @@ class EntityState:
     # or a Cato WAN link's loss / latency / jitter, a tunnel's traffic),
     # each stored at its own time (``netcontrol.integrations.link_metrics``).
     metric_samples: list[dict[str, Any]] = field(default_factory=list)
+    # Named values outside the fixed link metrics, e.g. active connections.
+    values: dict[str, float | None] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -239,6 +241,7 @@ class EntityState:
             "meta": dict(self.meta),
             "metrics": dict(self.metrics),
             "metric_samples": [dict(s) for s in self.metric_samples],
+            **({"values": dict(self.values)} if self.values else {}),
         }
 
 
@@ -383,6 +386,9 @@ def clean_entity_types(provider: str, snapshot: dict | None) -> frozenset[str]:
     - VMware vSphere: as above, and nothing unless the collection read
       every part (``summary["complete"]``): a part that was not read
       reports no machine, which is not a machine that is gone.
+    - BIG-IP: services and HA members require matching configuration and
+      nested status readings. Certificates require a complete profile join.
+      A missing hardware reading says nothing about either inventory.
     - Microsoft Hyper-V: every type, always. Its inventory is put together
       from what is stored, and it keeps everything a stored report or a
       bound machine still stands for (a server that stopped reporting, a
@@ -398,6 +404,12 @@ def clean_entity_types(provider: str, snapshot: dict | None) -> frozenset[str]:
         return frozenset()
     if any(isinstance(s, dict) and s.get("not_collected") for s in snapshot.get("sites") or []):
         return frozenset()
+    if _text(provider).lower() == "bigip":
+        summary = snapshot.get("summary") or {}
+        clean = {"device", "link", "service"} if summary.get("availability_complete") else set()
+        if summary.get("certificates_complete") and isinstance(snapshot.get("certificates"), list):
+            clean.add("certificate")
+        return frozenset(clean)
     errors = [
         e
         for e in (snapshot.get("collection") or {}).get("errors") or []
@@ -427,6 +439,33 @@ def ha_entity_states(
     label = _text(device.get("label")) or device_id
     protocol = _text(ha.get("protocol")) or "HA"
     found: list[EntityState] = []
+    # A BIG-IP pair has a traffic-group role per peer and a sync state
+    # per visible device group. Only traffic groups can fail over.
+    for link in ha.get("links") or []:
+        if not isinstance(link, dict) or not _text(link.get("id")):
+            continue
+        owner = _text(link.get("device"))
+        node = nodes.get(owner) or {}
+        kind = _text(link.get("kind"))
+        raw = _text(link.get("raw_status"))
+        meta = {"kind": kind, "a": owner}
+        if link.get("role"):
+            meta["role"] = _text(link["role"])
+        found.append(
+            EntityState(
+                provider=provider,
+                org_ref=org_ref,
+                entity_type="link",
+                entity_id=link["id"],
+                name=_text(link.get("name")) or link["id"],
+                state=node_state(link.get("status")),
+                raw_status=raw,
+                site=site_name(_text(node.get("site"))),
+                model=kind,
+                host_id=_host_id(node),
+                meta=meta,
+            )
+        )
     for vip in ha.get("vips") or []:
         if not isinstance(vip, dict) or not _text(vip.get("id")):
             continue
@@ -465,7 +504,10 @@ def certificate_entity_states(
     provider: str, org_ref: int, snapshot: dict, nodes: dict[str, dict], site_name: Callable[[str], str]
 ) -> list[EntityState]:
     """The tracked records of the snapshot's ``certificates`` (an OPNsense
-    firewall's, see ``opnsense.certificates.certificate_records``; those
+    firewall's, see ``opnsense.certificates.certificate_records``, or a
+    BIG-IP's, see ``bigip.certificates.certificate_records``, which also
+    gives ``meta["issuer"]`` and ``meta["used_by"]``, the virtual servers
+    that present it; those
     only listed are left out) as ``certificate`` entities: state ``up``
     while valid, ``degraded`` from ``expiring`` on (``_CERTIFICATE_STATES``),
     ``unknown`` without an expiry date; ``raw_status`` the tier;
@@ -490,6 +532,12 @@ def certificate_entity_states(
         }
         if device_id:
             meta["a"] = device_id
+        if _text(record.get("issuer")):
+            meta["issuer"] = _text(record.get("issuer"))
+        if isinstance(record.get("used_by"), list) and record["used_by"]:
+            meta["used_by"] = [_text(user) for user in record["used_by"]]
+        if provider == "bigip" and record.get("ssl_profiles"):
+            meta["ssl_profiles"] = record["ssl_profiles"]
         found.append(
             EntityState(
                 provider=provider,
@@ -594,7 +642,7 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
                 entity_id=node_id,
                 name=_text(node.get("label")) or node_id,
                 state=node_state(raw),
-                raw_status=raw,
+                raw_status=(_text(node.get("raw_status")) or raw) if provider == "bigip" else raw,
                 site=site_name(_text(node.get("site"))),
                 model=_text(node.get("model")),
                 host_id=_host_id(node),
@@ -603,6 +651,8 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
                 # A node's bucketed vendor history (an AWS Direct Connect
                 # connection's traffic).
                 metric_samples=edge_samples(node),
+                # A BIG-IP appliance's own health readings (``bigip.metrics``).
+                values=(node.get("values") or {}) if provider == "bigip" else {},
             )
         )
 
@@ -682,6 +732,12 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
         # its host, and meta "a", so muting or removing the device covers it.
         device_id = _text(service.get("device"))
         meta = {k: _text(service.get(k)) for k in ("type", "kind", "region") if _text(service.get(k))}
+        meta.update(traffic_meta(service))
+        if provider == "bigip":
+            if service.get("reason"):
+                meta["detail"] = _text(service["reason"])
+            if service.get("pool"):
+                meta["pool"] = _text(service["pool"])
         if device_id:
             meta["a"] = device_id
         add(
@@ -697,6 +753,8 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
                 model=_text(service.get("kind")),
                 host_id=_host_id(nodes.get(device_id) or {}) if device_id else None,
                 meta=meta,
+                metrics=entity_metrics(service),
+                values=(service.get("values") or {}) if provider == "bigip" else {},
             )
         )
     return found

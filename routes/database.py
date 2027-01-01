@@ -66,6 +66,7 @@ Tables:
     monitoring_alert_notifications - each notice an alert's channels were sent (migration 0192)
     monitoring_alert_notes - operators' notes on an alert, oldest first (migration 0205)
     monitoring_alert_reopens - each time an alert cleared and came back inside the cooldown (migration 0228)
+    session_lock_cooldowns - remote request pauses shared by successive lock holders (migration 0287)
     monitoring_incidents   - alerts of one event (a down root cause, one site in a time window) grouped
                              into one incident; monitoring_alerts.incident_id (migration 0206)
     incident_correlation_rules - which two alerts a user wants in one incident (migration 0246)
@@ -2632,6 +2633,14 @@ CREATE TABLE IF NOT EXISTS wireless_ap_transitions (
 );
 CREATE INDEX IF NOT EXISTS idx_wireless_ap_transitions_ap ON wireless_ap_transitions (ap_id, changed_at);
 CREATE INDEX IF NOT EXISTS idx_wireless_ap_transitions_at ON wireless_ap_transitions (changed_at);
+
+-- 0287: pauses that must outlive the process holding a Manager request lease.
+CREATE TABLE IF NOT EXISTS session_lock_cooldowns (
+    lock_space   INTEGER NOT NULL,
+    lock_name    TEXT NOT NULL,
+    until_epoch  DOUBLE PRECISION NOT NULL,
+    PRIMARY KEY (lock_space, lock_name)
+);
 
 -- 0152: interfaces an operator flagged as critical (netcontrol/interface_rules.py),
 -- by name: an ifIndex can renumber after a reboot.

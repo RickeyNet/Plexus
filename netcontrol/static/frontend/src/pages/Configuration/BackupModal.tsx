@@ -11,7 +11,7 @@ import { formatBackendDateTime } from '@/lib/datetime';
 import { ConfigViewer } from './ConfigViewer';
 import { type ConfigSearch, matchingLines, searchPattern } from './configMatch';
 import { UnifiedDiff } from './UnifiedDiff';
-import { type BackupView, backupDiffAvailable } from './helpers';
+import { BIGIP_BACKUP_NOTE, type BackupView, backupDiffAvailable, isBigIpConfig } from './helpers';
 
 interface Props {
   backupId: number | null;
@@ -91,6 +91,7 @@ function ConfigView({
       <div style={{ fontSize: '0.85em', marginBottom: '0.75rem', color: 'var(--text-muted)' }}>
         Captured: {formatBackendDateTime(data.captured_at, '')} • Method: {data.capture_method || '-'} • Status:{' '}
         {data.status}
+        {isBigIpConfig(data) && ` • ${BIGIP_BACKUP_NOTE}`}
       </div>
       {data.secrets_masked && <SecretsMaskedNote />}
       {hasFull && (

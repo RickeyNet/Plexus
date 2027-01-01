@@ -6,6 +6,13 @@ import type {
 
 export type BackupView = 'config' | 'diff';
 
+// BIG-IP imports share the ping-only driver with other devices. The capture
+// method identifies a historical backup even if the source link changes.
+export const BIGIP_BACKUP_NOTE = 'BIG-IP backups are read only. Restore is unavailable.';
+export function isBigIpConfig(row: Pick<ConfigDriftEvent, 'source_provider' | 'device_type' | 'capture_method'>) {
+  return row.source_provider === 'bigip' || row.device_type === 'bigip' || !!row.capture_method?.startsWith('bigip-');
+}
+
 // A backup policy's credential choice in its form: a credential id,
 // NO_CREDENTIAL (API-read devices only, such as OPNsense firewalls, which
 // are backed up over their source's API key), or null (nothing chosen yet).
@@ -29,7 +36,7 @@ export function policyCredentialId(choice: number | typeof NO_CREDENTIAL): numbe
 export function policyCredentialNote(
   policy: Pick<ConfigBackupPolicy, 'credential_id'>,
 ): string | null {
-  return policy.credential_id == null ? 'No credential: API-read devices (OPNsense) only' : null;
+  return policy.credential_id == null ? 'No credential: API-read devices (OPNsense and BIG-IP) only' : null;
 }
 
 // The failed hosts the Run Now message names; the others are under History.

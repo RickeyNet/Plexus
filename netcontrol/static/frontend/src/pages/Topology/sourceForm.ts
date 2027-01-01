@@ -1,5 +1,6 @@
 import type {
   AppgateBuildOptions,
+  BigIpBuildOptions,
   CatoBuildOptions,
   CloudProvider,
   FmcBuildOptions,
@@ -100,8 +101,8 @@ function recordPayload(
   body.auto_collect = values.auto_collect !== false;
   body.collect_interval_seconds = Math.max(0, Math.round(Number(values.collect_interval_minutes) || 0)) * 60;
   body.status_interval_seconds = statusInterval(text(values, 'status_interval_seconds'));
-  const secret = text(values, 'secret').trim();
-  if (secret) body.api_key = secret;
+  const secret = text(values, 'secret');
+  if (secret.trim()) body.api_key = provider === 'bigip' ? secret : secret.trim();
   return body;
 }
 
@@ -202,13 +203,8 @@ export const opnsenseForm = {
   },
 };
 
-export const vsphereForm = {
+const certificateLogin = {
   fromRecord: (existing: MerakiOrg | null, defaults: OrgBuildOptions) => recordValues(existing, defaults),
-  toPayload: (values: SourceFormValues) =>
-    recordPayload(values, 'vsphere', {
-      username: text(values, 'username').trim(),
-      ca_pem: text(values, 'ca_pem').trim(),
-    }),
   /** Why the CA certificate cannot be saved, or null. The server checks that it parses. */
   validate(values: SourceFormValues): string | null {
     const pem = text(values, 'ca_pem').trim();
@@ -219,6 +215,33 @@ export const vsphereForm = {
       : 'CA certificate: paste it in PEM form, from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----.';
   },
 };
+
+function loginOptions(values: SourceFormValues) {
+  return { username: text(values, 'username').trim(), ca_pem: text(values, 'ca_pem').trim() };
+}
+
+export const vsphereForm = {
+  ...certificateLogin,
+  toPayload: (values: SourceFormValues) => recordPayload(values, 'vsphere', loginOptions(values)),
+};
+
+export const bigipForm = {
+  ...certificateLogin,
+  toPayload: (values: SourceFormValues) =>
+    recordPayload(values, 'bigip', {
+      ...loginOptions(values),
+      login_provider: text(values, 'login_provider').trim() || 'tmos',
+    }),
+};
+
+/** Compare with the source the form opened on. A collection may have pinned
+ * the chassis since then; only an explicit change may replace or clear it. */
+export function sourceUpdatePayload(saved: MerakiOrg, body: MerakiOrgInput): Partial<MerakiOrgInput> {
+  if (saved.provider !== 'bigip' || body.org_id !== saved.org_id) return body;
+  const changes: Partial<MerakiOrgInput> = { ...body };
+  delete changes.org_id;
+  return changes;
+}
 
 /** True when every required field has a non-blank value. */
 export function isSourceFormReady(fields: readonly RequiredRule[], values: SourceFormValues, isEdit: boolean): boolean {
@@ -261,6 +284,7 @@ export interface SourceDefaults {
   appgate_default_options?: AppgateBuildOptions;
   opnsense_default_options?: OpnsenseBuildOptions;
   vsphere_default_options?: VsphereBuildOptions;
+  bigip_default_options?: BigIpBuildOptions;
 }
 
 /** The server's default build options for a provider, or the built-in fallback until they load. */
@@ -280,5 +304,7 @@ export function defaultOptionsFor(provider: CloudProvider, data: SourceDefaults 
       return data?.opnsense_default_options ?? FALLBACK_OPNSENSE_OPTIONS;
     case 'vsphere':
       return data?.vsphere_default_options ?? FALLBACK_VSPHERE_OPTIONS;
+    case 'bigip':
+      return data?.bigip_default_options ?? { username: '', ca_pem: '', login_provider: 'tmos' };
   }
 }
