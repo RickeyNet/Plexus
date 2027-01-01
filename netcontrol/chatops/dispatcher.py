@@ -113,7 +113,9 @@ async def _record(user: ChatUser, command: str, args: list[str], outcome: str, d
     )
 
 
-async def handle(user: ChatUser, text: str, allowed_commands: list[str] | frozenset[str]) -> Reply:
+async def handle(
+    user: ChatUser, text: str, allowed_commands: list[str] | frozenset[str], *, from_button: bool = False
+) -> Reply:
     started = time.monotonic()
     name, args = parse(text)
     command = commands.get(name)
@@ -124,7 +126,7 @@ async def handle(user: ChatUser, text: str, allowed_commands: list[str] | frozen
     if command.name != "help" and rate_limited(f"chatops:{user.platform}:{user.chat_user_id}", COMMANDS_PER_MINUTE):
         await _record(user, command.name, args, "rate_limited", "", started)
         return error("Too many commands", "Wait a minute and try again.")
-    inv = Invocation(user=user, allowed_commands=allowed)
+    inv = Invocation(user=user, allowed_commands=allowed, from_button=from_button)
     reason = commands.refusal(command, inv)
     if reason == "unmapped":
         await _record(user, command.name, args, "unmapped", "", started)

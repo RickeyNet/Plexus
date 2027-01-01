@@ -162,7 +162,7 @@ async def slack_interactivity(request: Request, background: BackgroundTasks):
 
     async def _run() -> None:
         user = await dispatcher.resolve_user("slack", inbound.identities, inbound.display_name)
-        reply = await dispatcher.handle(user, inbound.text, bot.allowed_commands)
+        reply = await dispatcher.handle(user, inbound.text, bot.allowed_commands, from_button=True)
         try:
             await adapters.slack_respond(
                 inbound.reply_to.get("response_url", ""), {**to_slack(reply), "replace_original": False}
@@ -192,7 +192,7 @@ async def _webex_process(bot: bots.BotConfig, resource: str, data: dict[str, Any
         if not user.mapped and not data.get("personEmail") and person_id:
             emails = await adapters.webex_person_emails(bot.bot_token, person_id)
             user = await dispatcher.resolve_user("webex", [person_id, *emails])
-        reply = await dispatcher.handle(user, text, bot.allowed_commands)
+        reply = await dispatcher.handle(user, text, bot.allowed_commands, from_button=resource == "attachmentActions")
         await adapters.webex_send(bot.bot_token, str(data.get("roomId") or ""), to_webex(reply))
     except Exception as exc:  # noqa: BLE001 - the webhook was already acknowledged
         LOGGER.warning("chatops webex: processing failed: %s", type(exc).__name__)

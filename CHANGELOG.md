@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Security: A [ChatOps](docs/chatops.md#job-presets) **Run with commit** button now confirms only the original preset. Before, it could run a replacement with the same name.
+- Upgrade guidance: For a **Run with commit** button sent before the upgrade, type `/plexus run <name>` again to get a new button.
 - Fixed: If a [saved job](docs/jobs.md#saved-jobs) is deleted or no longer shared with you, the launch dialog now explains why and removes both Run buttons.
 - Performance: Opening [saved jobs](docs/jobs.md#saved-jobs) now skips the database update unless a missing task has returned.
 - Fixed: A [saved job](docs/jobs.md#saved-jobs) now reports a deleted task instead of switching to a different task that uses the same file.

@@ -276,10 +276,13 @@ it for chat.
 
 Every preset defaults to **dry run**, even if the saved job normally commits.
 With **Run with commit** selected, `/plexus run <name>` asks for confirmation.
-Press **Run with commit** or type `/plexus run <name> confirm`. Plexus checks
-the preset and the person confirming again. Confirmation does not replace
-any separate approval the playbook requires. You can disable a preset
-without deleting it.
+Press **Run with commit** to confirm that specific preset. If an admin
+replaces it, the old button expires even if the name stays the same.
+Use `/plexus run <name>` again for a fresh button. Typing
+`/plexus run <name> confirm` always refers to the current preset by that name.
+Plexus checks the preset and the person confirming again. Confirmation does
+not replace any separate approval the playbook requires. You can disable a
+preset without deleting it.
 
 For a saved job:
 
