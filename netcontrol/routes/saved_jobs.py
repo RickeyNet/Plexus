@@ -510,8 +510,8 @@ async def _from_job(request: Request, body: SavedJobCreate, caller: _Caller) -> 
             updates["inventory_group_id"] = spec["inventory_group_id"]
     if "template_id" not in sent:
         updates["template_id"] = spec["template_id"]
-    if "priority" not in sent:
-        updates["priority"] = max(0, min(4, int(spec.get("priority") or 2)))
+    if "priority" not in sent and spec.get("priority") is not None:
+        updates["priority"] = max(0, min(4, int(spec["priority"])))
     if "inputs" not in sent:
         playbook = await db.get_playbook(int(updates.get("playbook_id") or body.playbook_id or 0))
         schema = job_inputs.normalize_schema(effective_input_schema(playbook)[0]) if playbook else []

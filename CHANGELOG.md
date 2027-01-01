@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: [Saving a job](docs/jobs.md#saved-jobs) from its window now keeps **Low** priority instead of switching to **Normal** for launches from **Jobs** or chat.
 - Jobs: If a chosen host disappears, [Saved Jobs](docs/jobs.md#saved-jobs) asks you to update the selection before saving or launching. Before, Plexus could silently use only the remaining hosts.
 - Security: Typed [ChatOps confirmations](docs/chatops.md#job-presets) now match the original preset and saved job version. Before, a replacement preset or a name with different spacing could run a different job.
 - Upgrade guidance: For an older chat prompt, type `/plexus run <name>` again and copy the full command, including the `confirm:` code.
