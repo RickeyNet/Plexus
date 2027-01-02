@@ -4,7 +4,10 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { parseBackendDate } from '@/lib/datetime';
+
 import { apiRequest } from './client';
+import type { FixProposal } from './fixProposals';
 
 export type RunbookStepKind = 'show' | 'check' | 'poll' | 'ping' | 'path';
 
@@ -108,6 +111,7 @@ export interface DiagnosisRunStep {
 
 export interface DiagnosisRunDetail extends DiagnosisRun {
   steps: DiagnosisRunStep[];
+  fix_proposal?: FixProposal;
 }
 
 export interface DiagnosisStart {
@@ -148,13 +152,19 @@ export function useAlertDiagnosisRuns(alertId: number | undefined) {
   });
 }
 
-/** One run with its steps, read again while it goes on. */
+/** Keep a finished finding's proposal current while it can still appear or be withdrawn. */
 export function useDiagnosisRun(id: number | null) {
   return useQuery<DiagnosisRunDetail>({
     queryKey: [...RUNS_KEY, 'run', id],
     queryFn: ({ signal }) => apiRequest(`${RUNS}/${id}`, { signal }),
     enabled: id != null,
-    refetchInterval: (query) => (query.state.data?.status === 'running' ? LIVE_MS : false),
+    refetchInterval: (query) => {
+      const run = query.state.data;
+      if (run?.status === 'running') return LIVE_MS;
+      if (run?.status !== 'finished') return false;
+      const finished = parseBackendDate(run.finished_at)?.getTime() ?? 0;
+      return run.fix_proposal || Date.now() - finished < 15 * 60_000 ? IDLE_MS : false;
+    },
   });
 }
 

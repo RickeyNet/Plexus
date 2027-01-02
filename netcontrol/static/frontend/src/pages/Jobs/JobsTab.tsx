@@ -269,6 +269,7 @@ function JobRow({
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
           {job.playbook_name || 'Unknown'}
+          {job.fix_proposal_id != null && <Badge tone="info">Fix #{job.fix_proposal_id} · Job #{job.id}</Badge>}
           {showPri && (
             <Badge tone={priorityTone(job.priority)}>{priorityLabel(job.priority)}</Badge>
           )}
@@ -286,12 +287,12 @@ function JobRow({
         </div>
       </div>
       <div style={{ display: 'flex', gap: '0.4rem' }}>
-        {isJobCancellable(job.status) && (
+        {!job.fix_proposal_id && isJobCancellable(job.status) && (
           <BusyButton className="btn btn-sm btn-danger" busy={isBusy} onClick={(e) => { e.stopPropagation(); onCancel(); }}>
             Cancel
           </BusyButton>
         )}
-        {isJobRetryable(job.status) && (
+        {!job.fix_proposal_id && isJobRetryable(job.status) && (
           <BusyButton className="btn btn-sm btn-primary" busy={isBusy} onClick={(e) => { e.stopPropagation(); onRetry(); }}>
             Retry
           </BusyButton>

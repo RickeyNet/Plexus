@@ -35,7 +35,7 @@ from fastapi import HTTPException
 
 from netcontrol import running_checks as rc
 from netcontrol.diagnosis_runbooks import FAIL, NOT_READ, PASS, follow
-from netcontrol.drivers import get_driver
+from netcontrol.drivers import get_driver, supports_cli
 from netcontrol.routes import command_runs, icmp, running_checks as live_checks
 from netcontrol.service_status import parse_utc
 from netcontrol.task_supervision import supervise_task
@@ -116,11 +116,29 @@ def _show_outcome(device: dict | None) -> Outcome:
     return Outcome(NOT_READ, said or (device or {}).get("error") or STEP_BROKE)
 
 
-async def _show(run: DiagnosisRun, position: int, params: dict) -> Outcome:
-    device_type = run.host.get("device_type") or ""
+def _show_plan(device_type: str, params: dict) -> tuple[list[str], list[str]]:
     send, refused = command_runs.plan_host(device_type, [], params["commands"])
     named = get_driver(device_type).show_commands.topic_commands(params.get("topics") or [])
-    send = list(dict.fromkeys([*named, *send]))
+    return list(dict.fromkeys([*named, *send])), refused
+
+
+def conclusive_outcomes(step: dict, device_type: str) -> tuple[str, ...]:
+    """Branches a completed read can take on this type, excluding NOT_READ."""
+    kind, params = step["kind"], step["params"]
+    if kind in ("show", "check"):
+        if not supports_cli(device_type) or not get_driver(device_type).show_commands.allowed:
+            return ()
+        if kind == "show":
+            send, refused = _show_plan(device_type, params)
+            # A show has no comparison. Even one refused command makes it unread.
+            return (PASS,) if send and not refused else ()
+        if not rc.applies(params, device_type):
+            return ()
+    return (PASS, FAIL) if kind in ("check", "poll", "ping", "path") else ()
+
+
+async def _show(run: DiagnosisRun, position: int, params: dict) -> Outcome:
+    send, refused = _show_plan(run.host.get("device_type") or "", params)
     credential = run.credential or {}
     reason = command_runs.skip_reason(run.host, send, credential, deferred=run.deferred)
     if reason:

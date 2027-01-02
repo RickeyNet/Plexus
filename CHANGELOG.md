@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Fixed: Deployment correlation now includes alerts raised in the final fraction of a second before the time window closes.
+- Fixed: [Failure simulation](docs/failure-simulation.md) now says **Replies already blocked** when only the request reroutes and the same rule still blocks replies. Before, it blamed the new path.
+- Fixed: [Routing state for backup paths](docs/path-trace.md#routing-state-for-backup-paths) now shows OSPF as unknown instead of not running when Plexus cannot read any of the interfaces listed by Cisco IOS or IOS-XE.
+- Fixed: [Routing state for backup paths](docs/path-trace.md#routing-state-for-backup-paths) now shows gateway groups or spanning tree as unknown when Cisco IOS or IOS-XE rejects the command. Before, Plexus could report no groups or no spanning tree.
+- Jobs: Build and preview [fix rules](docs/jobs.md#proposed-fixes) in **Delegator > Fixes**, then see who approved each change and whether it worked. Reviewers can check the dry run and approve or deny a proposal on the alert or in **Delegator > Approvals**.
+- Jobs: After an [approved fix](docs/jobs.md#proposed-fixes), Plexus polls the device and shows the result on the alert and job. The requester and approver hear about failures and uncertain results. Three consecutive confirmed failures switch the rule off. Admins can enable fixes in **Delegator > Approvals** after upgrading all queue servers.
+- Jobs: Added review and queue checks for [proposed fixes](docs/jobs.md#proposed-fixes). Live fixes stay off until recovery checks are available. Admins can inspect interrupted fixes in **Delegator > Approvals** even after the original saved job or device is deleted.
+- Jobs: A new alert or completed [diagnosis](docs/diagnosis-runbooks.md) that matches an enabled fix rule shows the proposed saved job, device and inputs. Eligible reviewers get one in-app notice linking to **Approvals**. [Proposals](docs/jobs.md#proposed-fixes) expire after 15 minutes and disappear when the alert ends. No job runs.
+- Jobs: `GET`, `POST`, `PUT`, `PATCH` and `DELETE` under `/api/fix-rules` let operators define, preview and manage fixes for alerts or diagnosis findings. A rule pins a saved job version, device group, typed inputs, reviewer groups and recovery check. New and edited rules start off. Preview checks the launch without queuing a job or contacting a device.
 - Docs: the [Cisco ACI guide](docs/cisco-aci.md) explains which APIC permissions to check, how to interpret faults and path traces, and what still needs verification on a live fabric.
 - Topology: **Sources > Config history** lets you search and compare [Cisco ACI settings](docs/cisco-aci.md#configuration-history) with secrets masked. Changes show the tenant, object and user when APIC records one.
 - Monitoring: **Alerts > Source > Cisco ACI** shows [APIC faults](docs/cisco-aci.md#apic-faults), their severity and how long they have been open. A fault stays open until APIC clears it. Plexus skips a second notification for an outage it already reported.

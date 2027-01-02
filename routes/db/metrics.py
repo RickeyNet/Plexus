@@ -2965,9 +2965,17 @@ async def get_monitoring_alerts_in_range(
     end: str,
 ) -> list[dict]:
     """Return monitoring alerts for the given hosts within a time range."""
+    from routes.db.monitoring import _alert_row
+
     if not host_ids:
         return []
-    start, end = _stored_bound(start), _stored_bound(end)
+    # PostgreSQL writes fractional seconds and a zone. A whole-second text
+    # upper bound would drop alerts raised just before the request.
+    lower, upper = parse_time(start), parse_time(end)
+    if lower is None or upper is None:
+        return []
+    since, since_args = _time_compare("a.created_at", ">=", lower)
+    until, until_args = _time_compare("a.created_at", "<=", upper)
     db = await _dbcore.get_db(read_only=True)
     try:
         placeholders = ",".join("?" for _ in host_ids)
@@ -2976,11 +2984,11 @@ async def get_monitoring_alerts_in_range(
                 FROM monitoring_alerts a
                 LEFT JOIN hosts h ON h.id = a.host_id
                 WHERE a.host_id IN ({placeholders})
-                  AND a.created_at >= ? AND a.created_at <= ?
-                ORDER BY a.created_at DESC LIMIT 200""",
-            (*host_ids, start, end),
+                  AND {since} AND {until}
+                ORDER BY a.created_at::timestamptz DESC LIMIT 200""",
+            (*host_ids, *since_args, *until_args),
         )
-        return [dict(r) for r in await cursor.fetchall()]
+        return [_alert_row(r) for r in await cursor.fetchall()]
     finally:
         await db.close()
 

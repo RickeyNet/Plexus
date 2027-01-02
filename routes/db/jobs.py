@@ -291,6 +291,7 @@ async def insert_job_row(
     template_sha256: str | None = None,
     workflow_run_id: int | None = None,
     workflow_step: str | None = None,
+    fix_proposal_id: int | None = None,
 ) -> int:
     """Insert a job on the caller's connection and return its id. Nothing
     is committed: the caller's transaction decides, so a job and what
@@ -304,8 +305,8 @@ async def insert_job_row(
            (playbook_id, inventory_group_id, credential_id, template_id,
             dry_run, status, priority, depends_on, queued_at, launched_by,
             host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status,
-            template_sha256, saved_job_id, workflow_run_id, workflow_step)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            template_sha256, saved_job_id, workflow_run_id, workflow_step, fix_proposal_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             playbook_id,
             inventory_group_id,
@@ -326,9 +327,22 @@ async def insert_job_row(
             saved_job_id,
             workflow_run_id,
             workflow_step,
+            fix_proposal_id,
         ),
     )
     return int(cursor.lastrowid)
+
+
+async def begin_fix_verification(db, job_id: int | None = None) -> None:
+    """Hand completed runner reports to verification in the job's transaction.
+    Reconciliation uses the same eligibility check for older completions."""
+    await db.execute(
+        """UPDATE fix_proposals p SET state = 'verifying', reason = j.status, actor = 'system', ended_at = NULL
+           FROM jobs j WHERE p.state = 'running' AND p.started_at IS NOT NULL AND p.stop_requested = 0
+           AND p.job_id = j.id AND j.fix_proposal_id = p.id AND j.end_reason = ''
+           AND j.status IN ('success','partial','failed') AND (?::bigint IS NULL OR j.id = ?)""",
+        (job_id, job_id),
+    )
 
 
 @tracks_changes("job", "update", id_arg="job_id")
@@ -371,13 +385,24 @@ async def finish_job(
         current = tuple(only_from)
         condition = f" AND status IN ({','.join('?' * len(current))})"
         params.extend(current)
+    # A late worker cannot overwrite an inspection or release the reservation
+    # of a runner whose heartbeat expired. Queued preparation may still fail.
+    condition += """ AND (fix_proposal_id IS NULL OR status = 'queued' OR
+        (status = 'running' AND EXISTS (SELECT 1 FROM fix_proposals p
+          WHERE p.id = jobs.fix_proposal_id AND p.job_id = jobs.id AND p.state = 'running'
+            AND p.heartbeat_at >= clock_timestamp() - INTERVAL '90 seconds')))"""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
             f"""UPDATE jobs SET status=?, finished_at=?, hosts_ok=?,
-               hosts_failed=?, hosts_skipped=?, outputs_json=?{reason} WHERE id=?{condition}""",  # nosec B608 - placeholders and constants only
+               hosts_failed=?, hosts_skipped=?, outputs_json=?{reason} WHERE id=?{condition}
+               RETURNING fix_proposal_id""",  # nosec B608 - placeholders and constants only
             tuple(params),
         )
+        if await fetch_scalar(cursor) is not None:
+            # A subsequent acknowledgement or clear must see a completed
+            # fix, not stop a runner that has already reported its result.
+            await begin_fix_verification(db, job_id)
         await db.commit()
         return cursor.rowcount == 1
     finally:
@@ -464,7 +489,7 @@ async def delete_expired_jobs(retention_days: int) -> int:
 
 
 @tracks_changes("job", "update", id_arg="job_id")
-async def start_job(job_id: int) -> bool:
+async def start_job(job_id: int, *, max_jobs: int | None = None) -> bool:
     """Transition a queued job to running with started_at timestamp.
 
     Returns True only when this call won the queued→running transition; a
@@ -472,8 +497,15 @@ async def start_job(job_id: int) -> bool:
     already moved the job, and the caller must NOT launch the runner."""
     db = await _dbcore.get_db()
     try:
+        if max_jobs is not None:
+            # Serialize the final slot with other queue servers, including
+            # approved fixes. The earlier queue check is only a fast path.
+            async with db.atomic():
+                await db.execute("SELECT id FROM fix_limits WHERE id = 2 FOR UPDATE")
+                if await get_running_job_count() >= max_jobs:
+                    return False
         cursor = await db.execute(
-            "UPDATE jobs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'",
+            "UPDATE jobs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued' AND fix_proposal_id IS NULL",
             (datetime.now(UTC).isoformat(), job_id),
         )
         await db.commit()
@@ -492,7 +524,7 @@ async def cancel_job(job_id: int, cancelled_by: str = "") -> bool:
         cursor = await db.execute(
             """UPDATE jobs SET status = 'cancelled', cancelled_at = ?, cancelled_by = ?,
                finished_at = COALESCE(finished_at, ?)
-               WHERE id = ? AND status IN ('pending_approval', 'queued', 'running')""",
+                WHERE id = ? AND fix_proposal_id IS NULL AND status IN ('pending_approval', 'queued', 'running')""",
             (now, cancelled_by, now, job_id),
         )
         await db.commit()
@@ -506,7 +538,7 @@ async def update_job_priority(job_id: int, priority: int) -> bool:
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            "UPDATE jobs SET priority = ? WHERE id = ? AND status = 'queued'",
+            "UPDATE jobs SET priority = ? WHERE id = ? AND status = 'queued' AND fix_proposal_id IS NULL",
             (max(0, min(4, priority)), job_id),
         )
         await db.commit()
@@ -521,6 +553,17 @@ async def decide_job_approval(job_id: int, *, approve: bool, decided_by: str, co
     it to ``queued`` (the queue picks it up as usual), denied to ``denied``
     (terminal). Returns False when the job was no longer awaiting approval
     (another decision or a cancel won)."""
+    db = await _dbcore.get_db()
+    try:
+        changed = await decide_job_row(db, job_id, approve=approve, decided_by=decided_by, comment=comment)
+        await db.commit()
+        return changed
+    finally:
+        await db.close()
+
+
+async def decide_job_row(db, job_id: int, *, approve: bool, decided_by: str, comment: str, fix_id: int | None = None) -> bool:
+    """Decide on the caller's connection, only for the expected job origin."""
     now = datetime.now(UTC).isoformat()
     if approve:
         sql = (
@@ -534,13 +577,8 @@ async def decide_job_approval(job_id: int, *, approve: bool, decided_by: str, co
             " approved_at = ?, approval_comment = ?, finished_at = ? WHERE id = ? AND status = ?"
         )
         params = (JOB_DENIED, decided_by, now, comment, now, job_id, JOB_PENDING_APPROVAL)
-    db = await _dbcore.get_db()
-    try:
-        cursor = await db.execute(sql, params)
-        await db.commit()
-        return (cursor.rowcount or 0) == 1
-    finally:
-        await db.close()
+    cursor = await db.execute(sql + " AND fix_proposal_id IS NOT DISTINCT FROM ?", (*params, fix_id))
+    return cursor.rowcount == 1
 
 
 async def get_jobs_pending_approval(
@@ -678,11 +716,13 @@ async def reap_orphaned_running_jobs() -> list[int]:
     """
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute("SELECT id FROM jobs WHERE status = 'running'")
+        # A fix has a cross-server heartbeat. A second server starting says
+        # nothing about whether its owner stopped sending commands.
+        cursor = await db.execute("SELECT id FROM jobs WHERE status = 'running' AND fix_proposal_id IS NULL")
         ids = [row[0] for row in await cursor.fetchall()]
         if ids:
             await db.execute(
-                "UPDATE jobs SET status = 'failed', finished_at = ?, end_reason = ? WHERE status = 'running'",
+                "UPDATE jobs SET status = 'failed', finished_at = ?, end_reason = ? WHERE status = 'running' AND fix_proposal_id IS NULL",
                 (datetime.now(UTC).isoformat(), JOB_END_INTERRUPTED),
             )
             await db.commit()

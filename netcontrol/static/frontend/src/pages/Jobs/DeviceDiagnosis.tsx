@@ -36,6 +36,7 @@ import { PathHopsTable } from '../Monitoring/PathHopsTable';
 import { formatMs } from '../Monitoring/serviceMonitoring';
 
 import { HostOutputModal } from './CommandRunView';
+import { ProposedFix } from './ProposedFix';
 import { RunCredentialField } from './RunCredentialField';
 
 interface Props {
@@ -88,6 +89,7 @@ function Diagnosis({ hostId, deviceType, alertId }: Props) {
           <RunView
             key={shownId}
             runId={shownId}
+            pageAlertId={alertId}
             canRun={canRun}
             username={auth?.username ?? ''}
             isAdmin={auth?.role === 'admin'}
@@ -256,8 +258,9 @@ function stepState(step: DiagnosisRunStep, running: boolean): { label: string; t
   }
 }
 
-function RunView({ runId, canRun, username, isAdmin, joinedBy }: {
+function RunView({ runId, pageAlertId, canRun, username, isAdmin, joinedBy }: {
   runId: number;
+  pageAlertId?: number;
   canRun: boolean;
   username: string;
   isAdmin: boolean;
@@ -300,6 +303,7 @@ function RunView({ runId, canRun, username, isAdmin, joinedBy }: {
           </BusyButton>
         )}
       </div>
+      {run.fix_proposal && run.fix_proposal.alert_id !== pageAlertId && !query.isError && <ProposedFix fix={run.fix_proposal} />}
       {cancel.error && <Callout tone="danger">{cancel.error.message}</Callout>}
       {query.isError && <Callout tone="warning">The run could not be read again; this may be out of date.</Callout>}
       <DataTable aria-label="Diagnosis steps">

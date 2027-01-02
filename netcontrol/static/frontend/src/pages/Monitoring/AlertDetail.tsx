@@ -33,6 +33,7 @@ import { BusyButton } from '@/components/BusyButton';
 import { DefinitionList } from '@/components/DefinitionList';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { EmptyState } from '@/components/EmptyState';
+import { FixOutcome } from '@/components/FixNotice';
 import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { QueryError } from '@/components/QueryError';
@@ -43,6 +44,7 @@ import { alertSubjectName } from '@/lib/healthReason';
 import { MONITORING_MODE_LABELS, monitoredByLabel, providerLabel, sourceDeviceBadge } from '@/lib/monitoringMode';
 import { canUseFeature, canWriteFeature } from '@/lib/tabGating';
 import { DeviceDiagnosis } from '@/pages/Jobs/DeviceDiagnosis';
+import { ProposedFix } from '@/pages/Jobs/ProposedFix';
 import { DeploymentCorrelationModal } from '@/pages/Deployments/DeploymentCorrelationModal';
 
 import { AlertCommands } from './AlertCommands';
@@ -105,7 +107,7 @@ export function AlertDetail() {
       </div>
     );
   }
-  return <AlertDetailBody detail={query.data} />;
+  return <AlertDetailBody detail={query.isError ? { ...query.data, fix_proposal: undefined, fix_outcome: undefined } : query.data} />;
 }
 
 function AlertNotFound() {
@@ -254,6 +256,8 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
       <AlertPathMode key={alert.id} alert={alert} host={host} />
 
       <AlertLifecyclePanel detail={detail} canWrite={canWrite} username={authStatus?.username ?? ''} />
+      {canUseFeature('jobs', authStatus) && detail.fix_proposal && <ProposedFix fix={detail.fix_proposal} />}
+      {canUseFeature('jobs', authStatus) && detail.fix_outcome && <div className="card card-sm"><FixOutcome fix={detail.fix_outcome} /></div>}
 
       <section className="card">
         <h3 style={SECTION_HEADING}>What raised it</h3>

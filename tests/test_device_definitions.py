@@ -1676,7 +1676,7 @@ async def test_a_fortigate_poll_is_what_it_was(monkeypatch):
     second_id = await db.add_host(group_id, "device-b", "192.0.2.95", "fortinet")
 
     def comparable(result: dict) -> dict:
-        skipped = ("host_id", "read_at", "response_time_ms")
+        skipped = ("host_id", "poll_started_at", "read_at", "response_time_ms")
         return {key: value for key, value in result.items() if key not in skipped}
 
     dd.install(dd.Loaded())

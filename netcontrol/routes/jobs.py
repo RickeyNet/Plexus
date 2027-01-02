@@ -814,6 +814,8 @@ def job_clone_spec(job: dict) -> dict:
     """What a new job needs to run ``job`` again: playbook, targets,
     credential, template, priority and inputs (no mode, no launcher).
     Used by retry, rerun and the ChatOps job presets."""
+    if job.get("fix_proposal_id") is not None:
+        raise HTTPException(409, "A fix needs a new proposal and approval.")
     return {
         "playbook_id": job["playbook_id"],
         "inventory_group_id": job.get("inventory_group_id"),
@@ -939,6 +941,9 @@ async def _require_job(request: Request, job_id: int, *, write: bool = False) ->
             raise HTTPException(404, _JOB_NOT_FOUND)
         if write and not await job_visible(scope, job, name, write=True):
             raise HTTPException(403, READ_ONLY_DETAIL)
+    if write and job.get("fix_proposal_id") is not None:
+        await require_owner_or_admin(request, job.get("launched_by"))
+        raise HTTPException(409, "Manage this job through its fix proposal.")
     return job
 
 
@@ -1215,6 +1220,8 @@ async def _process_job_queue_inner() -> bool:
     if not await _queue_may_start_a_job():
         return False
     for queued in await db.get_queued_jobs():
+        if queued.get("fix_proposal_id") is not None and await db.fix_capacity_full(_MAX_CONCURRENT_JOBS):
+            continue
         waits, ended = await _dependencies_of(queued)
         if ended:
             listed = ", ".join(f"#{dep} ({status})" for dep, status in sorted(ended.items()))
@@ -1240,7 +1247,7 @@ async def _prepare_and_start(next_job: dict) -> bool:
             await _fail_queued_job(
                 job_id,
                 f"The job could not be started ({type(exc).__name__}). The server log has the details.",
-                only_from=_ACTIVE_JOB_STATUSES,
+                only_from=("queued",) if next_job.get("fix_proposal_id") is not None else _ACTIVE_JOB_STATUSES,
             )
         except Exception:
             LOGGER.exception("Queue: job %d could not be marked failed either; waiting for the next kick", job_id)
@@ -1268,7 +1275,7 @@ async def _mark_job_started(job_id: int) -> bool:
 
     False when the job was no longer queued (a cancel, or a concurrent kick):
     someone else owns it now, so no second runner is launched."""
-    if not await db.start_job(job_id):
+    if not await db.start_job(job_id, max_jobs=_MAX_CONCURRENT_JOBS):
         LOGGER.warning("Queue: job %d was no longer queued at start; skipping launch", job_id)
         await _release_unstarted_job_stream(job_id)
         return False
@@ -1296,6 +1303,14 @@ async def _start_queued_job(next_job: dict) -> bool:
         return True
     if not await _launcher_may_run(playbook, next_job.get("launched_by")):
         await _fail_queued_job(job_id, f"{_ANSIBLE_ADMIN_ONLY}; the job's launcher is not an admin")
+        return True
+    linked = next_job.get("fix_proposal_id") is not None
+    if linked and (
+        playbook.get("type") != "python" or not next_job.get("credential_id")
+        or not next_job.get("launched_by") or not next_job.get("host_ids")
+        or next_job.get("template_id") or next_job.get("dynamic_group_id") or next_job.get("ad_hoc_ips")
+    ):
+        await _fail_queued_job(job_id, "The approved fix no longer has its original launch settings.")
         return True
 
     hosts = await _resolve_job_hosts(next_job)
@@ -1511,10 +1526,21 @@ async def _start_queued_job(next_job: dict) -> bool:
         if not pb_class:
             await _fail_queued_job(job_id, f"No runner for '{playbook['filename']}'")
             return True
-        if not await _mark_job_started(job_id):
+        run = _run_job
+        if linked:
+            from netcontrol import fix_execution
+
+            guard = await fix_execution.start(next_job, pb_class, hosts, credentials, job_parameters)
+            if not guard:
+                await _release_unstarted_job_stream(job_id)
+                current = await db.get_job(job_id)
+                return not current or current["status"] != "queued"
+            await _broadcast_to_job_sockets(job_id, {"type": "job_status", "job_id": job_id, "status": "running"})
+            run = guard.run
+        elif not await _mark_job_started(job_id):
             return False
         task = asyncio.create_task(
-            _run_job(
+            run(
                 job_id,
                 pb_class,
                 hosts,

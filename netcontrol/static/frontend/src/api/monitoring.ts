@@ -8,6 +8,7 @@
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest, errorMessage, getCsrfToken, queryString } from './client';
+import type { FixProposal, FixStatus } from './fixProposals';
 import type { TopologyAlertCounts } from './topology';
 import type { PollRowPoller } from './remotePollers';
 import { readStreamChunks, sseEventData } from './stream';
@@ -374,6 +375,8 @@ export interface AlertRuleSummary {
 /** GET /api/monitoring/alerts/{id}: one alert, its host and the rule that raised it. */
 export interface MonitoringAlertDetail {
   alert: MonitoringAlert;
+  fix_proposal?: FixProposal;
+  fix_outcome?: FixStatus;
   /** Null when the host row is gone. */
   host: AlertHostContext | null;
   /** Null with no rule, or one the caller cannot read. */
@@ -1265,6 +1268,8 @@ export function useMonitoringAlert(alertId: number | null) {
     queryKey: monitoringAlertKey(alertId),
     queryFn: ({ signal }) => apiRequest(`/monitoring/alerts/${alertId}`, { signal }),
     enabled: alertId != null,
+    refetchInterval: ({ state: { data } }) =>
+      data?.alert.state === 'open' || (data?.fix_outcome && !data.fix_outcome.ended_at) ? 15_000 : false,
   });
 }
 
@@ -1363,9 +1368,10 @@ export function useMonitoringRouteSnapshots(hostId: number | null, limit = 10) {
   });
 }
 
-export function useAlertRules() {
+export function useAlertRules(enabled = true) {
   return useQuery<AlertRule[]>({
     queryKey: ['alert-rules'],
+    enabled,
     queryFn: ({ signal }) => apiRequest('/monitoring/rules', { signal }),
   });
 }

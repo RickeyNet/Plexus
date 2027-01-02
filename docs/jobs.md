@@ -12,7 +12,7 @@ them and run them from the UI.
 
 ## Where it is
 
-Open **Change > Delegator**. The page has eight tabs. The UI uses its own
+Open **Change > Delegator**. The UI uses its own
 names for the core objects:
 
 | Tab | What it holds | Core concept | Feature you need |
@@ -20,9 +20,11 @@ names for the core objects:
 | **Assignments** | Jobs: launch, watch and history | Job | `jobs` |
 | **Saved Jobs** | Jobs kept under a name, to launch again ([Saved jobs](#saved-jobs)) | Job | `jobs` |
 | **Schedules** | Saved jobs that run once or on a calendar ([Schedules](#schedules)) | Job | `jobs` |
-| **Approvals** | Jobs waiting for your approval | Job | `jobs.approve` |
+| **Workflows** | Saved jobs run in sequence ([Workflows](#workflows)) | Job | `jobs` |
+| **Approvals** | Jobs and proposed fixes waiting for your approval | Job | `jobs.approve`, also `jobs` for fixes |
 | **Show Commands** | Read-only show commands run on devices ([Show commands](command-runner.md)) | - | `jobs` |
 | **Diagnosis** | Runbooks of read-only checks that look for the cause of a problem ([Diagnosis runbooks](diagnosis-runbooks.md)) | - | `jobs` |
+| **Fixes** | Rules that propose a change and the outcomes of past proposals ([Proposed fixes](#proposed-fixes)) | Job | `jobs` |
 | **Tasks** | Python and Ansible automation scripts | Playbook | `playbooks` |
 | **Instructions** | Blocks of CLI commands a task pushes | Template | `templates` |
 
@@ -160,6 +162,179 @@ Admins and API token callers are always allowed. The launch dialog greys out
 **Run and commit** for a user who may not commit. **Retry** of a live job
 and **Run Live** count as a commit. The check is made by the server when the
 job is launched; a refused launch answers `403`.
+
+### Proposed fixes
+
+Fixes start off. After upgrading every queue server, an admin can choose
+**Enable fixes** in **Delegator > Approvals**. Approval and execution
+require a matching recovery check. Each server must already
+trust the device's SSH key for its management address on port 22 in the
+server account's `~/.ssh/known_hosts`. A missing or changed key stops a fix.
+
+#### Set up a fix
+
+1. Sign in as the person who will request the change. You need **Jobs**
+   with **Modify** (`jobs.write`), write access to the inventory group
+   and permission to run and commit the task. For alert triggers you
+   also need **Monitoring**. Use a named account, not an API token.
+2. In [Saved Jobs](#saved-jobs), save **Enable NetFlow Export** in
+   **Commit** mode. This is the reviewed fix task for Cisco IOS and IOS XE.
+   Remember your own personal credential and make sure a separate reviewer
+   can read the saved job. Under **Ask at launch** select **Targets** and
+   **Expected inventory device ID**. Alternatively, fix the target to a
+   single inventory host. No ad hoc addresses or instruction sets are allowed.
+3. Keep priority and all other inputs fixed. Set an IPv4 collector (for
+   example `192.0.2.8`), its port and one to 64 full interface names such
+   as `GigabitEthernet1/0/7`. Use `GigabitEthernet` or `TenGigabitEthernet`,
+   sampling rate 1, strict matching and no session log. **The saved list
+   controls which interfaces change**, even if only one raised the alert.
+4. Open **Delegator > Fixes > New fix**. Name it, choose the saved job
+   version, inventory group and device types. Without **Inventory** access,
+   enter the group ID. For an alert choose an inbound rate, outbound rate
+   or utilization threshold, optionally one enabled alert rule and a minimum
+   severity. Interface alerts require full monitoring. For a
+   [diagnosis finding](diagnosis-runbooks.md#proposed-fixes) select the
+   runbook version and a conclusive finding reachable on every chosen type.
+5. To restrict reviewers, enter access group IDs separated by commas.
+   Blank allows any otherwise eligible reviewer. Optionally require an
+   active change window. **Preview fix** checks a sample target offline
+   and masks fixed inputs. Changing a choice requires another preview.
+   Choose **Save disabled**, review the rule and then **Enable** it.
+   The installation switch must also be on. Earlier alerts are not replayed.
+
+Only the requester can edit, enable or delete the rule. An admin can also
+disable it. **Blocked** means the switch is still on, but a dependency
+prevents new proposals. For example, if someone turns off the linked
+alert rule, turning it back on can resume proposals. Choose **Disable**
+while blocked to keep the fix off after the problem clears.
+Editing disables the rule and invalidates waiting proposals.
+If the job or runbook changes, select its new version and review the rule
+again. If another person changed a record first, reopen it to see their
+change before deciding what to do.
+
+#### Review and decide
+
+Open the alert or the finished diagnosis to see the job version, device,
+resolved inputs, requester, recovery check and expiry. You need **Jobs** and
+access to the saved job and device, plus **Monitoring** for a linked alert.
+The proposal alone does not queue a job or contact the device.
+
+Reviewers see a single notice linking to **Delegator > Approvals**. The list
+(`GET /api/fix-rules/proposals/pending`) requires `jobs.approve`, write
+access to the device and membership in a reviewer group if the rule names
+one. The requester and anyone who started a linked diagnosis cannot review
+their own proposal.
+
+On the **alert page**, the finished diagnosis or **Approvals**, review
+the same proposal. Expand **Dry run** when available to see the commands
+the device driver builds from these inputs. This offline preview does
+not check device state, test connectivity or guarantee that the commands
+will succeed. Check the collector and every interface before confirming.
+If you can read the proposal but cannot decide it, the buttons are absent.
+
+**Approve fix** queues the exact live job once, using the requester's
+remembered personal credential. **Deny fix** ends the proposal. The job
+shows the approver and links to the alert when you can read it. The
+requester or an admin can open the job and choose **Cancel fix**. Retry
+and editing are unavailable. A new change needs a new proposal.
+
+The queue checks the match, device, job, inputs, both people's rights and
+maintenance window again. A blocking window leaves the proposal pending.
+Confirm a warning explicitly. A new warning or block in the queue cancels
+the job. A rule may require an active window even if no window blocks changes.
+For a standalone diagnosis, the latest finding must still apply and a
+read-only device check must confirm the fault. An unreadable check stops the job.
+
+#### Limits and safety
+
+Acknowledging, clearing or resolving the alert withdraws the suggestion.
+Repeated readings do not create another proposal or extend its 15-minute
+deadline. A new occurrence after a clear can qualify again. The rule uses
+the new reading's severity, even if the previous occurrence escalated.
+Silenced devices and conflicting matches produce no proposal. A silence
+detected while a fix waits in the queue cancels it permanently. Plexus allows one pending fix
+per device and at most three new proposals per device and 60 overall in a
+rolling hour. Excess matches are skipped.
+
+Up to four fixes can run at once, subject to the normal job queue limit.
+The 15-minute deadline includes queue time. A start counts even if the job
+fails: one per device every 30 minutes and 20 overall in a rolling hour.
+Job success alone does not prove recovery. Plexus polls the device again
+after the job runs, even if a later step failed or the job only partly
+succeeded. A stopped or interrupted job needs inspection. Plexus retries
+only the reads, up to three attempts in five minutes. On Cisco IOS and
+IOS XE, the NetFlow check looks for an increase in exports to the saved
+collector and port between two readings after the job.
+
+Open **Delegator > Fixes > Fix history** for decisions, including denials
+that created no job. The list shows the device, original saved job version,
+who decided and when, and the outcome. **Older** and **Newer** move through
+the records you can still read. Losing access to a device, saved job or
+linked source hides its history. The job and its linked alert also show
+recovery results:
+
+- **Recovery verified** means the device check succeeded and a fresh poll
+  shows that the original alert condition is gone. For a count of down
+  interfaces or tunnels, every affected port or peer must be seen up.
+  For a compound rule, every part must read healthy. Acknowledging,
+  closing or silencing an alert does not prove recovery. Only the alert's
+  own rule can resolve it automatically.
+- **The fix did not work** means the condition was still present on the
+  last check. Plexus does not propose another fix until the condition
+  clears, even if an acknowledgement expires.
+  Three consecutive confirmed failures of the same fix rule revision
+  switch it off. Clearing alerts or removing old job history does not
+  reset the count. A verified recovery, an inconclusive result or a new
+  rule revision starts the count over. Review the rule and saved job
+  before enabling it again.
+- **Could not confirm recovery** means evidence was missing, unreadable
+  or contradictory. Examples include a changed threshold or bandwidth
+  setting, a missing or flapping port, a partial processor list or a
+  tunnel whose two endpoints cannot be identified. A route count needs
+  a total from the device's route summary. Older pollers without a poll
+  start time cannot confirm recovery. Inspect the device.
+
+The requester and approver see an in-app notice for failures, uncertain
+results and automatic shutoffs. The notice lists up to 20 recent results
+from the last 24 hours, subject to current access.
+
+**Stop all fixes** cancels pending and queued changes. Running fixes stop
+before their next write. Inspect the device for partial changes: a command
+already sent cannot be recalled. Enabling fixes again never replays old
+events. If the runner stops responding, its slot stays reserved. An admin
+must confirm the runner has stopped and inspect the device before choosing
+**Confirm inspection** on the job or under **Delegator > Approvals**.
+The latter lists the original device address and serial number, if recorded,
+even if the device or saved job has been deleted. Confirmation records the
+inspection and frees the slot. It never restarts the job.
+
+API (signed-in session and CSRF protection for changes):
+
+```text
+GET /api/fix-rules
+POST /api/fix-rules/preview
+POST /api/fix-rules
+GET /api/fix-rules/{id}
+PUT /api/fix-rules/{id}
+PATCH /api/fix-rules/{id}
+DELETE /api/fix-rules/{id}?revision={revision}
+GET /api/fix-rules/proposals/pending
+GET /api/fix-rules/proposals/history?offset=0
+GET /api/fix-rules/proposals/{id}
+GET /api/fix-rules/notices
+POST /api/fix-rules/proposals/{id}/decision
+GET /api/fix-rules/control
+PUT /api/fix-rules/control
+```
+
+On the rule list and detail, `stored_enabled` is the saved switch.
+`enabled` is false if the switch is off or `problem` reports a blocked dependency.
+
+Send `revision` and `decision` (`approve`, `deny`, `cancel` or `inspected`).
+For a warning, pass the displayed `gate.ack` as `warning_ack`. Optional
+comments are masked. The admin control lists interrupted reservations and
+accepts `{"enabled": false}` to stop. Enabling returns 409 while
+`recovery_available` is false.
 
 ### Approvals
 

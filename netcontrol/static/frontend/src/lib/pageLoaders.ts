@@ -56,6 +56,7 @@ const ROUTE_TO_PAGE: Record<string, PageKey> = {
   '/assignments': 'jobs',
   '/tasks': 'jobs',
   '/diagnosis': 'jobs',
+  '/fixes': 'jobs',
   '/saved-jobs': 'jobs',
   '/job-schedules': 'jobs',
   '/job-workflows': 'jobs',

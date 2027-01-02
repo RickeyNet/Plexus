@@ -36,19 +36,23 @@ import re
 import threading
 from collections.abc import AsyncGenerator, Buffer, Callable
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from routes.runner import BasePlaybook, LogEvent
+
+# Copied into each host task and heartbeat iterator, never set by job inputs.
+fix_runner: ContextVar[Any] = ContextVar("fix_runner", default=None)
 
 # Netmiko is optional: when it isn't installed (typical in dev),
 # playbooks fall back to simulation mode.  We import it once here so
 # every playbook can read the same flag instead of repeating the try/except.
 try:
-    from netmiko import ConnectHandler  # type: ignore
-    from netmiko.exceptions import (  # type: ignore
+    from netmiko import ConnectHandler
+    from netmiko.exceptions import (
         NetmikoAuthenticationException,
         NetmikoTimeoutException,
-        ReadTimeout as NetmikoReadTimeout,  # type: ignore
+        ReadTimeout as NetmikoReadTimeout,
     )
 
     NETMIKO_AVAILABLE = True
@@ -157,6 +161,7 @@ async def connect_device(
     *,
     record: io.BufferedIOBase | None = None,
     relaxed: bool = False,
+    trusted_keys: list[str] | None = None,
 ) -> AsyncGenerator[tuple[Any | None, list[LogEvent]]]:
     """Async context manager that opens a Netmiko connection.
 
@@ -181,8 +186,13 @@ async def connect_device(
     On exit it always disconnects cleanly if a connection was opened.
     """
     events: list[LogEvent] = []
-    conn = None
+    conn: Any = None
     device = build_device_dict(ip, device_type, credentials)
+    guard = fix_runner.get()
+    if guard:
+        trusted_keys = guard.host_keys
+    if trusted_keys is not None:
+        device.update(ssh_strict=True, system_host_keys=True, port=22)
     if record is not None:
         device["session_log"] = record
     if relaxed:
@@ -201,6 +211,12 @@ async def connect_device(
 
     if conn is not None:
         try:
+            if trusted_keys is not None:
+                from netcontrol.fix_operations import digest
+
+                key = conn.remote_conn.get_transport().get_remote_server_key()
+                if digest(key.get_base64()) not in trusted_keys:
+                    raise RuntimeError("The SSH identity changed.")
             # Many show/config commands require enable mode; promote if needed.
             if not await asyncio.to_thread(conn.check_enable_mode):
                 await asyncio.to_thread(conn.enable)
@@ -362,11 +378,28 @@ class DeviceSession:
 
     async def configure(self, commands: list[str]) -> str:
         """Send configuration lines; the device's output."""
+        guard = fix_runner.get()
+        if guard:
+            output = []
+            for index, command in enumerate(commands):
+                await guard.before_write()
+                self.changed, self.saved = True, False
+                output.append(str(await asyncio.to_thread(
+                    self.conn.send_config_set, [command], enter_config_mode=index == 0,
+                    exit_config_mode=index == len(commands) - 1, read_timeout=COMMAND_READ_TIMEOUT,
+                )))
+            return "\n".join(output)
         self.changed, self.saved = True, False
         return str(await asyncio.to_thread(self.conn.send_config_set, commands, read_timeout=COMMAND_READ_TIMEOUT))
 
     async def save(self) -> None:
         """Write the running configuration to startup."""
+        guard = fix_runner.get()
+        if guard:
+            await guard.before_write()
+            await asyncio.to_thread(_save_config, self.conn, verify_echo=True)
+            self.saved = True
+            return
         mark = self.record.written
         try:
             await asyncio.to_thread(_save_config, self.conn, verify_echo=True)

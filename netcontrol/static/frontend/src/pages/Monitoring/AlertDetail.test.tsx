@@ -79,6 +79,11 @@ vi.mock('@/api/diagnosis', () => ({
   useDiagnosisRuns: () => ({ data: [], isError: false }),
   useAlertDiagnosisRuns: () => ({ data: [] }),
 }));
+const fixes = vi.hoisted(() => ({ pending: [] as unknown[] }));
+vi.mock('@/api/fixProposals', () => ({
+  useFixInbox: () => ({ data: fixes.pending }),
+  useFixDecision: () => ({ isPending: false }),
+}));
 vi.mock('@/api/inventory', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/inventory')>()),
   useInventoryGroupsFull: () => ({ data: undefined, isLoading: false }),
@@ -196,6 +201,7 @@ function render(url = alertDetailLink(42)) {
 beforeEach(() => {
   state.asked = [];
   state.result = ok(DETAIL);
+  fixes.pending = [];
   state.metrics = [];
   state.samples = [];
   state.baseline = [];
@@ -213,6 +219,44 @@ beforeEach(() => {
 });
 
 describe('AlertDetail', () => {
+  it('shows a continuing fault and the disabled rule without offering another fix', () => {
+    state.result = ok({
+      ...DETAIL,
+      fix_outcome: {
+        id: 9, revision: 2, alert_id: 42, job_id: 23, rule_id: 8, state: 'still_failing',
+        decided_by: 'lab-reviewer', decided_at: '2027-01-01 00:01:00',
+        interrupted: false, stop_requested: 0, rule_disabled: 1, ended_at: '2027-01-01 00:05:00',
+        check_poll_id: 31, check_attempts: 3,
+      },
+    });
+    const html = render();
+    expect(html).toContain('The fix did not work');
+    expect(html).toContain('Approved by lab-reviewer');
+    expect(html).toContain('Fix rule #8 was switched off');
+    expect(html).toContain('Poll #31');
+    expect(html).not.toContain('Proposed fix');
+  });
+
+  it('shows the proposed job and exact inputs without offering to run it', () => {
+    state.result = ok({
+      ...DETAIL,
+      fix_proposal: {
+        id: 9, revision: 2, gate: {}, host_id: 7, hostname: 'lab-edge', if_name: 'GigabitEthernet1/0/7',
+        alert_id: 42, run_id: null, metric: 'interface_critical_down', finding_code: null,
+        observed_at: '2027-01-01 00:00:00', expires_at: '2027-01-01 00:15:00',
+        rule_name: 'Restore port', requester: 'lab-operator', saved_job_id: 3,
+        job_name: 'Restore lab profile', job_version: 2, inputs: { device_id: 7, interface_index: 17, profile: 'lab' },
+        verification: { check: 'port_profile', success: 'matches_and_up' }, require_change_window: true,
+      },
+    });
+    const html = render();
+    expect(html).toContain('Proposed fix #9: Restore lab profile (version 2)');
+    expect(html).toContain('lab-edge (#7)');
+    expect(html).toContain('interface_index=17; profile=lab');
+    expect(html).toContain('Nothing has been queued.');
+    expect(html).not.toContain('Approve fix');
+  });
+
   const STOP = '>Stop monitoring</button>';
   const collected = () => ok({ ...DETAIL, host: null, alert: { ...DETAIL.alert, host_id: null } });
 
@@ -449,6 +493,32 @@ describe('AlertDetail', () => {
     auth.current = READ_ONLY;
     expect(render()).not.toContain('aria-label="Show commands"');
     expect(commands.asked).toEqual([]);
+  });
+
+  it('only offers decisions for this exact alert proposal in the signed-in reviewer’s inbox', () => {
+    const proposal = {
+      id: 12, revision: 3, gate: {}, host_id: 7, hostname: 'lab-edge', if_name: null, alert_id: 42,
+      run_id: null, metric: 'if_in_rate_bps', finding_code: null, observed_at: '2026-01-02 03:04:00',
+      expires_at: '2026-01-02 03:19:00', rule_name: 'Lab traffic', requester: 'operator',
+      saved_job_id: 9, job_name: 'Enable export', job_version: 4, inputs: { device_id: 7 },
+      verification: { check: 'netflow_export', success: 'exporting' }, require_change_window: false,
+      dry_run: ['ip flow-export destination 192.0.2.2 2055'],
+    };
+    state.result = ok({ ...DETAIL, fix_proposal: proposal });
+    auth.current = { feature_access: ['monitoring', 'jobs', 'jobs.approve'] };
+    fixes.pending = [{ ...proposal, revision: 2 }];
+    expect(render()).not.toContain('Approve fix');
+    fixes.pending = [proposal];
+    const review = render();
+    expect(review).toContain('Approve fix');
+    expect(review).toContain('Deny fix');
+    expect(review).toContain(proposal.dry_run[0]);
+    auth.current = { feature_access: ['monitoring', 'jobs'] };
+    expect(render()).toContain('Enable export');
+    expect(render()).not.toContain('Deny fix');
+    expect(render()).not.toContain('Approve fix');
+    auth.current = READ_ONLY;
+    expect(render()).not.toContain('Enable export');
   });
 
   it('offers diagnosis of the device by the jobs feature', () => {

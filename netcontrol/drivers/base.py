@@ -284,6 +284,10 @@ class Driver:
         """Return a ``show`` command that confirms the exporter is up."""
         raise DriverCapabilityError(f"{type(self).__name__} does not implement netflow_verify_command()")
 
+    def netflow_statistics_command(self) -> str:
+        """Read exporter counters on platforms with a separate statistics view."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement netflow_statistics_command()")
+
     def capture_running_config_command(self) -> str:
         """Return the show command that dumps the device's running config.
 

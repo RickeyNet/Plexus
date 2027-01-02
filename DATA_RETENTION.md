@@ -14,6 +14,7 @@ or the corresponding API endpoint without a restart.
 |----------------------------------|-------------------|---------------------------------------------------------------|
 | Job history (completed jobs)     | 30 days           | `Settings > Authentication Provider > Job History Retention`  |
 | Job schedule history (`job_schedule_runs`) | 30 days | The job history setting above, counted from when the start was decided; pruned with the jobs. The run whose job has not ended is kept |
+| Fix matches and proposals (`fix_events`, `fix_proposals`) | 30 days | Job history retention. Pending proposals and matches still linked to the same open alert occurrence are kept. |
 | Command runs and their output (`command_runs`, `command_run_hosts`, `command_run_outputs`) | 30 days | The job history setting above, counted from the start of the run; pruned with the jobs. Output is stored as the device printed it and masked on reading. A run made for an alert (`alert_id`) is deleted with the alert instead |
 | State captures (`state_captures`, `state_capture_hosts`) | 30 days | The job history setting above, for those taken on demand. Those of a deployment are kept as long as the deployment and deleted with it |
 | **Raw flow records**             | **48 hours**      | `Settings > NetFlow > Retention (hours)` / `retention_hours`  |

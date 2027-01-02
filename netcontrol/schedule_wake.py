@@ -48,6 +48,7 @@ class ScheduleWake:
 # Here, and not in that module, because the job queue wakes it when a job
 # ends and the engine imports the job queue.
 WORKFLOW_ENGINE_WAKE = ScheduleWake()
+FIX_MATCH_WAKE = ScheduleWake()
 
 
 def claim_gap(interval_seconds: float, margin_seconds: float = 60.0) -> int:

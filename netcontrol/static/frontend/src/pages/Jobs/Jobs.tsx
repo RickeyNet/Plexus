@@ -7,10 +7,11 @@ import { PageHelp } from '@/components/PageHelp';
 import { PageLoader } from '@/components/PageLoader';
 import { TabBar } from '@/components/TabBar';
 import { lazyNamed } from '@/lib/lazyNamed';
-import { resolveTab, visibleTabs } from '@/lib/tabGating';
+import { canUseFeature, resolveTab, visibleTabs } from '@/lib/tabGating';
 
 import { tabFromRoutePath } from './helpers';
 import { JobsTab } from './JobsTab';
+import { FixControl, FixReviewList } from './ProposedFix';
 import { SCHEDULE_PATH, scheduleIdFromPath } from './schedules';
 import { workflowRunIdFromPath } from './workflows';
 
@@ -22,11 +23,12 @@ const SavedJobsTab = lazyNamed(() => import('./SavedJobsTab'), 'SavedJobsTab');
 const SchedulesTab = lazyNamed(() => import('./SchedulesTab'), 'SchedulesTab');
 const WorkflowsTab = lazyNamed(() => import('./WorkflowsTab'), 'WorkflowsTab');
 const RunbooksTab = lazyNamed(() => import('./RunbooksTab'), 'RunbooksTab');
+const FixesTab = lazyNamed(() => import('./FixesTab'), 'FixesTab');
 const PlaybooksTab = lazyNamed(() => import('./PlaybooksTab'), 'PlaybooksTab');
 const TemplatesTab = lazyNamed(() => import('./TemplatesTab'), 'TemplatesTab');
 
 // Device credentials and secret variables live in Settings > Authentication.
-type Tab = 'assignments' | 'saved' | 'schedules' | 'workflows' | 'approvals' | 'commands' | 'diagnosis' | 'tasks' | 'instructions';
+type Tab = 'assignments' | 'saved' | 'schedules' | 'workflows' | 'approvals' | 'commands' | 'diagnosis' | 'fixes' | 'tasks' | 'instructions';
 
 // Each tab gates on the backend feature its API requires, so a user granted
 // only some Delegator features never lands on a tab whose data they can't load.
@@ -39,6 +41,7 @@ const TABS: { key: Tab; label: string; path: string; feature: string }[] = [
   { key: 'approvals', label: 'Approvals', path: '/approvals', feature: 'jobs.approve' },
   { key: 'commands', label: 'Show Commands', path: '/show-commands', feature: 'jobs' },
   { key: 'diagnosis', label: 'Diagnosis', path: '/diagnosis', feature: 'jobs' },
+  { key: 'fixes', label: 'Fixes', path: '/fixes', feature: 'jobs' },
   { key: 'tasks', label: 'Tasks', path: '/tasks', feature: 'playbooks' },
   { key: 'instructions', label: 'Instructions', path: '/instructions', feature: 'templates' },
 ];
@@ -67,7 +70,8 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
   },
   approvals: {
     title: 'Approve Held Jobs',
-    text: 'Jobs launched from a task that requires approval wait here until someone other than the requester approves or denies them. Approved jobs join the queue and run as usual; denied jobs never run.',
+    text: 'Approve or deny a proposed fix for one device. Approval queues the saved job once, as the requester. Plexus checks the device, inputs and maintenance window before it starts and checks recovery after the job.',
+    guide: 'Running-Jobs#proposed-fixes',
   },
   commands: {
     title: 'Run Show Commands',
@@ -78,6 +82,11 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
     title: 'Diagnosis Runbooks',
     text: 'A runbook is a list of read-only steps that checks a device and ends in one plain finding. Each step reads one thing, and its result says which step comes next or which finding ends the run.',
     guide: 'Diagnosis-Runbooks',
+  },
+  fixes: {
+    title: 'Propose a Fix for One Device',
+    text: 'Match a new alert or diagnosis finding to a saved job. A different person must approve the live change. History shows the decision and whether recovery was verified.',
+    guide: 'Running-Jobs#proposed-fixes',
   },
   tasks: {
     title: 'Reusable Automation Tasks',
@@ -165,9 +174,12 @@ export function Jobs() {
         {tab === 'saved' && <SavedJobsTab />}
         {tab === 'schedules' && <SchedulesTab />}
         {tab === 'workflows' && <WorkflowsTab />}
+        {tab === 'approvals' && auth?.role === 'admin' && <FixControl />}
+        {tab === 'approvals' && canUseFeature('jobs', auth) && <FixReviewList />}
         {tab === 'approvals' && <ApprovalsTab />}
         {tab === 'commands' && <CommandsTab />}
         {tab === 'diagnosis' && <RunbooksTab />}
+        {tab === 'fixes' && <FixesTab />}
         {tab === 'tasks' && <PlaybooksTab />}
         {tab === 'instructions' && <TemplatesTab />}
       </Suspense>
