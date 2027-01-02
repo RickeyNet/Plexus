@@ -15,6 +15,7 @@ from netcontrol.custom_fields import CustomFieldError
 from netcontrol.integrations.aws.sample import build_sample as aws_sample
 from netcontrol.integrations.azure.sample import build_sample as azure_sample
 from netcontrol.integrations.gcp.sample import build_sample as gcp_sample
+from netcontrol.integrations.virtualization_health import build_health
 from netcontrol.routes import state
 from netcontrol.routes.virtualization import sync_cloud_virtual_machines
 
@@ -74,6 +75,33 @@ def _sql(statement: str, params: tuple = ()) -> int:
 
 
 # ── Rules ────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "provider, entity_type, kind, tab",
+    [
+        ("vsphere", "device", "host", "hosts"),
+        ("hyperv", "device", "host", "hosts"),
+        ("vsphere", "service", "datastore", "datastores"),
+    ],
+)
+def test_build_health_omits_missing_entities_but_keeps_reported_unknowns(provider, entity_type, kind, tab):
+    row = {"provider": provider, "org_ref": 1, "entity_type": entity_type, "meta": {"kind": kind}, "state": "unknown"}
+    health = build_health(
+        [
+            {**row, "entity_id": "gone", "missing": True},
+            {**row, "entity_id": "present", "missing": False},
+            {**row, "entity_id": "legacy"},
+        ],
+        values={},
+        alerts=[],
+        clusters=[],
+        machines=[],
+        cluster_members={},
+        hyperv_clusters={},
+        hyperv_machines={},
+    )
+    assert [item["name"] for item in health[tab]] == ["legacy", "present"]
 
 
 def test_value_rules():

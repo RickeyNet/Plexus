@@ -14,6 +14,7 @@ Tables (migration 0132):
     never reopens it. ``alert_state`` is the severity an alert was raised
     at (``""`` when none): a row alerts once while it stays open, again
     only if it gets worse, and its alert is cleared when the row resolves.
+    An APIC ``pending`` row is a private transition watermark, not an alert.
   - ``vendor_alert_feeds``: per source and feed, the vendor's cursor, the
     poll lease (one app worker polls a source at a time), the back-off and
     the status of the last poll.
@@ -27,6 +28,8 @@ import json
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+from netcontrol.integrations.traffic import store_time
 
 import routes.database as _dbcore
 from routes.database import rows_to_list
@@ -94,6 +97,17 @@ _SEARCH_COLUMNS = (
     "event_sub_type",
 )
 
+# The same evidence qualifies a fault for display as confirmed and for
+# outage deduplication. A stale scan, failed read or held transition cannot.
+_CONFIRMED_ACI_FAULT = """
+    EXISTS (
+        SELECT 1 FROM vendor_alert_feeds f
+        WHERE f.provider = vendor_alerts.provider AND f.org_ref = vendor_alerts.org_ref
+          AND f.feed = 'faults' AND f.feed_status IN ('ok', 'partial') AND f.feed_cursor <> ''
+          AND f.feed_cursor = (vendor_alerts.detail_json::json ->> 'scan')
+          AND (vendor_alerts.detail_json::json ->> 'observation') = 'open'
+    )"""
+
 
 def _now() -> str:
     return datetime.now(UTC).strftime(_FMT)
@@ -156,6 +170,15 @@ def _row(row: dict) -> dict:
         item["detail"] = json.loads(item.pop("detail_json", None) or "{}")
     except TypeError, ValueError:
         item["detail"] = {}
+    confirmed = item.pop("aci_confirmed", None)
+    if confirmed is not None:
+        item["detail"]["confirmed"] = confirmed
+        try:
+            created = datetime.strptime(item["started_at"], _FMT).replace(tzinfo=UTC)
+        except ValueError:
+            pass
+        else:
+            item["detail"]["age_seconds"] = max(0, int((datetime.now(UTC) - created).total_seconds()))
     item["auto_expire"] = bool(item.get("auto_expire"))
     return item
 
@@ -176,8 +199,7 @@ def _list_where(
     if provider:
         clauses.append("provider = ?")
         params.append(provider)
-    if not include_resolved:
-        clauses.append("status = 'open'")
+    clauses.append("status IN ('open', 'resolved')" if include_resolved else "status = 'open'")
     if org_ref is not None:
         clauses.append("org_ref = ?")
         params.append(int(org_ref))
@@ -221,7 +243,9 @@ async def list_vendor_alerts(
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            f"""SELECT * FROM vendor_alerts {where}
+            f"""SELECT *, CASE WHEN provider = 'cisco_aci' AND status = 'open'
+                              THEN {_CONFIRMED_ACI_FAULT} END AS aci_confirmed
+                FROM vendor_alerts {where}
                 ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END,
                          CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END,
                          last_seen DESC, alert_key
@@ -238,7 +262,8 @@ async def get_vendor_alert(provider: str, alert_key: str) -> dict | None:
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT * FROM vendor_alerts WHERE provider = ? AND alert_key = ?", (str(provider), str(alert_key))
+            "SELECT * FROM vendor_alerts WHERE provider = ? AND alert_key = ? AND status <> 'pending'",
+            (str(provider), str(alert_key)),
         )
         rows = rows_to_list(await cursor.fetchall())
         return _row(rows[0]) if rows else None
@@ -309,12 +334,92 @@ async def list_vendor_alert_sources(
         await db.close()
 
 
+async def _apply_fault_batch(db, events: list[dict], stored: dict[str, dict], now: str) -> dict[str, Any]:
+    """APIC reports current revisions, not a stream of repeated occurrences.
+
+    Keep its full UTC transition clock, including through a hold or a clear.
+    Only the delivery watermark (alert_state) retains the worst severity.
+    """
+    writes = []
+    alerts = []
+    counts = {"new": 0, "updated": 0, "reopened": 0, "resolved": 0}
+    for event in events:
+        key = event["key"]
+        row = stored.get(key)
+        old = _row(row) if row else {}
+        old_detail = old.get("detail", {})
+        detail = event["detail"]
+        previous = old_detail.get("lastTransition", "")
+        revision = detail["lastTransition"]
+        if revision < previous:
+            continue
+        state = event["state"]
+        if revision == previous and (
+            state != old_detail["observation"] or detail["severity"] != old_detail["severity"]
+        ):
+            # An equal-clock contradiction cannot clear, reopen or escalate.
+            continue
+        held = state in ("pending", "uncertain")
+        # Even when there is no incident yet, retain the transition clock
+        # across scans and restarts. A delayed 'raised' must not page.
+        status = old.get("status", "pending") if held else state
+        incident = old.get("status") in ("open", "resolved")
+        reopening = status == "open" and old.get("status") == "resolved"
+        reopened_at = old_detail.get("reopened_at")
+        if not incident:
+            counts["new"] += int(not held)
+        elif reopening:
+            counts["reopened"] += 1
+            # APIC can reuse the fault's original creation time. Only a raise
+            # after a clear starts a new outage, not a replay or severity change.
+            reopened_at = store_time(datetime.fromisoformat(revision))
+        elif revision > previous:
+            counts["updated"] += 1
+        if reopened_at:
+            event = {**event, "detail": {**detail, "reopened_at": reopened_at}}
+        if status == "resolved" and old.get("status") != "resolved":
+            counts["resolved"] += 1
+        # A hold or clear is evidence about the same incident, not a new
+        # informational fault. Preserve the last raised severity and subject.
+        current = old if incident and state != "open" else event
+        alerted = "" if reopening or status == "resolved" else old.get("alert_state", "")
+        via = "" if reopening else old.get("alert_via", "")
+        writes.append((
+            "cisco_aci", key, *_values(current), status, event["started_at"],
+            old.get("resolved_at", "") if held else event["resolved_at"], now, now, _detail(event), alerted, via,
+        ))
+        severity = current["severity"]
+        if (state == "open" and severity in ALERTING
+                and SEVERITY_RANK[severity] > SEVERITY_RANK.get(alerted, 0)):
+            alerts.append({**event, "alert_key": key, "alert_state": alerted, "status": status})
+    if writes:
+        await db.executemany(
+            f"""INSERT INTO vendor_alerts
+                (provider, alert_key, {", ".join(_FIELDS)}, status, started_at, resolved_at, first_seen,
+                 last_seen, detail_json, alert_state, alert_via)
+                VALUES (?, ?, {", ".join("?" for _ in _FIELDS)}, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (provider, alert_key) DO UPDATE SET
+                  {", ".join(f"{f} = excluded.{f}" for f in _FIELDS)},
+                  first_seen = CASE WHEN vendor_alerts.status = 'pending' THEN excluded.first_seen
+                                    ELSE vendor_alerts.first_seen END,
+                  status = excluded.status, resolved_at = excluded.resolved_at, last_seen = excluded.last_seen,
+                  detail_json = excluded.detail_json, alert_state = excluded.alert_state, alert_via = excluded.alert_via
+            """,  # nosec B608 - fixed columns
+            writes,
+        )
+    await db.commit()
+    # Reconcile all explicit clears after the read, including a previous
+    # process's committed clears whose delivery was interrupted.
+    return {**counts, "alerts": alerts, "clears": []}
+
+
 async def apply_vendor_alert_events(provider: str, events: list[dict], *, now: str | None = None) -> dict[str, Any]:
     """Record normalised alert events of one provider, in the order they
     happened (a feed reports a down and its recovery in sequence).
 
     Each event: ``key``, ``state`` (``open`` / ``resolved``), the fields of
     ``_FIELDS``, ``started_at`` (open) or ``resolved_at`` (resolved),
+    both timestamps for an occurrence already complete on first sight,
     ``auto_expire`` and ``detail``. Returns ``{"new", "updated",
     "reopened", "resolved", "alerts", "clears"}``: ``alerts`` the rows left
     open that need an alert raised (new, reopened or worse than the alert
@@ -335,11 +440,29 @@ async def apply_vendor_alert_events(provider: str, events: list[dict], *, now: s
             (provider, *keys),
         )
         stored = {str(r["alert_key"]): r for r in rows_to_list(await cursor.fetchall())}
+        if provider == "cisco_aci":
+            return await _apply_fault_batch(db, events, stored, now)
         for event in events:
             key = str(event["key"])
             row = stored.get(key)
-            if event.get("state") == "resolved":
-                if row is None or row["status"] != "open":
+            if row and "revision_ms" in event:
+                # A window overlaps its predecessor, and detail reads may
+                # lag the page. Compare vendor clocks, not the poll times
+                # or second-resolution started_at. Never move an open
+                # alarm's text onto another device on a later read.
+                previous = _row(row)["detail"].get("revision_ms", 0)
+                if event["revision_ms"] < previous:
+                    continue
+                if event.get("state") == "resolved":
+                    if event["clear_ms"] <= previous:
+                        continue
+                elif row["status"] == "open" and any(
+                    (event.get(k) or "") != row.get(k) for k in ("entity_type", "entity_id")
+                ):
+                    continue
+            resolved = event.get("state") == "resolved"
+            if resolved and row is not None:
+                if row["status"] != "open":
                     continue
                 resolved_at = str(event.get("resolved_at") or now)
                 if resolved_at < str(row.get("started_at") or ""):
@@ -355,21 +478,31 @@ async def apply_vendor_alert_events(provider: str, events: list[dict], *, now: s
                     clears.append(dict(row))
                 stored[key] = {**row, "status": "resolved", "resolved_at": resolved_at, "alert_state": ""}
                 continue
+            # A catch-up read may return the entire occurrence after it
+            # ended. Store it directly in history without raising or
+            # clearing a notification. A bare recovery is still a no-op.
+            if resolved and (not event.get("started_at") or not event.get("resolved_at")
+                             or event["resolved_at"] < event["started_at"]):
+                continue
             started = str(event.get("started_at") or now)
             detail = _detail(event)
             expire = 1 if event.get("auto_expire") else 0
             if row is None:
+                status = "resolved" if resolved else "open"
+                resolved_at = event["resolved_at"] if resolved else ""
                 await db.execute(
                     f"""INSERT INTO vendor_alerts
                         (provider, alert_key, {columns}, status, auto_expire, started_at, resolved_at, first_seen,
                          last_seen, occurrences, detail_json, alert_state, alert_via)
-                        VALUES (?, ?, {", ".join("?" for _ in _FIELDS)}, 'open', ?, ?, '', ?, ?, 1, ?, '', '')""",  # nosec B608 - fixed columns
-                    (provider, key, *_values(event), expire, started, now, now, detail),
+                        VALUES (?, ?, {", ".join("?" for _ in _FIELDS)}, ?, ?, ?, ?, ?, ?, 1, ?, '', '')""",  # nosec B608 - fixed columns
+                    (provider, key, *_values(event), status, expire, started, resolved_at, now, now, detail),
                 )
                 counts["new"] += 1
-                fresh = {**event, "provider": provider, "alert_key": key, "status": "open", "alert_state": ""}
-                stored[key] = {**fresh, "started_at": started, "resolved_at": ""}
-                if event.get("severity") in ALERTING:
+                fresh = {**event, "provider": provider, "alert_key": key, "status": status, "alert_state": ""}
+                stored[key] = {**fresh, "started_at": started, "resolved_at": resolved_at, "detail_json": detail}
+                if resolved:
+                    counts["resolved"] += 1
+                elif event.get("severity") in ALERTING:
                     alerts[key] = fresh
                 continue
             if row["status"] != "open":
@@ -415,7 +548,8 @@ async def apply_vendor_alert_events(provider: str, events: list[dict], *, now: s
             stored[key] = {**row, "severity": severity}
             alerted = str(row.get("alert_state") or "")
             if severity in ALERTING and SEVERITY_RANK.get(severity, 0) > SEVERITY_RANK.get(alerted, 0):
-                alerts[key] = {**row, "severity": severity, "alert_key": key, "status": "open"}
+                alerts[key] = {**row, "severity": severity, "alert_key": key, "status": "open",
+                               "vendor_suppressed": event.get("vendor_suppressed", False)}
         await db.commit()
     finally:
         await db.close()
@@ -506,12 +640,25 @@ async def vendor_alert_covers_entity(provider: str, org_ref: int, entity_type: s
     if entity_type in LINK_ENTITY_TYPES and site:
         clauses.append("(tracker_scope = 'site_links' AND site = ?)")
         params.append(site)
+    coverage = ""
+    if provider == "cisco_aci":
+        # A later up transition separates outages even if APIC continues to
+        # report the original fault. Only APIC can resolve the incident.
+        coverage = f"""AND {_CONFIRMED_ACI_FAULT}
+            AND NOT EXISTS (
+                SELECT 1 FROM topology_availability_transitions t
+                WHERE t.provider = vendor_alerts.provider AND t.org_ref = vendor_alerts.org_ref
+                  AND t.entity_type = vendor_alerts.entity_type AND t.entity_id = vendor_alerts.entity_id
+                  AND t.new_state = 'up' AND t.transition_at > COALESCE(
+                      vendor_alerts.detail_json::json ->> 'reopened_at', vendor_alerts.started_at
+                  )
+            )"""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             f"""SELECT 1 FROM vendor_alerts
                 WHERE provider = ? AND org_ref = ? AND status = 'open' AND alert_via IN ('monitoring', 'notification')
-                  AND ({" OR ".join(clauses)})
+                  AND ({" OR ".join(clauses)}) {coverage}
                 LIMIT 1""",  # nosec B608 - fixed clauses, placeholders only
             (provider, int(org_ref), *params),
         )
@@ -521,13 +668,15 @@ async def vendor_alert_covers_entity(provider: str, org_ref: int, entity_type: s
 
 
 async def purge_vendor_alerts(retention_days: int) -> int:
-    """Delete the alerts resolved more than ``retention_days`` ago."""
+    """Expire old resolved alerts and unseen pre-incident watermarks."""
     cutoff = (datetime.now(UTC) - timedelta(days=max(1, int(retention_days)))).strftime(_FMT)
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            "DELETE FROM vendor_alerts WHERE status = 'resolved' AND resolved_at <> '' AND resolved_at < ?",
-            (cutoff,),
+            """DELETE FROM vendor_alerts
+               WHERE (status = 'resolved' AND resolved_at <> '' AND resolved_at < ?)
+                  OR (status = 'pending' AND last_seen < ?)""",
+            (cutoff, cutoff),
         )
         await db.commit()
         return cursor.rowcount or 0

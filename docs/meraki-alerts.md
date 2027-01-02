@@ -191,7 +191,8 @@ availability alert, whose message names the Meraki alert.
 
 ### Likely outage cause
 
-When a Meraki or Cato site or WAN uplink, or an OPNsense gateway, goes down, its availability alert carries
+When a Meraki or Cato site or WAN uplink, a [Cisco Catalyst SD-WAN site or transport](cisco-sdwan.md#availability-and-sla),
+or an OPNsense gateway goes down, its availability alert can carry
 the likely cause: **Regional ISP outage** (below), **ISP link down**,
 **Circuit degradation**, **VPN or hub problem**, **Power problem** or
 **Unknown**, with a confidence (low, medium or high) and the evidence in plain words. Plexus reads it from what it has
@@ -324,7 +325,7 @@ group is not found.
 When several sites lose the same ISP in the same area, their alerts say that a
 **Regional ISP outage** is likely, with a count such as "4 of 5 comparable
 sites lost Example Fibre within 60 minutes of each other". Plexus compares the
-sites of every source that reports WAN uplinks (Meraki, Cato, FMC, Panorama,
+sites of every source that reports WAN uplinks (Meraki, Cato, Cisco Catalyst SD-WAN, FMC, Panorama,
 OPNsense), whatever organization or vendor they belong to, and pings nothing.
 
 - **How many.** At least 3 sites, and at least 20% of the comparable ones.

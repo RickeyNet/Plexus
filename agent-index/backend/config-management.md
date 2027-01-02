@@ -11,6 +11,7 @@ Config backups, drift, intended config, deployments, approvals, maintenance wind
 | Piece | Code | Tables (queries) | Gate |
 |---|---|---|---|
 | Capture | `netcontrol/routes/device_config.py` | `config_backups` (`routes/db/topology.py`) | - |
+| [ACI history](cisco-aci.md#configuration-history) | `netcontrol/integrations/cisco_aci/config.py` | `aci_config_versions` (`routes/db/meraki.py`) | `topology` and `config-backups`, unrestricted scope |
 | Backups, restore | `netcontrol/routes/config_backups.py` | `config_backup_policies`, `config_backups` | `config-backups` |
 | Drift | `netcontrol/routes/config_drift.py` | `config_snapshots`, `config_baselines`, `config_drift_events`, `config_drift_event_history` (`routes/db/topology.py`) | `config-drift` |
 | Intended config, remediation | `netcontrol/intended_config.py`, `netcontrol/intended_remediation.py` (no I/O), `netcontrol/routes/intended_config.py` | `config_templates`, `config_contexts`, `intended_configs`, `intended_remediation_ignores` (`routes/db/intended_config.py`) | `config-drift`; template, context and ignore-rule writes admin |

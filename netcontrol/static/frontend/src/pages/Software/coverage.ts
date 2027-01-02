@@ -3,13 +3,19 @@
 import type { SoftwareAdvisoryCoverage, SoftwareCoverageSource } from '@/api/software';
 import { formatBackendDateTime } from '@/lib/datetime';
 
-/** The coverage entry of one platform; undefined when the server sent no coverage or none for it. */
+function coverageKey(platform: string, version?: string): string {
+  return platform === 'aci-switch' ? `${platform}:${version ?? ''}` : platform || 'other';
+}
+
+/** The coverage entry of one platform and, for ACI switches, one release. */
 export function coverageFor(
   coverage: readonly SoftwareAdvisoryCoverage[] | null | undefined,
   platform: string,
+  version?: string,
 ): SoftwareAdvisoryCoverage | undefined {
   if (!Array.isArray(coverage)) return undefined;
-  return coverage.find((entry) => entry.platform === (platform || 'other'));
+  const key = coverageKey(platform, version);
+  return coverage.find((entry) => coverageKey(entry.platform, entry.version) === key);
 }
 
 /**
@@ -18,17 +24,17 @@ export function coverageFor(
  */
 export function uncheckedPlatforms(
   coverage: readonly SoftwareAdvisoryCoverage[] | null | undefined,
-  devices: readonly { platform: string }[],
+  devices: readonly { platform: string; version?: string }[],
 ): { entry: SoftwareAdvisoryCoverage; devices: number }[] {
   if (!Array.isArray(coverage)) return [];
   const counts = new Map<string, number>();
   for (const device of devices) {
-    const platform = device.platform || 'other';
-    counts.set(platform, (counts.get(platform) ?? 0) + 1);
+    const group = coverageKey(device.platform, device.version);
+    counts.set(group, (counts.get(group) ?? 0) + 1);
   }
   return coverage
-    .filter((entry) => !!entry.reason && counts.has(entry.platform))
-    .map((entry) => ({ entry, devices: counts.get(entry.platform) ?? 0 }));
+    .filter((entry) => !!entry.reason && counts.has(coverageKey(entry.platform, entry.version)))
+    .map((entry) => ({ entry, devices: counts.get(coverageKey(entry.platform, entry.version)) ?? 0 }));
 }
 
 /** An advisory source as the coverage line names it. */
@@ -40,6 +46,8 @@ export function coverageSourceLabel(source: string): string {
       return 'imported advisories';
     case 'cisco-psirt':
       return 'Cisco PSIRT';
+    case 'cisco-psirt-apic':
+      return 'Cisco PSIRT (APIC product search)';
     case 'cisco-psirt-meraki':
       return 'Cisco PSIRT (Meraki family search)';
     case 'github-ghsa':
@@ -84,9 +92,24 @@ const GITHUB_SECTION = 'Settings → GitHub security advisories';
 
 /** Why nothing checks a platform, in plain words, from its reason code. */
 export function coverageReason(entry: SoftwareAdvisoryCoverage): CoverageReason {
+  if (entry.platform === 'aci-unverified') {
+    return {
+      text: 'The ACI build is unfamiliar or the readings disagree. Check the version sources on the topology node.',
+      hasSetting: false,
+    };
+  }
   // The first source that is ready but has not run names the sync that is awaited.
   const waiting = (entry.sources ?? []).find((s) => s.status === 'no_sync_yet')?.source ?? '';
   switch (entry.reason) {
+    case 'aci_unlisted':
+    case 'aci_check_failed': {
+      const last = entry.sources?.find((s) => s.status === entry.reason)?.last_sync_at;
+      const message = entry.reason === 'aci_unlisted'
+        ? 'Cisco does not list this exact ACI switch release. Review Cisco advisories manually.'
+        : 'The latest Cisco PSIRT check failed or returned incomplete data. Retry the sync.';
+      const history = last ? ` Last successful check: ${formatBackendDateTime(last)}. Earlier findings are retained.` : '';
+      return { text: message + history, hasSetting: false };
+    }
     case 'meraki_advisories_off':
       return {
         text: `“Check Meraki devices against Cisco advisories” is off in ${MERAKI_SECTION}.`,
@@ -102,6 +125,12 @@ export function coverageReason(entry: SoftwareAdvisoryCoverage): CoverageReason 
     case 'github_sync_off':
       return { text: `“Sync the GitHub advisories on a schedule” is off in ${GITHUB_SECTION}.`, hasSetting: true };
     case 'no_sync_yet': {
+      if (entry.platform === 'aci-switch') {
+        return {
+          text: 'Cisco PSIRT has not checked this exact switch release yet. An administrator can start a check from Sync.',
+          hasSetting: true,
+        };
+      }
       const section =
         waiting === 'cisco-psirt-meraki' ? MERAKI_SECTION : waiting === 'github-ghsa' ? GITHUB_SECTION : PSIRT_SECTION;
       const name = waiting ? coverageSourceLabel(waiting) : 'advisory';

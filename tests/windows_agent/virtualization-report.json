@@ -76,6 +76,18 @@
           "state": "down"
         }
       ]
+    },
+    "storage": {
+      "status": "ok",
+      "rows": [
+        {
+          "id": "\\\\?\\Volume{44444444-aaaa-4bbb-8ccc-000000000001}",
+          "name": "C:\\ClusterStorage\\Blue",
+          "state": "online",
+          "capacity_bytes": 1000000000000,
+          "free_bytes": 250000000000
+        }
+      ]
     }
   }
 }

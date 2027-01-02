@@ -31,6 +31,13 @@ const BIGIP_ENTITY_TYPES: Record<string, string> = {
 };
 
 export function targetEntityTypes(provider: string): Record<string, string> {
+  if (provider === 'cisco_aci') return {
+    device: 'Controllers, leaves and spines',
+    link: 'Fabric links',
+    uplink: 'External ports',
+    tunnel: 'Tunnels',
+    peering: 'BGP and OSPF neighbors',
+  };
   return provider === 'bigip' ? BIGIP_ENTITY_TYPES : ENTITY_TYPE_LABELS;
 }
 

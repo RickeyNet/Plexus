@@ -78,7 +78,7 @@ export function DevicesCard({
       {!loading &&
         unchecked.map(({ entry, devices: count }) => (
           <UncheckedPlatformNotice
-            key={entry.platform}
+            key={`${entry.platform}:${entry.version ?? ''}`}
             entry={entry}
             devices={count}
             isAdmin={isAdmin}

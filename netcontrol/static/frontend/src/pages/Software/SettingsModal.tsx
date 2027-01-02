@@ -214,9 +214,9 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
         <h4 style={{ margin: '1rem 0 0.5rem' }}>Cisco PSIRT openVuln</h4>
         <p className="text-muted" style={{ fontSize: '0.88em', marginTop: 0 }}>
           Register an application on the Cisco API Console with the <em>Cisco PSIRT openVuln API</em> and enter
-          its client ID and secret. Plexus asks Cisco which advisories affect every distinct IOS, IOS XE, IOS
-          XR, NX-OS, ASA, FTD, FMC and FXOS version it tracks. The secret is stored encrypted and never shown
-          again.
+          its client ID and secret. Plexus checks eligible IOS, IOS XE, IOS XR, NX-OS, ACI switch, ASA, FTD,
+          FMC and FXOS releases. APIC product matches are unconfirmed until you supply affected versions.
+          The secret is stored encrypted and never shown again.
         </p>
         <p style={{ fontSize: '0.85em', marginTop: 0, display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
           <a href="https://sec.cloudapps.cisco.com/security/center/publicationListing.x" target="_blank" rel="noopener noreferrer">

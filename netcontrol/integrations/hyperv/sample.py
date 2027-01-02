@@ -110,9 +110,9 @@ def machine(uid: str) -> dict[str, Any]:
     return copy.deepcopy(_MACHINES[uid])
 
 
-def report(server: str, machines: tuple[str, ...] | None = None) -> dict[str, Any]:
+def report(server: str, machines: tuple[str, ...] | None = None, *, storage: bool = False) -> dict[str, Any]:
     """The report ``server`` sends while it runs ``machines`` (default: the
-    ones of ``PLACEMENT``)."""
+    ones of ``PLACEMENT``). With storage, both nodes see the same volume."""
     clustered = server in (NODE_1, NODE_2)
     cluster: dict[str, Any] = {"status": "absent"}
     if clustered:
@@ -123,6 +123,13 @@ def report(server: str, machines: tuple[str, ...] | None = None) -> dict[str, An
             "nodes": [{"name": NODE_1.upper(), "state": "up"}, {"name": NODE_2.upper(), "state": "up"}],
         }
     listed = PLACEMENT[server] if machines is None else machines
+    volume = {
+        "id": r"\\?\Volume{44444444-aaaa-4bbb-8ccc-000000000001}" if clustered else "local-data",
+        "name": r"C:\ClusterStorage\Blue" if clustered else "D:",
+        "state": "online",
+        "capacity_bytes": 1_000_000_000_000,
+        "free_bytes": 250_000_000_000,
+    }
     return {
         "schema_version": 1,
         "kind": "virtualization",
@@ -141,6 +148,7 @@ def report(server: str, machines: tuple[str, ...] | None = None) -> dict[str, An
                 ],
             },
             "cluster": cluster,
+            **({"storage": {"status": "ok", "rows": [volume]}} if storage else {}),
         },
     }
 

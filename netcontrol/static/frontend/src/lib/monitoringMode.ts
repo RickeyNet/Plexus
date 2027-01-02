@@ -69,6 +69,8 @@ const PROVIDER_LABELS: Record<string, string> = {
   opnsense: 'OPNsense',
   vsphere: 'VMware vSphere',
   bigip: 'F5 BIG-IP',
+  cisco_sdwan: 'Cisco Catalyst SD-WAN',
+  cisco_aci: 'Cisco ACI',
   hyperv: 'Microsoft Hyper-V',
   aws: 'AWS',
   azure: 'Azure',

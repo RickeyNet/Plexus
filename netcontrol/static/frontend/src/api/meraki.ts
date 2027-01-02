@@ -33,7 +33,13 @@ export type CloudProvider =
   | "appgate"
   | "opnsense"
   | "vsphere"
-  | "bigip";
+  | "bigip"
+  | "cisco_sdwan"
+  | "cisco_aci";
+
+export function isFabricProvider(provider: string): boolean {
+  return provider === "cisco_sdwan" || provider === "cisco_aci";
+}
 
 /** Clouds whose accounts are Cloud Visibility accounts that also feed the map. */
 export type CloudAccountProvider = "aws" | "azure" | "gcp";
@@ -48,6 +54,8 @@ export const ORG_PROVIDERS: readonly CloudProvider[] = [
   "opnsense",
   "vsphere",
   "bigip",
+  "cisco_sdwan",
+  "cisco_aci",
 ];
 
 /** Every Cloud Visibility cloud, in display order. */
@@ -191,20 +199,20 @@ export interface OpnsenseBuildOptions {
 }
 
 /**
- * A VMware vCenter or one ESXi host, read with a read-only account (the
+ * A VMware vCenter, ESXi host or SD-WAN Manager, read with a read-only account (the
  * entry's write-only secret is its password). The certificate is always
  * checked; there is no option that turns the check off.
  */
-export interface VsphereBuildOptions {
+export interface CertificateLoginOptions {
   /** The account Plexus signs in with. */
   username: string;
   /** PEM certificates to trust instead of the system store (a private CA); '' for the system store. */
   ca_pem: string;
 }
 
-export interface BigIpBuildOptions {
-  username: string;
-  ca_pem: string;
+export type VsphereBuildOptions = CertificateLoginOptions;
+
+export interface BigIpBuildOptions extends CertificateLoginOptions {
   login_provider: string;
 }
 
@@ -223,7 +231,7 @@ export type OrgBuildOptions =
  * (`provider` 'fmc'), a Palo Alto Panorama (`provider` 'panorama') or an
  * Appgate SDP collective (`provider` 'appgate'), an OPNsense firewall
  * (`provider` 'opnsense') or a VMware vCenter or ESXi host (`provider`
- * 'vsphere') or an F5 BIG-IP appliance ('bigip').
+ * 'vsphere'), an F5 BIG-IP appliance ('bigip'), Cisco Catalyst SD-WAN Manager ('cisco_sdwan') or APIC ('cisco_aci').
  */
 export interface MerakiOrg {
   id: number;
@@ -395,7 +403,7 @@ export interface MerakiValidateResult {
   message: string;
   organizations: { id: string; name: string }[];
   /**
-   * vSphere or BIG-IP, on a failed test: 'password' (the user name or password was
+   * vSphere, BIG-IP or SD-WAN, on a failed test: 'password' (the user name or password was
    * refused), 'certificate' (the server certificate is not trusted),
    * 'permission' (the account lacks a right or sees nothing), or another failure code.
    */
@@ -483,11 +491,9 @@ export function topologyExportUrl(
   if (groupId != null) params.set("group_id", String(groupId));
   if (download) params.set("download", "1");
   if (!engine) params.set("engine", "0");
-  // An internet application, or an address in no collected subnet, is not on
-  // the exported map: the file carries the picks that are, and the traces
-  // between them.
-  const picks = (path?.picks ?? []).flatMap(({ key, node, label, subnet, address }) =>
-    node === undefined ? [] : [{ key, node, label, subnet, address: subnet && address }],
+  // A typed IP can be traced to a fabric boundary without a map owner.
+  const picks = (path?.picks ?? []).flatMap(({ key, node, label, subnet, address, app }) =>
+    app || (node === undefined && !address) ? [] : [{ key, node, label, subnet, address }],
   );
   if (path && picks.length) {
     const sourceUser = path.sourceUser?.trim();
@@ -1187,6 +1193,8 @@ export function useMerakiOrgs() {
         opnsense_default_options: OpnsenseBuildOptions;
         vsphere_default_options: VsphereBuildOptions;
         bigip_default_options: BigIpBuildOptions;
+        cisco_sdwan_default_options: CertificateLoginOptions;
+        cisco_aci_default_options: CertificateLoginOptions;
       }>("/sources", { signal }),
     // Keeps the "Building" badge honest for builds this tab isn't tracking
     // (started in another tab, or before a page reload).
@@ -1286,6 +1294,47 @@ export function useMerakiSnapshots() {
   });
 }
 
+export interface AciConfigVersion {
+  id: number;
+  captured_at: string;
+  checked_at: string;
+  object_count: number;
+}
+
+export interface AciConfigObject {
+  dn: string;
+  tenant: string | null;
+  class: string;
+  change: "added" | "removed" | "modified" | null;
+  before: Record<string, string> | null;
+  after: Record<string, string> | null;
+  audit: { user: string; created: string }[];
+}
+
+export function useAciConfigVersions(orgRef: number) {
+  return useQuery({
+    queryKey: ["meraki", "aci-config", orgRef],
+    queryFn: ({ signal }) =>
+      apiRequest<{ versions: AciConfigVersion[] }>(`/sources/${orgRef}/config-versions`, { signal }),
+    gcTime: 0,
+  });
+}
+
+export function useAciConfigObjects(
+  orgRef: number, version: number, compareTo: number, q: string, offset: number, limit: number,
+) {
+  const params = new URLSearchParams({ q, offset: String(offset), limit: String(limit) });
+  if (compareTo) params.set("compare_to", String(compareTo));
+  return useQuery({
+    queryKey: ["meraki", "aci-config", orgRef, version, compareTo, q, offset, limit],
+    queryFn: ({ signal }) =>
+      apiRequest<{ objects: AciConfigObject[]; total: number }>(
+        `/sources/${orgRef}/config-versions/${version}?${params}`, { signal },
+      ),
+    gcTime: 0,
+  });
+}
+
 /** An API call a collection could not make (refused, not licensed, timed out...). */
 export interface CollectionWarning {
   scope: string;
@@ -1347,7 +1396,25 @@ export function useUpdateMerakiOrg() {
   return useMutation({
     mutationFn: ({ id, body }: { id: number; body: Partial<MerakiOrgInput> }) =>
       apiRequest<{ org: MerakiOrg }>(`/sources/${id}`, { method: "PUT", body }),
-    onSuccess: () => invalidateMeraki(qc),
+    onSuccess: ({ org }) => {
+      // Never show an inactive picker from the previous fabric account
+      // while the new list is loading.
+      if (isFabricProvider(org.provider)) {
+        qc.removeQueries({ queryKey: ["meraki", "importable-devices", org.id], type: "inactive" });
+      }
+      if (org.provider === "cisco_aci") {
+        void qc.resetQueries({ queryKey: ["meraki", "aci-config", org.id] });
+        // Combined summaries can also contain devices from the previous login.
+        // Reset rather than showing cached records during the next refetch.
+        void qc.resetQueries({
+          predicate: ({ queryKey: [key, provider, ref] }) =>
+            (key === "topology-availability-summary" || key === "topology-entity-detail" ||
+              key === "topology-availability-transitions" || key === "topology-availability-outages") &&
+            (provider == null || provider === org.provider) && (ref == null || ref === org.id),
+        });
+      }
+      invalidateMeraki(qc);
+    },
   });
 }
 

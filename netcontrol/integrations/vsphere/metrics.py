@@ -166,15 +166,13 @@ def snapshot_age(snapshots: Any, now: datetime) -> tuple[float | None, str, int]
     return round(max(0.0, (now - created).total_seconds() / 86400.0), 2), name, len(rows)
 
 
-def _datastore_values(datastore: dict[str, Any]) -> dict[str, float | None]:
+def datastore_values(
+    datastore: dict[str, Any], names: tuple[str, ...] = KIND_METRICS[KIND_DATASTORE]
+) -> dict[str, float | None]:
+    """Storage readings in chart order, under the provider's metric names."""
     capacity, free = _number(datastore.get("capacity_bytes")), _number(datastore.get("free_bytes"))
     used = capacity - free if capacity is not None and free is not None and free <= capacity else None
-    return {
-        STORAGE_USED_PCT: _share(used, capacity),
-        STORAGE_USED_BYTES: used,
-        STORAGE_FREE_BYTES: free,
-        STORAGE_CAPACITY_BYTES: capacity,
-    }
+    return dict(zip(names, (_share(used, capacity), used, free, capacity), strict=True))
 
 
 def _host_storage(host: dict[str, Any], datastores: dict[str, dict[str, float | None]] | None) -> tuple[Any, Any]:
@@ -236,7 +234,7 @@ def entity_values(inventory: object, now: datetime | None = None) -> list[dict[s
     found = inventory.get("complete_lists")
     complete: dict[str, Any] = found if isinstance(found, dict) else {}
     datastore_rows = {str(d.get("ref")): d for d in _rows(inventory, "datastores") if d.get("ref")}
-    datastore_values = {ref: _datastore_values(row) for ref, row in datastore_rows.items()}
+    storage = {ref: datastore_values(row) for ref, row in datastore_rows.items()}
     hosts = {str(h.get("ref")): h for h in _rows(inventory, "hosts") if h.get("ref")}
     machines = {f"vm:{uid}": vm for vm in _rows(inventory, "virtual_machines") if (uid := vm_uid(vm))}
     out: list[dict[str, Any]] = []
@@ -246,11 +244,11 @@ def entity_values(inventory: object, now: datetime | None = None) -> list[dict[s
         detail: dict[str, Any] = {}
         if kind == KIND_HOST and entity_id in hosts:
             # A datastore list with a part missing proves nothing about a sum.
-            values = _host_values(hosts[entity_id], datastore_values if complete.get("datastores") else None)
+            values = _host_values(hosts[entity_id], storage if complete.get("datastores") else None)
         elif kind == KIND_VM and entity_id in machines:
             values, detail = _vm_values(machines[entity_id], now)
-        elif kind == KIND_DATASTORE and entity_id in datastore_values:
-            values = datastore_values[entity_id]
+        elif kind == KIND_DATASTORE and entity_id in storage:
+            values = storage[entity_id]
         else:
             continue
         out.append(

@@ -17,18 +17,57 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import math
 import socket
 import ssl
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from email.utils import parsedate_to_datetime
 from urllib.parse import urlsplit
 
 import httpx
 
+from netcontrol.routes.net_guard import IPAddress
 from netcontrol.routes.outbound_http import GuardRefusedError, OutboundRequestError, guard_url
 
 MAX_RETRY_AFTER_SECONDS = 60.0
 MAX_BACKOFF_SECONDS = 30.0
+
+
+@contextmanager
+def private_http_exchange() -> Iterator[None]:
+    """Keep request URLs and response cookies out of HTTP logs for this task only."""
+    task = asyncio.current_task()
+
+    def other_task(record: logging.LogRecord) -> bool:
+        try:
+            return asyncio.current_task() is not task
+        except RuntimeError:
+            return True
+
+    loggers = [logging.getLogger(name) for name in ("httpx", "httpcore.http11", "httpcore.http2")]
+    for logger in loggers:
+        logger.addFilter(other_task)
+    try:
+        yield
+    finally:
+        for logger in loggers:
+            logger.removeFilter(other_task)
+
+
+def rate_delay(attempt: int, response: httpx.Response) -> float:
+    """An uncapped Retry-After for clients that can defer an entire collection."""
+    value = response.headers.get("retry-after", "").strip()
+    with suppress(ValueError):
+        seconds = float(value)
+        if math.isfinite(seconds) and seconds >= 0:
+            return max(1.0, seconds)
+    with suppress(TypeError, ValueError, OverflowError, OSError):
+        return max(1.0, parsedate_to_datetime(value).timestamp() - time.time())
+    return retry_delay(attempt, rate_limited=True)
+
 
 MAX_CA_PEM_CHARS = 65536
 CA_PEM_INVALID = (
@@ -112,16 +151,17 @@ def validate_https_host(url: str, label: str, *, ignored_paths: tuple[str, ...] 
     return f"https://{host}" + (f":{port}" if port else "")
 
 
-async def guard_api_host(url: str, label: str, error: Callable[[str], Exception]) -> None:
+async def guard_api_host(url: str, label: str, error: Callable[[str], Exception]) -> list[IPAddress]:
     """Run the outbound address guard (``net_guard``) on the API host ``url``
-    before a client connects to it.
+    before a client connects to it. Return the approved addresses for
+    sessions that must select one member and keep using it.
 
     A refused address raises ``error(message)``: the caller passes the
     exception it raises for a device it cannot reach, so a refusal shows up
     in the collection and monitoring paths the same way, with a message that
     names the guard."""
     try:
-        await guard_url(url)
+        return await guard_url(url)
     except OutboundRequestError as exc:
         raise error(
             f"{label} address refused by the outbound address guard: {exc} "
@@ -217,7 +257,8 @@ class RequestPacer:
     reentrant-safe on its own: callers hold their own lock around a call."""
 
     def __init__(self, requests_per_second: float) -> None:
-        self._min_interval = 1.0 / max(0.1, float(requests_per_second))
+        rate = float(requests_per_second)
+        self._min_interval = 1.0 / rate if rate > 0 else 10.0
         self._next_slot = 0.0
 
     async def wait(self) -> None:
@@ -226,6 +267,10 @@ class RequestPacer:
         self._next_slot = start + self._min_interval
         if start > now:
             await asyncio.sleep(start - now)
+
+    def space_from_completion(self) -> None:
+        """Also reserve a full interval after a request with an uncertain wire start."""
+        self._next_slot = time.monotonic() + self._min_interval
 
 
 def retry_delay(attempt: int, *, rate_limited: bool = False, retry_after: str | None = None) -> float:

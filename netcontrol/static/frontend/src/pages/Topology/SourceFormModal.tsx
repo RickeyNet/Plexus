@@ -4,6 +4,7 @@ import {
   type CloudProvider,
   type MerakiOrg,
   type OrgBuildOptions,
+  isFabricProvider,
   useCreateMerakiOrg,
   useUpdateMerakiOrg,
 } from '@/api/meraki';
@@ -70,7 +71,7 @@ export function SourceFormModal({ provider, existing, defaultOptions, onClose }:
         return;
       }
       setCreated(result.org);
-      if (provider === 'bigip') {
+      if (provider === 'bigip' || isFabricProvider(provider)) {
         setValues(config.fromRecord(result.org, defaultOptions));
         setRevealed(new Set());
       }

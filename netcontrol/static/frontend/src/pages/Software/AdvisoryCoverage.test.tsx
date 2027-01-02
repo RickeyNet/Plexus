@@ -304,6 +304,19 @@ describe('coverage helpers', () => {
     expect(uncheckedPlatforms([CHECKED_IOSXE, unchecked], [MX, MX_2, SWITCH])).toEqual([{ entry: unchecked, devices: 2 }]);
   });
 
+  it('shows only the unlisted ACI release as unchecked, including in a filtered device list', () => {
+    const platform = 'aci-switch';
+    const spine = entry({ platform, version: '16.1(2a)', reason: '' });
+    const leaf = entry({ platform, version: '16.1(2b)', reason: 'aci_unlisted' });
+    const rows = [spine, leaf];
+    expect(coverageFor(rows, platform, leaf.version)).toBe(leaf);
+    expect(coverageFor(rows, platform, spine.version)).toBe(spine);
+    expect(coverageFor(rows, platform, '16.1(2c)')).toBeUndefined();
+    expect(uncheckedPlatforms(rows, [spine, leaf])).toEqual([{ entry: leaf, devices: 1 }]);
+    expect(uncheckedPlatforms(rows, [spine])).toEqual([]);
+    expect(coverageReason(leaf).text).toContain('exact ACI switch release');
+  });
+
   it('summarises one advisory, a source that stopped syncing and a sync with no stored time', () => {
     expect(
       coverageSummary(

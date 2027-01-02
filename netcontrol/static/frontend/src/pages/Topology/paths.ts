@@ -185,7 +185,7 @@ export interface PathResult {
 // A VPC's own router stands for the VPC even when it holds an appliance.
 const GATEWAY_ORDER = ['vpc', 'appliance', 'switch', 'wireless'];
 // Stubs, neighbors, VPN peers and servers, and the nodes of a SASE cloud stand for no site.
-const NOT_A_SITE_DEVICE = new Set(['wan', 'external', 'vpn_peer', 'vpn_server', 'cloud', 'users', 'user']);
+const NOT_A_SITE_DEVICE = new Set(['wan', 'external', 'vpn_peer', 'vpn_server', 'cloud', 'users', 'user', 'epg', 'aci_out']);
 
 /** Meraki sites that can be picked as a path endpoint, by name. */
 export function pathSites(nodes: TopologyNode[]): PathSite[] {
@@ -221,25 +221,32 @@ export function connectEndpoints(endpoints: NodeId[], edges: TopologyEdge[]): Pa
   if (endpoints.length < 2) return result;
 
   const adjacency = new Map<NodeId, { to: NodeId; cost: number }[]>();
-  const link = (a: NodeId, b: NodeId, cost: number) => {
+  const attachmentEnds = new Set<NodeId>();
+  // Keep the links to highlight in traversal order: opposite BFD sessions
+  // can have different states and always have different IDs.
+  const between = new Map<string, NodeId[]>();
+  const cheapest = new Map<string, { cost: number; protocol: string }>();
+  const pairKey = (a: NodeId, b: NodeId) => JSON.stringify([a, b]);
+  const link = (a: NodeId, b: NodeId, edge: TopologyEdge) => {
+    const cost = edgeCost(edge);
     const list = adjacency.get(a);
     if (list) list.push({ to: b, cost });
     else adjacency.set(a, [{ to: b, cost }]);
-  };
-  // Every live link between a device pair, and the protocol of the cheapest.
-  const between = new Map<string, NodeId[]>();
-  const cheapest = new Map<string, { cost: number; protocol: string }>();
-  const pairKey = (a: NodeId, b: NodeId) => (String(a) < String(b) ? `${a}|${b}` : `${b}|${a}`);
-  for (const edge of edges) {
-    if (edge.from === edge.to || isEdgeDown(edge) || NO_TRAFFIC_PROTOCOLS.has(edge.protocol ?? '')) continue;
-    const cost = edgeCost(edge);
-    link(edge.from, edge.to, cost);
-    link(edge.to, edge.from, cost);
-    const key = pairKey(edge.from, edge.to);
+    const key = pairKey(a, b);
     const ids = between.get(key);
     if (ids) ids.push(edge.id);
     else between.set(key, [edge.id]);
     if (cost < (cheapest.get(key)?.cost ?? Infinity)) cheapest.set(key, { cost, protocol: edge.protocol ?? '' });
+  };
+  for (const edge of edges) {
+    if (edge.from === edge.to || isEdgeDown(edge) || NO_TRAFFIC_PROTOCOLS.has(edge.protocol ?? '')) continue;
+    // The APIC projection draws each attachment from the group or Out to
+    // its leaf. That logical end never switches traffic between leaves.
+    if (edge.protocol === 'aci-attachment') attachmentEnds.add(edge.from);
+    const directed = edge.provider === 'cisco_sdwan' && edge.protocol === 'vpn';
+    if (directed && edge.status !== 'reachable') continue;
+    link(edge.from, edge.to, edge);
+    if (!directed) link(edge.to, edge.from, edge);
   }
 
   // Costs are 1 or 2, so a bucket per distance is a full priority queue.
@@ -251,6 +258,7 @@ export function connectEndpoints(endpoints: NodeId[], edges: TopologyEdge[]): Pa
       for (const [id, via] of buckets[d] ?? []) {
         if (parent.has(id) || dist.get(id) !== d) continue;
         parent.set(id, via);
+        if (id !== source && attachmentEnds.has(id)) continue;
         for (const next of adjacency.get(id) ?? []) {
           const nd = d + next.cost;
           if (parent.has(next.to) || (dist.get(next.to) ?? Infinity) <= nd) continue;
@@ -308,7 +316,8 @@ export function pickNodes(picks: PathPick[]): NodeId[] {
  * to an internet application has none on the map (only its trace).
  */
 export function connectPicks(picks: PathPick[], edges: TopologyEdge[]): PickResult {
-  const traced = connectEndpoints(pickNodes(picks), edges);
+  // A, B, another pick at A needs both A → B and B → A.
+  const traced = connectEndpoints(picks.flatMap((p) => (p.node === undefined ? [] : [p.node])), edges);
   const legs: PickLeg[] = [];
   for (let i = 0; i < picks.length - 1; i++) {
     for (let j = i + 1; j < picks.length; j++) {
@@ -322,10 +331,8 @@ export function connectPicks(picks: PathPick[], edges: TopologyEdge[]): PickResu
         legs.push({ from, to, path: [from.node], sameDevice: true, notes: [], edgeIds: [], internet: false });
         continue;
       }
-      const forward = traced.legs.find((l) => l.from === from.node && l.to === to.node);
-      const back = forward ? undefined : traced.legs.find((l) => l.from === to.node && l.to === from.node);
-      const leg = forward ?? back;
-      const path = leg?.path ? (forward ? leg.path : [...leg.path].reverse()) : null;
+      const leg = traced.legs.find((l) => l.from === from.node && l.to === to.node);
+      const path = leg?.path ?? null;
       const tunnels = (leg?.via ?? []).filter((p) => TUNNEL_PROTOCOLS.has(p)).length;
       legs.push({
         from,

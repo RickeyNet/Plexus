@@ -107,20 +107,47 @@ class Cluster(BaseModel):
         return self
 
 
+class Volume(BaseModel):
+    model_config = _STRICT
+    id: Label  # Windows volume identity, scoped on the server side to the cluster or host
+    name: Label
+    state: Literal["online", "redirected", "no_access", "maintenance", "degraded", "failed", "unknown"]
+    capacity_bytes: Whole | None = None
+    free_bytes: Whole | None = None
+
+
+class Storage(BaseModel):
+    model_config = _STRICT
+    status: Literal["ok", "partial", "failed"]
+    rows: Annotated[list[Volume], Field(max_length=protocol.MAX_HYPERV_VOLUMES)] = []
+
+    @model_validator(mode="after")
+    def _check_rows(self) -> Storage:
+        if self.status == "failed" and self.rows:
+            raise ValueError("a failed read lists no volume")
+        ids = {row.id.strip().casefold().rstrip("\\") for row in self.rows}
+        if "" in ids or len(ids) != len(self.rows):
+            raise ValueError("a volume needs a unique identity")
+        return self
+
+
 class HyperV(BaseModel):
     model_config = _STRICT
     status: Literal["ok", "absent", "failed"]
     machines: Machines | None = None
     switches: Switches | None = None
     cluster: Cluster | None = None
+    storage: Storage | None = None  # absent on earlier agents
 
     @model_validator(mode="after")
     def _sections_only_with_the_role(self) -> HyperV:
         sections = (self.machines, self.switches, self.cluster)
         if self.status == "ok" and None in sections:
             raise ValueError("a server with the role reports every section")
-        if self.status != "ok" and any(section is not None for section in sections):
+        if self.status != "ok" and any(section is not None for section in (*sections, self.storage)):
             raise ValueError("a server without a readable role reports no section")
+        if self.storage and self.storage.rows and (not self.cluster or self.cluster.status == "failed"):
+            raise ValueError("cannot place storage without reading cluster membership")
         return self
 
 

@@ -80,6 +80,7 @@ from netcontrol.integrations.apc import snmp as apc_snmp
 from netcontrol.integrations.availability import ENTITY_TYPES as TOPOLOGY_ENTITY_TYPES
 from netcontrol.integrations.bigip import availability as bigip_availability, metrics as bigip_metrics
 from netcontrol.integrations.cato import snmp as cato_snmp
+from netcontrol.integrations.cisco_aci import metrics as aci_metrics
 from netcontrol.integrations.hyperv import metrics as hyperv_metrics
 from netcontrol.integrations.opnsense import health as opnsense_health
 from netcontrol.integrations.synology import snmp as synology_snmp
@@ -1242,7 +1243,8 @@ def _is_rule_metric(metric: str) -> bool:
         )
         or interface_rules.is_interface_metric(metric)
         or custom_oids.is_custom_metric(metric)
-        # Read by a vSphere or BIG-IP collection or a Hyper-V server's report, not a poll (``entity_values``).
+        # Read by a collection or a Hyper-V server's report, not a poll (``entity_values``).
+        or aci_metrics.is_metric(metric)
         or vsphere_metrics.is_metric(metric)
         or hyperv_metrics.is_metric(metric)
         or bigip_metrics.is_metric(metric)
@@ -2034,8 +2036,9 @@ async def _evaluate_alerts_for_poll(
             vsphere_metrics.is_metric(rule["metric"])
             or hyperv_metrics.is_metric(rule["metric"])
             or bigip_metrics.is_metric(rule["metric"])
+            or aci_metrics.is_metric(rule["metric"])
         ):
-            # Judged at each vSphere or BIG-IP collection and each pass over the Hyper-V reports
+            # Judged at each vSphere, BIG-IP or ACI collection and each pass over the Hyper-V reports
             # (netcontrol/routes/entity_values.py): no poll reads it, so a no-data rule
             # must not fire here.
             continue
@@ -6634,7 +6637,7 @@ async def undo_alert_bulk_change_endpoint(change_id: int, request: Request):
 
 
 # Topology source types and tracked entity types (query parameter patterns).
-_TOPOLOGY_PROVIDER_RE = r"^(meraki|cato|fmc|panorama|appgate|opnsense|vsphere|bigip|hyperv|aws|azure|gcp)$"
+_TOPOLOGY_PROVIDER_RE = r"^(meraki|cato|fmc|panorama|appgate|opnsense|vsphere|bigip|cisco_sdwan|cisco_aci|hyperv|aws|azure|gcp)$"
 _TOPOLOGY_ENTITY_RE = rf"^({'|'.join(TOPOLOGY_ENTITY_TYPES)})$"
 
 
@@ -6842,6 +6845,14 @@ def _validate_sla_target_scope(body: dict) -> dict:
     return out
 
 
+def _check_aci_target(target: dict) -> None:
+    if target.get("provider") == aci_metrics.PROVIDER and (
+        target.get("metric") != "uptime"
+        or target.get("entity_type") not in (None, "", "device", "link", "uplink", "tunnel", "peering")
+    ):
+        raise HTTPException(status_code=400, detail="Cisco ACI supports uptime targets for devices and connections.")
+
+
 @router.post("/api/sla/targets", status_code=201)
 @scoped("create")
 async def sla_target_create(body: dict, request: Request):
@@ -6853,6 +6864,7 @@ async def sla_target_create(body: dict, request: Request):
     if not body.get("name") or not body.get("metric"):
         raise HTTPException(status_code=400, detail="name and metric required")
     fields = _validate_sla_target_fields({"target_value": 99.9, "warning_value": 99.0, "window_days": 30, **body})
+    _check_aci_target(fields)
     target_id = await db.create_sla_target(
         name=body["name"],
         metric=fields["metric"],
@@ -6885,6 +6897,7 @@ async def sla_target_update(target_id: int, body: dict, request: Request):
     )
     fields = _validate_sla_target_fields(body)
     merged = {**target, **body, **fields}
+    _check_aci_target(merged)
     if str(merged.get("provider") or "").strip() and (
         merged.get("host_id") is not None or merged.get("group_id") is not None
     ):
@@ -7202,7 +7215,7 @@ async def topology_availability_metrics_api(
     memory, storage, disk latency and traffic; a Hyper-V server's or virtual
     machine's CPU and memory; a BIG-IP service's connections and a BIG-IP
     appliance's CPU, memory, disk, power supply, fan, temperature and
-    interface readings), one entry per metric with
+    interface readings; Cisco ACI fabric, tenant and endpoint group health scores), one entry per metric with
     its ``label`` and ``unit``, its raw ``samples`` (a ``value`` of null:
     the collection at that time did not read it, a gap) and its ``daily``
     rollups."""
@@ -7215,6 +7228,7 @@ async def topology_availability_metrics_api(
         {"metric": metric, "label": described.label, "unit": described.unit, **stored[metric]}
         for metric, described in (
             vsphere_metrics.METRICS | hyperv_metrics.METRICS | bigip_availability.METRICS | bigip_metrics.METRICS
+            | aci_metrics.METRICS
         ).items()
         if metric in stored
     ]

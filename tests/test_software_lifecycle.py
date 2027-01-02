@@ -52,6 +52,23 @@ def _entry(platform: str, series: str, eol: str, **fields) -> dict:
 # ── series ───────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize(("platform", "release"), [("aci-apic", "5.2(8g)"), ("aci-switch", "15.3(2a)")])
+def test_aci_published_security_and_contract_dates_and_entry_override(platform, release):
+    result = evaluate(platform, release, date(2025, 12, 1), warn_days=30)
+    assert result["source"] == "published" and result["status"] == "ending"
+    assert result["date"] == "2025-12-31" and "2026-12-31" in result["basis"]
+    assert evaluate(platform, release, TODAY)["status"] == "end_of_life"
+    assert evaluate(platform, release, TODAY, [_entry(platform, result["series"], "2028-01-01")])["status"] == "supported"
+
+
+def test_aci_unpublished_and_unverified_builds_have_no_implicit_support():
+    assert evaluate("aci-switch", "16.1(2a)", TODAY)["status"] == "unknown"
+    assert evaluate("aci-apic", "15.2(1a)", TODAY)["status"] == "unknown"
+    assert evaluate("aci-unverified", "15.2(1a)", TODAY)["status"] == "unknown"
+    assert evaluate("aci-switch", "15.2(1a) engineering", TODAY)["status"] == "unknown"
+    assert evaluate("aci-switch", "15.1(4c)", TODAY)["date"] == "2023-03-15"
+
+
 @pytest.mark.parametrize(
     ("version", "series"),
     [

@@ -15,10 +15,11 @@ import netcontrol.routes.virtual_topology as virtual_topology
 import pytest
 from netcontrol.integrations import virtual_hosts
 from netcontrol.integrations.hyperv import sample as hyperv_sample
+from netcontrol.integrations.meraki.unified import external_key
 from netcontrol.integrations.vsphere import sample as vsphere_sample, source as vsphere_source
 
 from test_hyperv_monitoring import N1, _inventory as _hyperv_inventory
-from test_path_trace import _SUBNETS, _branch_and_hub, _tracer
+from test_path_trace import _SUBNETS, _branch_and_hub, _tracer, api  # noqa: F401 - api is a fixture
 
 ORG_REF = 7
 SWITCH = 1  # the inventory host id of the switch
@@ -52,9 +53,9 @@ def _inventory_node(host_id: int, label: str, category: str = "switch") -> dict:
     }
 
 
-def _neighbor_node(label: str) -> dict:
-    key = f"ext_{label.split('.')[0].lower()}"
-    return {"id": key, "label": label, "ip": "", "device_type": "unknown", "in_inventory": False}
+def _neighbor_node(label: str, *, shared_name_ip: str = "") -> dict:
+    key = external_key(label, shared_name_ip, per_address=bool(shared_name_ip))
+    return {"id": key, "label": label, "ip": shared_name_ip, "device_type": "unknown", "in_inventory": False}
 
 
 def _link(edge_id: int, to: object, port: str, far_port: str, protocol: str = "lldp") -> dict:
@@ -135,6 +136,20 @@ def test_a_link_a_neighbor_table_names_is_certain():
     assert edge["certainty"] == "certain" and edge["host_adapter"] == "vmnic0"
     # Counted, not tested with ``in``: a host name looked for inside a text reads as a URL check.
     assert "LLDP" in edge["certainty_reason"] and edge["certainty_reason"].count("esx-prod-01.example.com") == 1
+
+
+def test_a_host_name_alone_cannot_claim_neighbors_at_different_addresses():
+    host = _by_key(_hosts())[HOST_A]
+    first = _neighbor_node(host["name"], shared_name_ip="192.0.2.11")
+    second = _neighbor_node(host["name"], shared_name_ip="192.0.2.12")
+    nodes = {SWITCH: _inventory_node(SWITCH, "access-sw1"), first["id"]: first, second["id"]: second}
+    edges = [_link(11, first["id"], "Gi1/0/1", "vmnic0"), _link(12, second["id"], "Gi1/0/2", "vmnic0")]
+    original_links = copy.deepcopy(edges)
+
+    _merge(nodes, edges, [host])
+
+    assert set(nodes) == {SWITCH, HOST_A, "ext_esx-prod-01@192.0.2.11", "ext_esx-prod-01@192.0.2.12"}
+    assert edges == original_links
 
 
 def test_a_neighbor_named_by_an_adapter_address_is_the_host():
@@ -300,6 +315,30 @@ def test_a_machine_without_an_address_or_with_a_shared_name_is_refused():
     twin = copy.deepcopy(hosts[0]) | {"key": "virt:vsphere:8:HostSystem:host-90", "name": "esx-hub-02.example.com"}
     with pytest.raises(ValueError, match="Several virtual machines are named app-01"):
         virtual_hosts.resolve_end([*hosts, twin], "app-01")
+
+
+def test_api_traces_to_a_service_whose_dns_name_two_virtual_machines_share(api, monkeypatch):  # noqa: F811
+    assert api.post("/api/sources/sample?provider=azure").status_code == 201
+    name = "stsampledata.blob.example.com"
+
+    async def stored() -> list[dict]:
+        hosts = _trace_hosts()
+        machines = hosts[0]["machines"]
+        for machine in machines:
+            machine["name"] = name
+        machines.append({"uid": "u3", "name": "client", "state": "running", "addresses": ["10.231.10.21"], "macs": []})
+        return hosts
+
+    monkeypatch.setattr(virtual_topology, "load_virtual_hosts", stored)
+    response = api.get(
+        "/api/topology/path", params={"source": "client", "destination": name, "protocol": "tcp", "port": 443}
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["source"]["virtual_machine"]["name"] == "client"
+    assert result["destination"]["address"] == "10.231.20.40"
+    assert "virtual_machine" not in result["destination"]
+    assert any(f"{name} is the DNS name of Private endpoint pe-sampledata-blob" in note for note in result["notes"])
 
 
 async def test_the_ends_of_a_trace_are_resolved_from_the_stored_hosts(monkeypatch):
