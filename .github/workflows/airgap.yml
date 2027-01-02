@@ -269,6 +269,7 @@ jobs:
           sudo test ! -e "state/runner-status/imports/$digest"
           test -z "$(docker image ls -q plexus-environment/imported)"
           transfer import "$file"
+          sudo stat -c 'Approval: owner %u, mode %a, %s bytes' "state/runner-status/imports/$digest"
           transfer import "$file"
           sudo rm "$file"
           # A classic store can report a config ID where a containerd store

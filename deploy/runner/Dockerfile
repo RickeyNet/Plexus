@@ -41,7 +41,9 @@ RUN python /build/runner_requirements.py /build/requirements-lock.txt > /build/r
 # runner service, which refuses an image without it).
 RUN python -c "import importlib.metadata as m; v = m.version('ansible-runner'); assert v.startswith('2.4.'), v"
 
-RUN useradd -m -u 1000 runner
+# Ansible's local connection expands ~ to the home of the account, not to
+# $HOME. Both must be /tmp: a run's only writable home (see the end).
+RUN useradd -M -d /tmp -u 1000 runner
 
 
 # The collections, installed as the app's Dockerfile installs them: exact

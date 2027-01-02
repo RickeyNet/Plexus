@@ -8,7 +8,7 @@ it.
 
 from __future__ import annotations
 
-import re
+import ast
 from pathlib import Path
 
 import netcontrol.routes.shared as shared
@@ -119,10 +119,14 @@ async def test_verify_ws_session_accepts_this_site(monkeypatch):
 def test_every_ws_handler_passes_its_socket():
     """A handler that calls ``verify_ws_session(token)`` alone skips the
     Origin check."""
-    calls: list[str] = []
+    calls: list[ast.Call] = []
     for path in sorted(ROUTES.glob("*.py")):
         if path.name == "shared.py":
             continue
-        calls += re.findall(r"await verify_ws_session\(([^)]*)\)", path.read_text(encoding="utf-8"))
+        calls += [
+            node
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "verify_ws_session"
+        ]
     assert len(calls) >= 5
-    assert all("," in call for call in calls), calls
+    assert all(len(call.args) == 2 for call in calls), [ast.unparse(call) for call in calls]

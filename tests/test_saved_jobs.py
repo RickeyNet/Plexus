@@ -385,9 +385,12 @@ def test_chat_commit_confirmation_checks_launcher_and_approval(env, chat, task):
     assert _run(db.set_saved_job_credential(sid, env["mate_id"], env["mate_cred"]))
     body = {"name": "change lab", "saved_job_id": sid, "commit": True}
     assert env["admin"].post(PRESETS, json=body).status_code == 201
+    preset = env["admin"].get(PRESETS).json()[0]
     before = _job_count()
     prompt = chat("run change lab")
-    assert prompt.actions[0].danger and prompt.actions[0].command == "run change lab confirm"
+    assert prompt.actions[0].danger and prompt.actions[0].command == (
+        f'run "change lab" confirm:{preset["id"]}:{sid}:1'
+    )
     assert _job_count() == before
     reply = chat(prompt.actions[0].command)
     if task == "gated":

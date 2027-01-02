@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fixed: Isolated Ansible tasks that use a local connection no longer stop as unreachable because their temporary folder is read-only. Rebuild the run image, or install the matching offline bundle, to get the fix.
+- Fixed: Importing a signed [Ansible environment](deploy/DEPLOYMENT.md) now works again on hosts whose install folder gives new files open default permissions. Before, the first import succeeded but the runner service ignored its approval. If that happened to you, remove the digest file under `state/runner-status/imports` as root and import again.
 - Fixed: A channel chosen for both a [workflow and its schedule](docs/workflows.md#notices) now gets one notice instead of two when a scheduled run fails or is cancelled.
 - Jobs: Choose **Notification channels** in the [workflow editor](docs/workflows.md#notices) for failed or cancelled runs and steps waiting for approval. Before, only the API could set them.
 - Fixed: Escape now cancels **Pick in Drawing** from anywhere in the [workflow editor](docs/jobs.md#the-workflow-editor). Before, pressing it in **Workflow name** could close the editor or ask you to discard changes.

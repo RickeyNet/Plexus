@@ -241,7 +241,8 @@ run by the host's `python3`.
    ```
 
    No volume, no environment variable from Plexus, no published port.
-   The run image sets `HOME=/tmp`. Ansible uses its defaults under that
+   The run image sets `HOME=/tmp` and gives uid 1000 the same home in
+   `/etc/passwd`, which Ansible's local connection reads instead. Ansible uses its defaults under that
    home: `ANSIBLE_LOCAL_TEMP=/tmp/.ansible/tmp` for local temporary files
    and `ANSIBLE_SSH_CONTROL_PATH_DIR=/tmp/.ansible/cp` for SSH control
    sockets (`/tmp/.ansible/cp/<hash>`). All three paths are in the run's

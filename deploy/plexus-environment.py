@@ -219,6 +219,9 @@ def import_image(args, folder):
         if not existing:
             entry = folder / "approval"
             entry.write_text(actual + "\n", encoding="ascii")
+            # A default ACL on the install folder overrides the umask. The
+            # runner service refuses an approval others can write to.
+            entry.chmod(0o600)
             IMPORTS.mkdir(mode=0o700, exist_ok=True)
             os.link(entry, IMPORTS / data["digest"])
     print(f"Environment {row['id']} version {row['version']} imported. Choose Check in Settings > Ansible Environments.")

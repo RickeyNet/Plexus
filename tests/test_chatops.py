@@ -557,7 +557,7 @@ async def test_commit_preset_needs_confirm_and_playbook_permission(no_job_queue)
     job_id = await _seed_job("admin", permissions={"run": {"roles": ["admin"]}})
     from netcontrol.routes.jobs import job_clone_spec
 
-    await db.create_chatops_job_preset(
+    preset_id = await db.create_chatops_job_preset(
         name="push vlan",
         description="",
         spec=job_clone_spec(await db.get_job(job_id)),
@@ -570,14 +570,18 @@ async def test_commit_preset_needs_confirm_and_playbook_permission(no_job_queue)
     admin = await _admin_chat()
     reply = await dispatcher.handle(admin, "run push vlan", ALL)
     assert reply.title.startswith("Run 'push vlan' with commit?")
-    assert reply.actions[0].command == "run push vlan confirm" and reply.actions[0].danger
+    confirm = f'run "push vlan" confirm:{preset_id}'
+    assert reply.actions[0].command == confirm and reply.actions[0].danger
+    # The name alone confirms nothing: the preset may have changed.
     reply = await dispatcher.handle(admin, "run push vlan confirm", ALL)
+    assert reply.ok is False and "no longer valid" in reply.text
+    reply = await dispatcher.handle(admin, confirm, ALL)
     assert reply.ok and reply.title.startswith("Job #")
     queued = await db.get_job(_job_id(reply))
     assert not queued["dry_run"]
 
     operator = await _chat("slack", "U0OPER001", await _plexus_user("operator", ["chatops", "jobs", "jobs.write"]))
-    reply = await dispatcher.handle(operator, "run push vlan confirm", ALL)
+    reply = await dispatcher.handle(operator, confirm, ALL)
     assert reply.ok is False and "not allowed to run" in reply.text
 
 

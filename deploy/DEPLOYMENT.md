@@ -1281,7 +1281,8 @@ with a compatible runner can still fail this check. If an upgrade left an
 
 For different pins, provision an approved local runner image on each host.
 It needs Python, Ansible, ansible-runner 2.4, the pinned packages and
-collections, and must work read-only as user 1000 with `HOME=/tmp`.
+collections, and must work read-only as user 1000 with `HOME=/tmp`. If the
+image names user 1000 in `/etc/passwd`, its home there must be `/tmp` too.
 Get its immutable ID with `docker image inspect --format '{{.Id}}' IMAGE`.
 As root, add one line to `state/runner-status/broker.conf` using the
 **Content digest** under **Pinned content** and the full image ID:
