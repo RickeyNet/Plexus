@@ -301,7 +301,9 @@ def _block(host: dict[str, Any]) -> dict[str, Any]:
 
 
 def _name_keys(name: str) -> list[str]:
-    """The unknown-neighbor ids discovery may have given a host of this name."""
+    """Neighbor ids a host can claim by name alone. Discovery uses
+    ``ext_<name>@<address>`` when several addresses share a short name;
+    the host name cannot tell us which switch link belongs to it."""
     if not name:
         return []
     if _is_address(name):
@@ -524,12 +526,15 @@ def machine_at(hosts: Iterable[dict[str, Any]], address: str) -> dict[str, Any] 
     return found[0] if len(found) == 1 else None
 
 
-def resolve_end(hosts: Iterable[dict[str, Any]], text: str) -> tuple[str, dict[str, Any] | None]:
+def resolve_end(
+    hosts: Iterable[dict[str, Any]], text: str, *, is_service_name: Callable[[str], bool] | None = None
+) -> tuple[str, dict[str, Any] | None]:
     """``(what to trace, the virtual machine)`` for one end of a trace as it
     was typed. An address or a network is traced as it is, with the machine
     that reports the address when one does. The name of a virtual machine
     (any case) becomes the first IPv4 address its guest reports, else its
-    first address. Anything else comes back unchanged.
+    first address. Names the tracer knows as cloud services and anything
+    else that is not a machine come back unchanged.
 
     Raises ``ValueError`` (a message for the person) for a name several
     machines carry and for a machine that reports no address."""
@@ -547,7 +552,7 @@ def resolve_end(hosts: Iterable[dict[str, Any]], text: str) -> tuple[str, dict[s
         for machine in host.get("machines") or []
         if typed and machine["name"].lower() == typed.lower()
     ]
-    if not named:
+    if not named or (is_service_name is not None and is_service_name(typed)):
         return text, None
     if len(named) > 1:
         where = ", ".join(sorted({end["host"] for end in named}))

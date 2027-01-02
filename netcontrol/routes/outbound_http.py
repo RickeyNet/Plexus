@@ -444,7 +444,9 @@ async def send_request(
     headers: dict[str, str] | None = None,
     verify: Any = True,
     timeout_s: float = 10.0,
+    connect_timeout_s: float | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
+    pin_ip: IPAddress | None = None,
     max_bytes: int | None = DEFAULT_MAX_RESPONSE_BYTES,
     total_timeout_s: float | None = None,
     truncate: bool = False,
@@ -456,9 +458,10 @@ async def send_request(
     Raises ``OutboundRequestError`` when the target is rejected and the
     ``httpx`` error on a transport failure. The caller judges the status.
     ``data`` is a form body (``application/x-www-form-urlencoded``).
-    ``transport`` replaces the network layer (tests pass an
-    ``httpx.MockTransport``); nothing is pinned then, as nothing connects.
-    A request sent through an environment proxy is not pinned either.
+    ``transport`` replaces the network layer (tests pass an ``httpx.MockTransport``).
+    With ``pin_ip``, recheck the guard but use only that session member, even
+    if the answers change order. Fail closed when it disappears or a proxy
+    would prevent pinning. The original hostname still governs TLS and Host.
 
     ``max_bytes`` bounds the decoded response body
     (``DEFAULT_MAX_RESPONSE_BYTES`` unless the caller names a limit; ``None``
@@ -468,7 +471,8 @@ async def send_request(
     is returned: for a sender that judges the status and keeps an excerpt,
     where a long answer to a delivered message is not a failure.
 
-    ``timeout_s`` is httpx's timeout per connect / read / write, so a target
+    ``timeout_s`` is httpx's timeout per connect / read / write (override
+    just the connect phase with ``connect_timeout_s``), so a target
     that sends a byte now and then never trips it; ``total_timeout_s``
     bounds the whole exchange (``ExchangeTimeoutError``). Left out, it is
     ``TOTAL_TIMEOUT_FACTOR`` times ``timeout_s`` and at least
@@ -487,10 +491,20 @@ async def send_request(
     if verify is True:
         # Same trust as httpx's own default, without reloading the bundle.
         verify = _system_trust_context()
-    if transport is None:
+    if pin_ip is not None:
+        if pin_ip not in ips:
+            raise OutboundRequestError("The pinned session address is no longer approved")
+        if transport is not None:
+            transport = PinnedTransport(httpx.URL(url).host, [pin_ip], transport)
+        else:
+            transport = pinned_transport(url, [pin_ip], verify)
+            if transport is None:
+                raise OutboundRequestError("The session requires a direct connection to the pinned address")
+    elif transport is None:
         transport = pinned_transport(url, ips, verify)
+    timeout = timeout_s if connect_timeout_s is None else httpx.Timeout(timeout_s, connect=connect_timeout_s)
     async with httpx.AsyncClient(
-        timeout=timeout_s, verify=verify, follow_redirects=False, transport=transport
+        timeout=timeout, verify=verify, follow_redirects=False, transport=transport
     ) as client:
         request_headers = httpx.Headers(headers)
         if "accept-encoding" not in request_headers:

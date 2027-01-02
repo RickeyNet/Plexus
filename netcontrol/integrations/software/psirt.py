@@ -34,7 +34,8 @@ TOKEN_URL = "https://id.cisco.com/oauth2/default/v1/token"
 API_URL = "https://apix.cisco.com/security/advisories/v2"
 
 # openVuln ``OSType`` values that can be queried by version.
-OS_TYPES = ("ios", "iosxe", "iosxr", "nxos", "asa", "ftd", "fmc", "fxos")
+OS_TYPES = ("ios", "iosxe", "iosxr", "nxos", "asa", "ftd", "fmc", "fxos", "aci")
+APIC_PRODUCT = "Cisco Application Policy Infrastructure Controller"
 
 # Product search paging (pageSize/pageIndex are assumed from other openVuln lists).
 PRODUCT_PAGE_SIZE = 100
@@ -72,6 +73,10 @@ class PsirtApiError(RuntimeError):
         super().__init__(message)
         self.status_code = status_code
         self.detail = detail
+
+
+class AciReleaseUnlisted(PsirtApiError):
+    """The catalogue was readable but did not include this switch release."""
 
 
 def _error_detail(resp: httpx.Response | None) -> str:
@@ -162,6 +167,7 @@ class PsirtClient:
         self._min_interval = 1.0 / max(0.05, float(requests_per_second))
         self._lock = asyncio.Lock()
         self._next_slot = 0.0
+        self._aci_releases: set[str] | None = None
 
         self.stats = {"requests": 0, "retries": 0, "rate_limited": 0, "logins": 0}
 
@@ -253,8 +259,76 @@ class PsirtClient:
             raise PsirtApiError(f"Cisco PSIRT has no version query for {os_type or 'this platform'}")
         if not version:
             return []
+        if os_type == "aci":
+            if self._aci_releases is None:
+                self._aci_releases = await self._aci_catalogue()
+            if version not in self._aci_releases:
+                raise AciReleaseUnlisted("Release not listed by Cisco for ACI switches")
+            return await self._aci_pages("OSType/aci", {"version": version})
         body = await self._fetch(f"{API_URL}/OSType/{os_type}", {"version": version})
         return [] if body is None else self._advisories_of(body)
+
+    async def _aci_catalogue(self) -> set[str]:
+        """Once per sync. Do not translate a switch build to a related NX-OS or APIC release."""
+        body = await self._fetch(f"{API_URL}/OS_version/OS_data", {"OSType": "aci"})
+        if isinstance(body, dict) and not body.get("errorCode"):
+            body = body.get("OS_data", body.get("os_data", [body]))
+        if not isinstance(body, list):
+            raise PsirtApiError("Cisco did not return the ACI release catalogue")
+        releases = {
+            row["nos_version"].strip() for row in body
+            if isinstance(row, dict) and _text(row.get("nos_type")).lower() == "aci"
+            and isinstance(row.get("nos_version"), str) and row["nos_version"].strip()
+        }
+        if not releases:
+            raise PsirtApiError("Cisco did not return usable ACI releases")
+        return releases
+
+    async def apic_advisories(self) -> list[dict[str, Any]]:
+        """A wildcard search is not enough: require Cisco's exact product name."""
+        rows = await self._aci_pages("product", {"product": APIC_PRODUCT})
+        return [row for row in rows if f"{APIC_PRODUCT} (APIC)" in row["product_names"]]
+
+    async def _aci_pages(self, path: str, query: dict[str, str]) -> list[dict[str, Any]]:
+        """Require complete evidence for ACI. Never follow a server-supplied URL."""
+        found: dict[str, dict[str, Any]] = {}
+        total = None
+        for page in range(1, 101):
+            body = await self._fetch(f"{API_URL}/{path}", {
+                **query, "productNames": "true", "summaryDetails": "true",
+                "pageIndex": str(page), "pageSize": str(PRODUCT_PAGE_SIZE),
+            })
+            if not isinstance(body, dict) or body.get("errorCode") or not isinstance(body.get("advisories"), list):
+                raise PsirtApiError("Cisco did not confirm the ACI advisory query")
+            paging = body.get("paging")
+            if not isinstance(paging, dict) or not isinstance(paging.get("count"), int) or "next" not in paging:
+                raise PsirtApiError("Cisco did not confirm the ACI advisory count")
+            if total is None:
+                total = paging["count"]
+            rows = self._advisories_of(body)
+            if total != paging["count"] or len(rows) != len(body["advisories"]) or not rows:
+                raise PsirtApiError("Empty or incomplete ACI advisory page")
+            for item, row in zip(body["advisories"], rows, strict=True):
+                if path == "product":
+                    # A wildcard query cannot distinguish APIC from related
+                    # products without the full product list on every hit.
+                    names = item.get("productNames")
+                    if not isinstance(names, list) or not names or any(
+                        not isinstance(name, str) or not any(c.isalpha() for c in name)
+                        or name.strip().lower() in ("na", "n/a", "unknown", "null", "none", "not available")
+                        for name in names
+                    ):
+                        raise PsirtApiError("Cisco did not identify the products on an APIC advisory")
+                    row["product_names"] = [name.strip() for name in names]
+                if row["advisory_id"] in found:
+                    raise PsirtApiError("Repeated ACI advisory page")
+                found[row["advisory_id"]] = row
+            more = _text(paging["next"]).upper() not in ("", "NA", "N/A")
+            if len(found) == total and not more:
+                return list(found.values())
+            if len(found) >= total or not more:
+                raise PsirtApiError("Inconsistent ACI advisory count")
+        raise PsirtApiError("ACI advisory page limit reached")
 
     async def advisories_by_product(
         self, product: str, *, max_pages: int = DEFAULT_PRODUCT_MAX_PAGES

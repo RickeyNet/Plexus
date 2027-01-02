@@ -1,4 +1,4 @@
-"""The measured values of the Hyper-V servers and virtual machines the
+"""The measured values of the Hyper-V servers, datastores and virtual machines the
 availability tracker follows, and the alerts on them.
 
 Pure mapping, no storage: ``entity_values`` reads the inventory of
@@ -11,7 +11,8 @@ machine (the same ``entity_type`` and ``entity_id`` as
   health report of the same agent), how many of its machines run, and the
   memory assigned to them (MB);
 - a **virtual machine**: CPU used (%, the mean load of its virtual
-  processors) and the memory Hyper-V has assigned to it (MB).
+  processors) and the memory Hyper-V has assigned to it (MB);
+- a **datastore**: capacity, free and used bytes and percentage used.
 
 Every metric of an entity's kind is in its ``values``; one that was not read
 is ``None``. ``None`` is a gap in the history: it is stored as "not read",
@@ -22,12 +23,11 @@ a sum needs the value of every running one.
 
 What Windows does not give here (gaps): a machine's disk latency, its
 network traffic, the memory its guest is using and the space its files take;
-a server's storage (its volumes are in the agent's health report, with
-their own alert); the age of a checkpoint. A failover cluster has no values
+a server-wide storage total; the age of a checkpoint. A failover cluster has no values
 of its own.
 
 ``alert_checks`` gives the built-in alerts a set of values raises
-(:data:`ALERTS`: a server short of CPU or of memory) and ``cleared_alerts``
+(:data:`ALERTS`: a server short of CPU or memory, a datastore filling up) and ``cleared_alerts``
 the ones whose value was read and is back under its level.
 ``netcontrol.routes.entity_values`` stores the values and raises and
 resolves the alerts.
@@ -38,6 +38,7 @@ from __future__ import annotations
 from typing import Any
 
 from netcontrol.integrations.hyperv.availability import (
+    KIND_DATASTORE,
     KIND_HOST,
     KIND_VM,
     PROVIDER,
@@ -45,7 +46,7 @@ from netcontrol.integrations.hyperv.availability import (
     host_entity_id,
     vm_entity_id,
 )
-from netcontrol.integrations.vsphere.metrics import Alert, Metric
+from netcontrol.integrations.vsphere.metrics import Alert, Metric, datastore_values
 
 __all__ = [
     "ALERTS",
@@ -63,6 +64,10 @@ CPU_PCT = "hyperv_cpu_pct"
 MEMORY_PCT = "hyperv_memory_pct"
 MEMORY_ASSIGNED_MB = "hyperv_memory_assigned_mb"
 RUNNING_MACHINES = "hyperv_running_machines"
+STORAGE_USED_PCT = "hyperv_storage_used_pct"
+STORAGE_USED_BYTES = "hyperv_storage_used_bytes"
+STORAGE_FREE_BYTES = "hyperv_storage_free_bytes"
+STORAGE_CAPACITY_BYTES = "hyperv_storage_capacity_bytes"
 
 # Every value kept, in the order the charts show them.
 METRICS: dict[str, Metric] = {
@@ -70,12 +75,17 @@ METRICS: dict[str, Metric] = {
     MEMORY_PCT: Metric("Memory used", "%"),
     MEMORY_ASSIGNED_MB: Metric("Memory assigned to virtual machines", "MB"),
     RUNNING_MACHINES: Metric("Virtual machines running", "count"),
+    STORAGE_USED_PCT: Metric("Storage used", "%"),
+    STORAGE_USED_BYTES: Metric("Storage used", "bytes"),
+    STORAGE_FREE_BYTES: Metric("Storage free", "bytes"),
+    STORAGE_CAPACITY_BYTES: Metric("Storage capacity", "bytes"),
 }
 
 # The metrics each kind of entity has. A failover cluster has none of its own.
 KIND_METRICS: dict[str, tuple[str, ...]] = {
     KIND_HOST: (CPU_PCT, MEMORY_PCT, MEMORY_ASSIGNED_MB, RUNNING_MACHINES),
     KIND_VM: (CPU_PCT, MEMORY_ASSIGNED_MB),
+    KIND_DATASTORE: (STORAGE_USED_PCT, STORAGE_USED_BYTES, STORAGE_FREE_BYTES, STORAGE_CAPACITY_BYTES),
 }
 
 
@@ -124,7 +134,7 @@ def _vm_values(vm: dict[str, Any], holder: dict[str, Any] | None) -> dict[str, f
 
 
 def entity_values(inventory: object) -> list[dict[str, Any]]:
-    """One row per tracked server and virtual machine of an inventory:
+    """One row per tracked server, datastore and virtual machine of an inventory:
     ``entity_type``, ``entity_id``, ``name``, ``kind``, ``site``,
     ``host_id`` (the inventory host a server is), ``values``
     (``{metric: number or None}``, every metric of its kind) and ``detail``
@@ -138,6 +148,8 @@ def entity_values(inventory: object) -> list[dict[str, Any]]:
     for vm in _rows(inventory, "virtual_machines"):
         holder = hosts.get(int(vm["holder_id"])) if vm.get("holder_id") is not None else None
         by_id[vm_entity_id(str(vm.get("uid") or ""))] = _vm_values(vm, holder)
+    for volume in _rows(inventory, "datastores"):
+        by_id[volume["uid"]] = datastore_values(volume, KIND_METRICS[KIND_DATASTORE])
     out: list[dict[str, Any]] = []
     for record in entity_records(inventory):
         kind = str((record.get("meta") or {}).get("kind") or "")
@@ -163,16 +175,20 @@ def entity_values(inventory: object) -> list[dict[str, Any]]:
 
 HOST_CPU = "host_cpu"
 HOST_MEMORY = "host_memory"
+DATASTORE_FULL = "datastore_full"
 
 # The levels of the same alerts on a vSphere host.
 ALERTS: tuple[Alert, ...] = (
     Alert(HOST_CPU, KIND_HOST, CPU_PCT, 90.0, 95.0),
     Alert(HOST_MEMORY, KIND_HOST, MEMORY_PCT, 90.0, 95.0),
+    Alert(DATASTORE_FULL, KIND_DATASTORE, STORAGE_USED_PCT, 85.0, 95.0),
 )
 ALERT_NAMES: tuple[str, ...] = tuple(alert.name for alert in ALERTS)
 
 
 def _message(alert: Alert, row: dict[str, Any], value: float) -> str:
+    if alert.name == DATASTORE_FULL:
+        return f"Hyper-V datastore {row['name']} is filling up ({value:.1f}% used)"
     what = "CPU" if alert.name == HOST_CPU else "memory"
     return f"Hyper-V server {row['name']} is using {value:.1f}% of its {what}"
 

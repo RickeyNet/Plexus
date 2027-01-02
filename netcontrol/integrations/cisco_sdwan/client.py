@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import logging
-import math
+import json
 import re
 import secrets
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
-from email.utils import parsedate_to_datetime
+from datetime import datetime
+from ipaddress import IPv4Address
 from typing import Any
+from uuid import UUID
 
 import httpx
 
@@ -20,6 +21,8 @@ from netcontrol.integrations.http_common import (
     certificate_refusal,
     clean_ca_pem,
     guard_api_host,
+    private_http_exchange,
+    rate_delay,
     retry_delay,
     validate_https_host,
 )
@@ -32,6 +35,18 @@ LOGOUT = "/logout"
 SERVER = "/dataservice/client/server"
 SITES = "/dataservice/device/bfd/sites/detail"
 BFD = "/dataservice/data/device/state/BFDSessions"
+QUALITY = "/dataservice/statistics/approute/page"
+ALARMS = "/dataservice/alarms/page"
+ALARM_DETAIL = "/dataservice/alarms/uuid/"
+ROUTES = "/dataservice/device/ip/routetable"
+POLICY = "/dataservice/template/policy"
+DATA_POLICY = f"{POLICY}/definition/data/"
+POLICY_READS = {
+    "central": f"{POLICY}/vsmart",
+    "site": f"{POLICY}/list/site",
+    "vpn": f"{POLICY}/list/vpn",
+    "dataprefix": f"{POLICY}/list/dataprefix",
+}
 BUCKETS = ("siteup", "sitepartial", "sitedown")
 READS = {
     "controllers": "/dataservice/system/device/controllers",
@@ -40,6 +55,7 @@ READS = {
     **dict.fromkeys(BUCKETS, SITES),
     "transports": "/dataservice/device/tloc",
     "tunnels": BFD,
+    "quality": QUALITY,
 }
 DATASET_SECONDS = 240
 MAX_BYTES = 16 * 1024 * 1024
@@ -56,24 +72,12 @@ def _manager_lease(origin: str):
 class CiscoSdwanApiError(RuntimeError):
     """Only locally authored messages; never include a response, request or cursor."""
 
-    def __init__(self, detail: str, kind: str = "invalid", *, stop: bool = False):
+    def __init__(self, detail: str, kind: str = "invalid", *, stop: bool = False, read: str = ""):
         super().__init__(detail)
         self.detail = detail
         self.kind = kind
         self.stop = stop
-
-
-def _rate_delay(attempt: int, response: httpx.Response) -> float:
-    # The common helper caps Retry-After. Manager may ask for a longer pause.
-    value = response.headers.get("retry-after", "").strip()
-    delay = retry_delay(attempt, rate_limited=True)
-    with suppress(ValueError):
-        seconds = float(value)
-        if math.isfinite(seconds) and seconds >= 0:
-            return max(1.0, seconds)
-    with suppress(TypeError, ValueError, OverflowError, OSError):
-        return max(1.0, parsedate_to_datetime(value).timestamp() - time.time())
-    return delay
+        self.read = read
 
 
 def _json(response: httpx.Response) -> Any:
@@ -83,6 +87,13 @@ def _json(response: httpx.Response) -> Any:
         raise CiscoSdwanApiError("Manager did not return JSON") from None
 
 
+def validate_base_url(address: str) -> str:
+    try:
+        return str(httpx.URL(validate_https_host(address, MANAGER))).rstrip("/")
+    except httpx.InvalidURL:
+        raise ValueError("Invalid Manager address") from None
+
+
 class CiscoSdwanClient:
     """The caller selects a dataset, never a method, URL or arbitrary query."""
 
@@ -90,7 +101,7 @@ class CiscoSdwanClient:
         self, base_url: str, username: str, password: str, *, ca_pem: str = "",
         transport: httpx.MockTransport | None = None,
     ) -> None:
-        self.base_url = str(httpx.URL(validate_https_host(base_url, MANAGER))).rstrip("/")
+        self.base_url = validate_base_url(base_url)
         if not username.strip() or not password:
             raise ValueError("Manager username and password are required")
         self._credentials = {"j_username": username, "j_password": password}
@@ -156,7 +167,10 @@ class CiscoSdwanClient:
             raise CiscoSdwanApiError("Could not save Manager rate limit", "busy", stop=True) from None
 
     async def _exchange(self, path: str, params: dict[str, str] | None = None) -> httpx.Response:
-        if path not in {LOGIN, TOKEN, SERVER, LOGOUT, *READS.values()}:
+        if path not in {LOGIN, TOKEN, SERVER, LOGOUT, ROUTES, ALARMS, *READS.values(), *POLICY_READS.values()} and not any(
+            path.startswith(prefix) and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", path[len(prefix):])
+            for prefix in (DATA_POLICY, ALARM_DETAIL)
+        ):
             raise ValueError("Unsupported Manager operation")
         method = "POST" if path in (LOGIN, LOGOUT) else "GET"
         headers = {}
@@ -168,38 +182,23 @@ class CiscoSdwanClient:
             url = httpx.URL(self.base_url + path, params=params)
         except (UnicodeError, httpx.InvalidURL):
             raise CiscoSdwanApiError("Invalid Manager continuation") from None
-        # httpx logs the URL at INFO and httpcore can log response cookies
-        # at DEBUG. Silence only this exchange, not other tasks' HTTP logs.
-        task = asyncio.current_task()
-
-        def other_task(record: logging.LogRecord) -> bool:
-            try:
-                return asyncio.current_task() is not task
-            except RuntimeError:
-                return True
-
-        loggers = [logging.getLogger(name) for name in ("httpx", "httpcore.http11", "httpcore.http2")]
-        for logger in loggers:
-            logger.addFilter(other_task)
-        try:
+        with private_http_exchange():
             return await send_request(
                 method, str(url), data=self._credentials if path == LOGIN else None,
                 headers=headers, verify=self._verify, transport=self._transport,
                 max_bytes=MAX_BYTES, timeout_s=30,
             )
-        finally:
-            for logger in loggers:
-                logger.removeFilter(other_task)
 
     async def _request(self, path: str, params: dict[str, str] | None = None) -> httpx.Response:
         session_change = path in (LOGIN, LOGOUT)
+        scroll = path in (QUALITY, ALARMS) and params and "scrollId" in params
         for attempt in range(1, 4):
             if (wait := self._paused_until - time.monotonic()) > 0:
                 if wait >= DATASET_SECONDS:
                     raise CiscoSdwanApiError("Manager rate limit exceeds deadline", "rate_limit", stop=True)
                 await asyncio.sleep(wait)
                 self._paused_until = 0
-            if path == BFD:
+            if path in (BFD, ALARMS):
                 await self._bulk.wait()
             await self._normal.wait()
             if self._lease is not None and not await self._lease.held():
@@ -216,23 +215,30 @@ class CiscoSdwanClient:
             except httpx.HTTPError as exc:
                 if certificate_refusal(exc):
                     raise CiscoSdwanApiError("Manager certificate verification failed", "certificate", stop=True) from None
+                if scroll:
+                    # A scroll can advance even if its response never arrives.
+                    raise CiscoSdwanApiError("Manager scroll interrupted", "scroll") from None
                 if session_change or attempt == 3 or not isinstance(exc, httpx.TransportError):
                     raise CiscoSdwanApiError("Manager request failed", "connection") from None
             else:
                 status = response.status_code
                 if status == 429:
                     self.stats["rate_limited"] += 1
-                    await self._pause(_rate_delay(attempt, response))
+                    await self._pause(rate_delay(attempt, response))
                     if attempt == 3 or session_change:
                         raise CiscoSdwanApiError("Manager rate limit reached", "rate_limit", stop=True)
                     self.stats["retries"] += 1
                     continue
+                if path == LOGIN and status == 401:
+                    raise CiscoSdwanApiError("Manager sign-in failed", "login", stop=True)
                 if status == 403:
                     raise CiscoSdwanApiError("Manager denied this read", "refused")
                 if status == 401 or (path != LOGIN and status == 200 and response.content.lstrip().startswith(b"<")):
                     raise CiscoSdwanApiError("Manager session refused or expired", "expired", stop=True)
                 if status == 200:
                     return response
+                if scroll and status in (500, 503):
+                    raise CiscoSdwanApiError("Manager scroll interrupted", "scroll")
                 if status not in (500, 503) or attempt == 3 or session_change:
                     raise CiscoSdwanApiError(f"Manager returned HTTP {status}", "http")
             self.stats["retries"] += 1
@@ -300,14 +306,46 @@ class CiscoSdwanClient:
                 try:
                     return await read()
                 except CiscoSdwanApiError as exc:
-                    if exc.kind != "expired" or self.stats["logins"] != 1:
+                    if exc.kind == "expired" and self.stats["logins"] == 1:
+                        await self._renew()
+                    elif exc.kind != "scroll":
                         raise
-                await self._renew()
                 return await read()
         except TimeoutError:
             if self._paused_until > time.monotonic():
                 raise CiscoSdwanApiError("Manager rate limit exceeds deadline", "rate_limit", stop=True) from None
             raise CiscoSdwanApiError("Manager dataset deadline reached", "timeout", stop=not self._ready) from None
+
+    async def alarm_page(self, window: tuple[datetime, datetime], cursor: str) -> Any:
+        if not self._ready:
+            raise ValueError("Expected a signed-in Manager read")
+        params = {"count": "1000"}
+        if cursor:
+            params["scrollId"] = cursor
+        else:
+            dates = [at.strftime("%Y-%m-%dT%H:%M:%S UTC") for at in window]
+            rule = {"field": "entry_time", "type": "date", "operator": "between", "value": dates}
+            params["query"] = json.dumps({"query": {"condition": "AND", "rules": [rule]}, "size": 10000})
+        return _json(await self._request(ALARMS, params))
+
+    async def alarm_detail(self, alarm_id: str) -> Any:
+        if not self._ready:
+            raise ValueError("Expected a signed-in Manager read")
+        return _json(await self._request(ALARM_DETAIL + str(UUID(alarm_id))))
+
+    async def path_data(self, name: str, key: str = "") -> Any:
+        """Only a system IP or a canonical policy UUID can select a resource."""
+        if not self._ready:
+            raise ValueError("Expected a signed-in Manager read")
+        if name == "routes":
+            return _json(await self._request(ROUTES, {"deviceId": str(IPv4Address(key)), "address-family": "IPv4"}))
+        if name == "definition":
+            try:
+                ident = str(UUID(key))
+            except ValueError:
+                raise CiscoSdwanApiError("Invalid Manager policy identifier") from None
+            return _json(await self._request(DATA_POLICY + ident))
+        return _json(await self._request(POLICY_READS[name]))
 
     async def page(self, name: str, *, count: int = 1000, cursor: str = "") -> Any:
         if name not in READS or not self._ready:
@@ -315,10 +353,13 @@ class CiscoSdwanClient:
         params: dict[str, str] = {}
         if name in BUCKETS:
             params["state"] = name
-        elif name == "tunnels":
+        elif name in ("tunnels", "quality"):
             if not 1 <= count <= 10_000:
-                raise ValueError("BFD count must be between 1 and 10000")
+                raise ValueError("Page count must be between 1 and 10000")
             params["count"] = str(count)
             if cursor:
-                params["startId"] = cursor
+                params["scrollId" if name == "quality" else "startId"] = cursor
+            elif name == "quality":
+                rule = {"field": "entry_time", "type": "date", "operator": "last_n_hours", "value": ["1"]}
+                params["query"] = json.dumps({"query": {"condition": "AND", "rules": [rule]}})
         return _json(await self._request(READS[name], params))

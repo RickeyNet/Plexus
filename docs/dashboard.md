@@ -16,7 +16,8 @@ build your own dashboards with metric charts.
   `floor-plan`.
 - Most panels show data only after devices are polled. Polling is on by
   default on a new install. Devices in **From topology source** mode, including
-  new BIG-IP imports, get their status from collection. Polling modes use
+  new BIG-IP, [Cisco ACI](cisco-aci.md) and Cisco Catalyst SD-WAN imports,
+  get their status from collection. Polling modes use
   ping without a credential. SNMP adds CPU, memory and interfaces.
   SSH, with a service credential, adds VPN tunnels and routes. See
   [Monitoring](monitoring.md) for how polling is set up.

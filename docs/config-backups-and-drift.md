@@ -14,6 +14,10 @@ when a device changes in a way you did not plan.
 What a device's configuration *should* be, rendered from templates, is a
 separate tool: see [Intended configuration](intended-config.md).
 
+For [Cisco ACI configuration history](cisco-aci.md#configuration-history),
+open **Topology > Sources > Config history**. APIC collections record
+selected settings for comparison, without a device backup policy or restore.
+
 ## Where it is and what you need
 
 Open **Configuration** in the sidebar. The page has three tabs:

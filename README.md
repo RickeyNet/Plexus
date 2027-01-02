@@ -5,7 +5,7 @@ your devices, draws how they connect, watches their health, backs up and changes
 their configuration, and records your racks, cables, circuits and addresses.
 Everything is in the browser, with a REST API behind it.
 
-**Scope (current):** inventory devices over SNMP and SSH (Cisco, Juniper, Arista, Fortinet, Palo Alto, HPE Aruba, Netgear, APC and Synology), and accounts and controllers over their own APIs (Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate SDP, OPNsense, VMware vSphere, F5 BIG-IP, AWS, Azure and GCP). What works differs by vendor: see the [vendor monitoring coverage](docs/vendor-monitoring-coverage.md) and the notes below. Plexus is a FastAPI backend with a React interface on PostgreSQL.
+**Scope (current):** inventory devices over SNMP and SSH (Cisco, Juniper, Arista, Fortinet, Palo Alto, HPE Aruba, Netgear, APC and Synology), and accounts and controllers over their own APIs (Meraki, Cato, Cisco FMC, Cisco ACI, Cisco Catalyst SD-WAN, Palo Alto Panorama, Appgate SDP, OPNsense, VMware vSphere, F5 BIG-IP, AWS, Azure and GCP). What works differs by vendor: see the [vendor monitoring coverage](docs/vendor-monitoring-coverage.md) and the notes below. Plexus is a FastAPI backend with a React interface on PostgreSQL.
 
 ![The Plexus Dashboard in the Sandstone theme, with the top bar: a headline says 3 critical alerts are open beside a Show alerts button, above a Needs attention row and the Active Alerts list, which shows six open alerts, three critical and three warnings, each with its device, message, age and an Acknowledge button.](docs/images/dashboard-sandstone.png)
 
@@ -35,7 +35,7 @@ Find what is on the network, see how it connects, and ask whether one address ca
 *A completed Path Trace in the new interface, Sandstone theme, between two invented endpoints: four hops, each one allowing the traffic, with the reverse direction traced too.*
 
 - **[Discovery](docs/discovery.md)** - scan address ranges with SNMP, TCP and ping, and add what answers to the inventory.
-- **Topology map** - links that inventory devices report over CDP and LLDP, on one map with [Meraki](docs/meraki-topology.md), [Cato](docs/cato-topology.md), [Cisco FMC](docs/fmc-topology.md), [Palo Alto Panorama](docs/panorama-topology.md), [Appgate SDP](docs/appgate-topology.md), [OPNsense](docs/opnsense-topology.md), [VMware vSphere](docs/virtualization.md), [F5 BIG-IP](docs/f5-big-ip.md), [AWS](docs/aws-topology.md), [Azure](docs/azure-topology.md) and [GCP](docs/gcp-topology.md).
+- **Topology map** - links that inventory devices report over CDP and LLDP, on one map with [Meraki](docs/meraki-topology.md), [Cato](docs/cato-topology.md), [Cisco FMC](docs/fmc-topology.md), [Cisco ACI](docs/cisco-aci.md), [Cisco Catalyst SD-WAN](docs/cisco-sdwan.md), [Palo Alto Panorama](docs/panorama-topology.md), [Appgate SDP](docs/appgate-topology.md), [OPNsense](docs/opnsense-topology.md), [VMware vSphere](docs/virtualization.md), [F5 BIG-IP](docs/f5-big-ip.md), [AWS](docs/aws-topology.md), [Azure](docs/azure-topology.md) and [GCP](docs/gcp-topology.md).
 - **[Path trace](docs/path-trace.md)** - follow a flow hop by hop through routes, firewall rules and NAT, in both directions. It works from collected data: the sources above, and the routes and configuration backups of Cisco, Arista, Juniper, Fortinet and HPE Aruba devices. What it could not read is shown as unknown, never as allowed.
 - **[Cloud Visibility](docs/cloud-visibility.md)** (AWS, Azure and GCP only) - discover cloud accounts and their networks, gateways and security rules. Experimental, and hidden until an admin shows it.
 
@@ -208,9 +208,11 @@ A new file under `docs/` must be added to `PAGES` in
 - [docs/gcp-topology.md](docs/gcp-topology.md) - GCP in the topology map
 - [docs/cato-topology.md](docs/cato-topology.md) - Cato Networks in the topology map
 - [docs/fmc-topology.md](docs/fmc-topology.md) - Cisco FMC in the topology map
+- [docs/cisco-aci.md](docs/cisco-aci.md) - Cisco ACI setup, APIC faults, health scores, configuration history, path trace and limits
 - [docs/panorama-topology.md](docs/panorama-topology.md) - Palo Alto Panorama in the topology map
 - [docs/appgate-topology.md](docs/appgate-topology.md) - Appgate SDP in the topology map
 - [docs/opnsense-topology.md](docs/opnsense-topology.md) - OPNsense firewalls in the topology map
+- [docs/cisco-sdwan.md](docs/cisco-sdwan.md) - Cisco Catalyst SD-WAN Manager setup, device import, tunnel quality, alarms, path trace, software coverage and limits
 - [docs/f5-big-ip.md](docs/f5-big-ip.md) - F5 BIG-IP account setup, monitoring, backups and paths through virtual servers
 - [docs/meraki-topology.md](docs/meraki-topology.md) - Meraki in the topology map
 - [docs/aruba-switches.md](docs/aruba-switches.md) - HPE Aruba AOS-CX, AOS-Switch / HP ProCurve and Instant On switches
@@ -261,7 +263,7 @@ netcontrol/
 ├── app.py                  # FastAPI application entry (routers, lifespan)
 ├── routes/                 # API route modules and background engines
 ├── drivers/                # Per-vendor device drivers (IOS, NX-OS, Junos, ...)
-├── integrations/           # Meraki, Cato, FMC, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, AWS, Azure, GCP, path trace, software
+├── integrations/           # Meraki, Cato, FMC, Cisco ACI, Cisco Catalyst SD-WAN, Panorama, Appgate, OPNsense, vSphere, F5 BIG-IP, AWS, Azure, GCP, path trace, software
 └── static/frontend/        # React + TypeScript SPA (Vite; build output in dist/)
 routes/
 ├── database.py             # Data layer (PostgreSQL, with the SQL dialect translator)

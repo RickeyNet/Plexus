@@ -84,8 +84,14 @@ async def _holder(uid: str) -> int | None:
 
 
 async def _aged(host: int, seconds: int) -> None:
-    """Make everything the server listed ``seconds`` old."""
+    """Make the server's last complete report and its sightings ``seconds`` old."""
     async with agents.connection() as conn:
+        await conn.execute(
+            """UPDATE hyperv_reports SET received_at = stamp, complete_at = stamp, synced_at = stamp
+               FROM (SELECT NOW() - make_interval(secs => CAST(? AS DOUBLE PRECISION)) AS stamp) aged
+               WHERE host_id = ?""",
+            (seconds, host),
+        )
         await conn.execute(
             """UPDATE hyperv_sightings SET seen_at = NOW() - make_interval(secs => CAST(? AS DOUBLE PRECISION))
                WHERE host_id = ?""",
@@ -382,6 +388,42 @@ async def test_a_holder_that_went_silent_keeps_its_machine_until_its_cluster_has
     takeover["hyperv"]["cluster"]["nodes"][0]["state"] = "down"
     assert (await _reported(digest_2, takeover))["moved"] == 1
     assert await _holder(sample.WEB) == two and len(await _machines()) == 3
+
+
+@pytest.mark.parametrize("source", [sample.NODE_1, sample.LAB])
+async def test_a_fresh_complete_report_takes_a_machine_from_a_stale_holder(source):
+    holder, _, digest = await _server(source)
+    destination, _, incoming = await _server(sample.NODE_2)
+    await _reported(digest, sample.report(source, machines=(sample.WEB,)))
+    web = (await _machines())["web-01"]
+    claim = sample.report(sample.NODE_2, machines=(sample.WEB,))
+    claim["hyperv"]["machines"]["rows"][0]["state"] = "off"
+
+    # The cluster still reports both nodes up. A brief gap is not a move.
+    await _aged(holder, protocol.VIRTUALIZATION_INTERVAL)
+    assert (await _reported(incoming, claim))["held"] == 1
+    assert await _holder(sample.WEB) == holder
+    assert (await _machines())["web-01"]["status"] == "active"
+
+    await _aged(holder, protocol.VIRTUALIZATION_STALE_SECONDS + 60)
+    summary = await _reported(incoming, claim)
+    assert (summary["moved"], summary["created"], summary["held"]) == (1, 0, 0)
+    assert await _holder(sample.WEB) == destination
+    moved = (await _machines())["web-01"]
+    assert (moved["id"], moved["cluster_name"], moved["status"]) == (web["id"], sample.CLUSTER, "offline")
+
+
+async def test_an_old_or_partial_report_cannot_take_a_machine_from_a_stale_holder():
+    (one, _, _), (two, _, digest) = await _cluster_nodes()
+    claim = sample.report(sample.NODE_2, machines=(sample.DB, sample.WEB))
+    await _reported(digest, claim)
+    await _aged(one, protocol.VIRTUALIZATION_STALE_SECONDS + 120)
+    await _aged(two, protocol.VIRTUALIZATION_STALE_SECONDS + 60)
+    assert (await sync.sync_hyperv_host(two))["held"] == 1
+
+    claim["hyperv"]["machines"]["status"] = "partial"
+    assert (await _reported(digest, claim))["held"] == 1
+    assert await _holder(sample.WEB) == one
 
 
 async def test_a_server_outside_the_cluster_is_not_believed_that_a_node_is_down():

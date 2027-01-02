@@ -115,7 +115,9 @@ def test_an_unknown_provider_gives_a_reason():
 
 
 def test_every_organization_provider_has_a_note():
-    assert set(PROVIDER_NOTES) == {"meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "vsphere", "bigip"}
+    assert set(PROVIDER_NOTES) == {
+        "meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "vsphere", "bigip", "cisco_sdwan", "cisco_aci",
+    }
 
 
 def test_a_vsphere_source_has_nothing_to_import_and_says_why():
@@ -215,7 +217,7 @@ def test_a_snapshot_without_device_addresses_gives_a_reason():
     assert importable_devices(snapshot, "cato") == {"devices": [], "reason": NO_DEVICES_REASON}
 
 
-@pytest.mark.parametrize("provider", ["meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "bigip"])
+@pytest.mark.parametrize("provider", ["meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "bigip", "cisco_sdwan", "cisco_aci"])
 def test_the_bundled_sample_of_every_provider_is_read(provider):
     """Every provider's own sample snapshot goes through without error and
     each candidate it yields has the full shape (vendor parity)."""

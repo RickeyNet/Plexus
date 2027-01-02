@@ -138,7 +138,8 @@ async def summary(host_id: int) -> dict | None:
 async def domain_reports() -> list[dict]:
     """Every stored report with what monitoring needs beside it: the
     inventory host (``hostname``, ``ip_address``), how long ago the report
-    came (``age_seconds``, by the database's clock, so a restart or a clock
+    came (``age_seconds``) and the original receipt time (``received_epoch``,
+    both by the database's clock, so a restart or a clock
     step of the application changes nothing), where the sync placed the
     server (``cluster_uid``, ``cluster_id``, ``cluster_name``: the record's
     name) and the agent's latest health and posture reports with the age of
@@ -147,6 +148,7 @@ async def domain_reports() -> list[dict]:
     async with connection(read_only=True) as db:
         cursor = await db.execute(
             """SELECT r.host_id, r.received_at, r.report_json, r.cluster_uid, r.cluster_id,
+                      EXTRACT(EPOCH FROM r.received_at) AS received_epoch,
                       EXTRACT(EPOCH FROM (NOW() - r.received_at)) AS age_seconds,
                       h.hostname, h.ip_address, c.name AS cluster_name,
                       a.health_json, a.posture_json,
@@ -163,7 +165,7 @@ async def domain_reports() -> list[dict]:
         for column in ("health_json", "posture_json"):
             value = row.pop(column)
             row[column.removesuffix("_json")] = json.loads(value) if value else None
-        for column in ("age_seconds", "health_age_seconds"):
+        for column in ("received_epoch", "age_seconds", "health_age_seconds"):
             row[column] = float(row[column]) if row[column] is not None else None
     return rows
 
@@ -296,21 +298,27 @@ async def sighters(vm_uid: str, except_host: int | None, fresh_seconds: int) -> 
         return [int(row["host_id"]) for row in await cursor.fetchall()]
 
 
-async def released(host_id: int, vm_uid: str) -> bool:
+async def released(host_id: int, vm_uid: str, claimant: int, received_at: str, fresh_seconds: int) -> bool:
     """Whether the server ``host_id`` no longer holds the machine in place:
     its agent is not enrolled any more, or it has read its machines in full
-    and does not list this one. A server that never read its list in full,
-    or whose last word still lists the machine, has not let go."""
+    and does not list this one. A stale holder also yields to a fresh,
+    complete list. Check the exact report being synced, not a replacement
+    that may have arrived since the caller read the machine."""
     async with connection(read_only=True) as db:
         cursor = await db.execute(
-            """SELECT r.complete_at IS NOT NULL AS complete,
-                      EXISTS (SELECT 1 FROM hyperv_sightings s
-                              WHERE s.host_id = r.host_id AND s.vm_uid = ?) AS listed
-               FROM hyperv_reports r WHERE r.host_id = ?""",
-            (vm_uid, int(host_id)),
+            f"""SELECT r.complete_at IS NOT NULL AS complete,
+                       EXISTS (SELECT 1 FROM hyperv_sightings s
+                               WHERE s.host_id = r.host_id AND s.vm_uid = ?) AS listed,
+                       r.received_at < NOW() - {_INTERVAL} AND EXISTS (
+                           SELECT 1 FROM hyperv_reports c
+                           WHERE c.host_id = ? AND c.received_at = CAST(CAST(? AS TEXT) AS TIMESTAMPTZ)
+                             AND c.complete_at = c.received_at AND c.received_at >= NOW() - {_INTERVAL}
+                       ) AS stale_takeover
+                FROM hyperv_reports r WHERE r.host_id = ?""",  # nosec B608 - a constant fragment
+            (vm_uid, fresh_seconds, int(claimant), received_at, fresh_seconds, int(host_id)),
         )
         row = await cursor.fetchone()
-        return row is None or (bool(row["complete"]) and not bool(row["listed"]))
+        return row is None or bool(row["stale_takeover"]) or (bool(row["complete"]) and not bool(row["listed"]))
 
 
 async def record_bindings() -> dict[str, dict[str, int]]:

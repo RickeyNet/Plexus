@@ -52,7 +52,9 @@ describe('AlertFeedsTab', () => {
 
   it("shows each feed's settings with Poll Now to an administrator, and the Cato checks' Run Check", () => {
     const html = renderToStaticMarkup(<AlertFeedsTab />);
-    for (const part of ['meraki-settings', 'cato-settings', 'aws-settings', 'azure-settings']) expect(html).toContain(part);
+    for (const part of ['meraki-settings', 'cato-settings', 'aws-settings', 'azure-settings', 'cisco_sdwan-settings', 'cisco_aci-settings']) {
+      expect(html).toContain(part);
+    }
     expect(html).toContain('Run Check: Cato egress vs cloud allow-lists');
     expect(html).toContain('Run Check: Cato shared hosts vs Azure');
     state.buttons[1].onClick?.();

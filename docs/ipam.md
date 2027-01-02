@@ -42,6 +42,7 @@ badge per holder:
 | **Cato** | A network range in a site's configuration (its range settings and Wi-Fi SSID subnets), or a range Cato hands remote users (a VPN pool): a range of the dynamic IP allocation policy, or the account's default remote user range (entered in the source's settings; Cato's default `10.41.0.0/16` is assumed when it is empty, see [Cato topology](cato-topology.md#ipam)). A range a site only presents, listed by Cato's range lookup but not in the site's configuration, is not a subnet. For a site whose configuration was not read (**Site and network configuration** off, a site past the 250-site cap, or a refused query), every range of the lookup is listed. |
 | **Appgate SDP** | A network range configured for a site (its network subnets and the networks of its Gateways' interfaces), or a network of an IP pool the clients get their tunnel address from (a VPN pool). |
 | **F5 BIG-IP** | A connected subnet of a self IP on the [active appliance](f5-big-ip.md#topology-map-and-path-trace). Static routes do not make the appliance a holder. |
+| **Cisco Catalyst SD-WAN** (`cisco_sdwan`) | [Connected service subnets](cisco-sdwan.md#topology-map-and-path-trace) on a WAN edge. A remote route learned across the fabric does not make this edge a holder. |
 | **Plexus** | A subnet an admin defined in Plexus with **+ Define Subnet**. |
 | **NetBox**, **phpIPAM**, **Infoblox** | A prefix synced from that external IPAM system. |
 
@@ -52,6 +53,9 @@ with several is held by each of them, for example **On-prem** and
 Only configured address space is a subnet. A range that something only
 refers to is never one:
 
+- [Cisco ACI](cisco-aci.md#topology-map-and-path-trace) uses learned
+  addresses and external security prefixes for path tracing. Neither
+  establishes subnet ownership in IPAM.
 - Of a cloud account only networks (a VPC, a VNet) and their subnets are
   listed, each with every range it holds (IPv4 and IPv6), not the
   destination of a route or a rule of a security group or of a network ACL.

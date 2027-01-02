@@ -417,7 +417,7 @@ async def _require_new_vm(request: Request, tenant_id: Any, cluster_id: Any) -> 
 
 
 async def _vm_scope_filters(request: Request) -> dict:
-    """``db.list_virtual_machines`` keywords keeping a scoped caller's VMs
+    """Inventory and health query keywords keeping a scoped caller's VMs
     (SQL, before the limit): those of their tenants and of the clusters
     whose site or member hosts they reach. ``{}`` when unrestricted."""
     scope = await request_scope(request)
@@ -735,7 +735,7 @@ async def virtualization_health_api(request: Request) -> dict:
         states = [row for row in states if _in_health_scope(row, host_ids)]
     clusters = await _readable(request, "cluster", await db.list_clusters())
     machines = await _readable(
-        request, "virtual_machine", await db.list_virtual_machines(**await _vm_scope_filters(request))
+        request, "virtual_machine", await db.list_vm_health_records(**await _vm_scope_filters(request))
     )
     bound = await hyperv_store.record_bindings()
     return virtualization_health.build_health(

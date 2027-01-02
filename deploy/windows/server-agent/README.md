@@ -188,8 +188,8 @@ tries again after five minutes.
 ## Hyper-V
 
 Every 5 minutes, and when the service starts, it sends a third report about
-the server as a Hyper-V server. It reads the local Hyper-V provider only
-(`root\virtualization\v2`) and, on a node of a failover cluster, the local
+the server as a Hyper-V server. It reads local volumes (`root\cimv2`),
+the Hyper-V provider (`root\virtualization\v2`) and, on a node of a failover cluster, the local
 cluster provider (`root\MSCluster`). It connects to no other server, runs no
 command, signs in to no guest and changes nothing.
 
@@ -200,6 +200,19 @@ command, signs in to no guest and changes nothing.
 | Network adapters | Each adapter's identity, label and MAC address and, when the guest reports them, its addresses and masks |
 | Virtual switches | Name and health |
 | Failover cluster | The cluster's name and each node's name and state |
+| Storage (0.9.0 onward) | Cluster Shared Volumes on a node, or the local fixed volumes holding VM configurations and virtual hard disks on a standalone server. Each has a Windows volume identity, name, state, capacity and free bytes when available |
+
+Update Plexus before the agent. On **Virtualization > Datastores** a shared
+volume appears once per cluster. The agent compares current settings and
+disk paths to local drive letters, volume device paths and folder mounts
+reported by `Win32_Volume`. It does not open files or follow network paths.
+It lists at most 256 volumes and marks a cut list incomplete. If adding
+storage would put the report over 4 MiB, it sends the report without storage.
+This leaves the last reading in place without extending its 15-minute lifetime.
+When the cluster gives only a friendly name, the agent looks up the local
+volume device ID by that mount. Without a match it marks the list incomplete
+instead of reporting the same volume under a second identity.
+The `volumes` setting and filesystem alert on the inventory host are separate.
 
 A value Hyper-V does not give is sent as unknown, never as zero: a disk
 without a size, memory in a unit that is not megabytes, a processor without
@@ -236,11 +249,18 @@ the two failures it can see:
 
 In both cases Plexus keeps the server's machines as last reported.
 
+For storage the same restricted account needs **Enable Account** on
+`root\cimv2` to read `Win32_Volume` (also used for health) and, on cluster
+nodes, read access to `MSCluster_ClusterSharedVolume` in `root\MSCluster`.
+No remote access, write rights or cluster management commands are needed.
+If the volume list cannot be read, machines still report. If only the space
+read fails, the cluster's own state is still available and the sizes stay blank.
+
 Not covered: a list that is shown in part (some machines hidden from the
 account) is taken as complete; virtual hard disk usage, files and
 checkpoints; the disk and network rates of a machine and the memory its
 guest uses; which switch an adapter is connected to; Storage Spaces Direct
-and Cluster Shared Volumes (the server's own disks and pools are in
+internals (the server's own disks and pools are in
 [Storage health](#storage-health)). Plexus knows a failover
 cluster by its name: two clusters with one name are told apart only by
 their nodes not naming each other. The Hyper-V readers were checked

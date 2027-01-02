@@ -83,10 +83,12 @@ from typing import Any
 from netcontrol.integrations.cato import network_rules as cato_network_rules
 from netcontrol.integrations.meraki.subnets import site_gateways
 from netcontrol.integrations.pathtrace import (
+    aci,
     apps as trace_apps,
     identity,
     policy_routes,
     ports as port_sets,
+    sdwan,
     services as managed_services,
 )
 from netcontrol.integrations.pathtrace.cloud import CloudAdapter
@@ -235,6 +237,8 @@ _PROVIDER_NAMES = {
     "panorama": "Palo Alto Panorama",
     "appgate": "Appgate SDP",
     "opnsense": "OPNsense firewall",
+    "cisco_sdwan": "Cisco Catalyst SD-WAN",
+    "cisco_aci": "Cisco ACI",
 }
 # Who reports the state of a link, by the provider of the snapshot it is from.
 _REPORTERS = {
@@ -244,6 +248,8 @@ _REPORTERS = {
     "panorama": "Panorama",
     "appgate": "Appgate",
     "opnsense": "OPNsense",
+    "cisco_sdwan": "Cisco Catalyst SD-WAN Manager",
+    "cisco_aci": "Cisco APIC",
     "aws": "AWS",
     "azure": "Azure",
     "gcp": "Google Cloud",
@@ -298,6 +304,7 @@ class _Arrival:
     address: str = ""  # the previous device's address towards this hop
     network: str = ""  # the id of the VPC or VNet a cloud gateway hands the flow to
     prev: Any = None
+    service_vpn: str = ""  # Preserved across an SD-WAN tunnel, never inferred at the remote end.
 
 
 @dataclass
@@ -344,6 +351,8 @@ class _Walk:
     # ``source_text`` for the latter.
     source_unknown: bool = False
     source_text: str = ""
+    # A known outbound decision is insufficient to decide an SD-WAN NAT round trip.
+    sdwan_breakout: bool = False
     # The request left to the internet with the device's local address
     # (``Tracer._direct_source``): the flow keeps the source it started
     # with until it crosses the internet to a place on the map, where it is
@@ -1035,6 +1044,7 @@ class Tracer:
     ) -> None:
         self.nodes: dict[Any, dict] = {n["id"]: n for n in graph.get("nodes") or [] if isinstance(n, dict)}
         self.snapshots = snapshots
+        self._aci: dict[int, aci.Fabric] = {}
         self.host_forwarding = host_forwarding
         self.subnets = [s for s in subnets if isinstance(s, dict)]
         # Graph node -> where the device on its local network was placed
@@ -1074,6 +1084,7 @@ class Tracer:
         self.between: dict[frozenset, list[dict]] = {}
         self.linked: dict[Any, list[Any]] = {}  # node -> the nodes those links join it to
         self.adjacency: dict[Any, list[tuple[Any, int, dict]]] = {}
+        self._attachment_ends: set[Any] = set()
         self.tunnels: dict[int, dict[Any, list[tuple[Any, dict]]]] = {}
         for edge in graph.get("edges") or []:
             a, b = edge.get("from"), edge.get("to")
@@ -1083,10 +1094,14 @@ class Tracer:
                 self.linked.setdefault(a, []).append(b)
                 self.linked.setdefault(b, []).append(a)
             self.between.setdefault(_pair(a, b), []).append(edge)
+            if edge.get("protocol") == "aci-attachment":
+                self._attachment_ends.add(a)  # EPG or Out, never a transit switch
             if self._down(edge):
                 continue
             cost = 2 if edge.get("protocol") == "vpn-ipsec" else 1
             self.adjacency.setdefault(a, []).append((b, cost, edge))
+            if edge.get("provider") == "cisco_sdwan" and edge.get("protocol") == "vpn":
+                continue  # A directed BFD session is neither bidirectional nor an AutoVPN link.
             self.adjacency.setdefault(b, []).append((a, cost, edge))
             parts = str(edge.get("id") or "").split(":")
             if edge.get("protocol") == "vpn" and len(parts) > 2 and parts[0] == "meraki":
@@ -1169,12 +1184,16 @@ class Tracer:
         if gid in self._blocks:
             return self._blocks[gid]
         found: tuple[dict | None, int | None] = (None, None)
-        for org_ref, node_id, _provider in self.refs_of.get(gid, []):
+        for org_ref, node_id, provider in self.refs_of.get(gid, []):
             block = (self.snap_nodes.get((org_ref, node_id)) or {}).get("forwarding")
             if isinstance(block, dict):
                 found = (block, org_ref)
                 break
-        if found[0] is None and isinstance(gid, int) and isinstance(self.host_forwarding.get(gid), dict):
+            if provider in ("cisco_sdwan", "cisco_aci"):
+                # A system IP on an imported edge is not evidence of a connected network.
+                found = (None, org_ref)
+                break
+        if found == (None, None) and isinstance(gid, int) and isinstance(self.host_forwarding.get(gid), dict):
             found = (self.host_forwarding[gid], None)
         self._blocks[gid] = found
         return found
@@ -2251,7 +2270,12 @@ class Tracer:
                 text = f"{why}, so where the replies go is not known."
             else:
                 text = f"{_sentence_item(unknown)}, so where the replies come from is not known."
-            result["reply"]["summary"] = f"Not traced: {text}"
+            if request.sdwan_breakout:
+                result["reply"]["summary"] = f"Could not be decided: {text}"
+                if request.asked is not None:
+                    result["reply"]["ports"] = port_sets.to_json(port_sets.uniform(UNKNOWN, request.asked))
+            else:
+                result["reply"]["summary"] = f"Not traced: {text}"
             result["asymmetric"] = {"status": "unknown", "text": f"The replies were not traced: {text}"}
         elif request.delivered:
             back = Flow(request.flow.dst, request.flow.src, protocol, request.flow.dst_ports, ephemeral)
@@ -2285,7 +2309,8 @@ class Tracer:
             if backward["ports"] is not None:
                 both = port_sets.combine(both, port_sets.from_json(backward["ports"], request.asked))
             result["ports"] = port_sets.to_json(both)
-        if reply is None or _VERDICT_RANK[forward["verdict"]] >= _VERDICT_RANK[backward["verdict"]]:
+        request_only = reply is None and not request.sdwan_breakout
+        if request_only or _VERDICT_RANK[forward["verdict"]] >= _VERDICT_RANK[backward["verdict"]]:
             result["verdict"], result["summary"] = forward["verdict"], forward["summary"]
         else:
             result["verdict"], result["summary"] = backward["verdict"], f"Replies: {backward['summary']}"
@@ -2592,7 +2617,14 @@ class Tracer:
                 arrival = self._cloud(arrival, walk, *cloud)
                 continue
             block, org_ref = self.forwarding(arrival.node)
-            if block is not None:
+            if block is not None and block.get("aci") and org_ref is not None:
+                if org_ref not in self._aci:
+                    self._aci[org_ref] = aci.Fabric(self.snapshots[org_ref])
+                self._aci[org_ref].walk(self, arrival, walk, org_ref, block["aci"])
+                return walk
+            if block is not None and block.get("sdwan") and org_ref is not None:
+                arrival = self._sdwan(arrival, walk, block, org_ref)
+            elif block is not None:
                 arrival = self._device(arrival, walk, block, org_ref)
             else:
                 self._fallback(arrival, walk)
@@ -2605,6 +2637,69 @@ class Tracer:
         return walk
 
     # ── A device with forwarding data ──────────────────────────────────────
+
+    def _sdwan(self, at: _Arrival, walk: _Walk, block: dict, org_ref: int) -> _Arrival | None:
+        current = self._new_hop(at.node, at.edge, at.label)
+        walk.hops.append(current)
+        items, flow, routes = current["items"], walk.flow, block["routes"]
+        node_id = next(node for org, node, _ in self.refs_of[at.node] if org == org_ref)
+        node = self.snap_nodes[org_ref, node_id]
+        if node.get("status") not in ("online", "alerting") or flow.dst_unknown or flow.src.version != 4:
+            items.append(item(ROUTE, UNKNOWN, "SD-WAN", "The edge state or IPv4 endpoints are not confirmed."))
+            return None
+        vpn = at.service_vpn or (sdwan.service_vpn(routes, flow.src) if at.first else "")
+        if not vpn:
+            items.append(item(ROUTE, UNKNOWN, "SD-WAN", "The source does not identify one connected service VPN."))
+            return None
+        direction = "tunnel" if at.service_vpn else "service"
+        current["in"] = at.label or f"Service VPN {vpn}"
+        action = sdwan.policy(self.snapshots[org_ref].get("sdwan_policy"), node["site"], vpn, direction, flow, items)
+        if not action:
+            return None
+        route = sdwan.lookup(routes, "0" if action == "internet" else vpn, flow.dst, items)
+        if not route:
+            return None
+        prefix = route["prefix"]
+        if action == "internet":
+            if route["kind"] != "transport" or not _public_dst(flow) or walk.dest is not None:
+                items.append(item(ROUTE, UNKNOWN, "VPN 0", "No confirmed internet exit to this destination."))
+                return None
+            current["out"] = route["interface"]
+            text = f"{prefix} via {route['next_hop']} on {route['interface']} to the internet."
+            items.append(item(ROUTE, OK, "VPN 0", text))
+            walk.source_unknown = True
+            walk.sdwan_breakout = True
+            walk.source_text = "Manager does not report the translated public address"
+            items.append(item(NAT, INFO, "Direct internet access", walk.source_text + "."))
+            return _Arrival(node=None, kind="wan", label=current["out"], prev=at.node)
+        if route["kind"] == "connected":
+            if walk.dest not in (None, at.node) or sdwan.service_vpn(routes, flow.dst) != vpn:
+                items.append(item(ROUTE, UNKNOWN, "SD-WAN", "The selected destination or its VPN is ambiguous."))
+                return None
+            current["out"] = route["interface"]
+            items.append(item(ROUTE, OK, f"VPN {vpn}", f"{prefix} is connected on {route['interface']}."))
+            walk.delivered = True
+            return None
+        if route["kind"] != "omp":
+            items.append(item(ROUTE, UNKNOWN, f"VPN {vpn}", f"The next hop for {prefix} is not understood."))
+            return None
+        target = self.graph_of.get((org_ref, route["peer"]["org_node"]))
+        remote, fabric = self.forwarding(target)
+        if target is None or not (remote or {}).get("sdwan") or fabric != org_ref:
+            items.append(item(ROUTE, UNKNOWN, "OMP", f"No unique edge in this fabric for {route['system_ip']}."))
+            return None
+        current["out"] = f"OMP to {self.label(target)}"
+        items.append(item(ROUTE, OK, f"OMP, VPN {vpn}", f"{prefix} via {route['system_ip']} ({route['color']})."))
+        links = [
+            e for e in self.between.get(_pair(at.node, target), [])
+            if e.get("provider") == "cisco_sdwan" and e.get("protocol") == "vpn" and e["from"] == at.node
+            and str(e.get("id")).startswith(f"meraki:{org_ref}:")
+        ]
+        edge = sdwan.tunnel(route, links, items)
+        if edge is None:
+            return None
+        return _Arrival(node=target, edge=edge["id"], kind="vpn", service_vpn=vpn,
+                        label=f"VPN {vpn} from {self.label(at.node)}", prev=at.node)
 
     def _ingress(self, at: _Arrival, flow: Flow, interfaces: list[dict], routes: list[dict]) -> dict | None:
         """The interface the flow comes in on. Where it starts, the one whose
@@ -4367,7 +4462,7 @@ class Tracer:
             cost, _order, at = heapq.heappop(heap)
             if at == goal:
                 break
-            if cost > best.get(at, cost):
+            if cost > best.get(at, cost) or (at != start and at in self._attachment_ends):
                 continue
             for other, step, edge in self.adjacency.get(at, []):
                 total = cost + step

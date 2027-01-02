@@ -26,10 +26,12 @@ Pure (no I/O): the inventory is passed in.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from ipaddress import ip_address
 from typing import Any
 
 from netcontrol.drivers import registered_device_types, supports_config_capture
-from netcontrol.integrations.provider_keys import provider_key
+from netcontrol.integrations.meraki.normalize import InventoryIndex
+from netcontrol.integrations.provider_keys import FABRIC_PROVIDERS, provider_key
 from netcontrol.integrations.software.versions import DEVICE_TYPE_PLATFORMS, classify_host, snapshot_platform
 from netcontrol.routes.host_identity import host_ip_problem
 
@@ -48,6 +50,8 @@ DEVICE_NODE_PREFIXES: dict[str, tuple[str, ...]] = {
     "appgate": ("a:",),
     "opnsense": ("d:",),
     "bigip": ("d:",),
+    "cisco_sdwan": ("d:",),
+    "cisco_aci": ("topology/pod-",),
 }
 
 # What a provider's own devices are, and why Plexus can only ping them:
@@ -74,6 +78,15 @@ PROVIDER_NOTES: dict[str, str] = {
         "Plexus adds BIG-IP appliances by management address. New hosts get their status "
         "from the BIG-IP collection. Existing hosts keep their monitoring settings."
     ),
+    "cisco_sdwan": (
+        "Plexus adds controllers and WAN edges with a unique system IP. This identifies the device in the fabric "
+        "and may not be reachable directly. New hosts use Manager status. A matching address or name alone "
+        "cannot link an existing host."
+    ),
+    "cisco_aci": (
+        "Only controllers, leaves and spines with a unique fabric address can be imported. This address may not "
+        "be reachable outside the fabric. New hosts use the state reported by APIC."
+    ),
     "opnsense": (
         "OPNsense firewalls are polled over SNMP through the generic path once an SNMP profile is assigned. "
         "Their configuration backup comes from the OPNsense collection (config.xml over the API), not from "
@@ -99,6 +112,11 @@ NO_SNAPSHOT_REASON = "This source has not been collected yet. Collect it first, 
 NO_DEVICES_REASON = "The latest collection of this source found no devices with a management address."
 
 
+def fabric_conflict(provider: str) -> str:
+    label = "Cisco ACI" if provider == "cisco_aci" else "Cisco SD-WAN"
+    return f"Inventory conflict with a {label} device. No link was made."
+
+
 def _device_types_by_platform() -> dict[str, str]:
     """platform -> the inventory device type of it that has a driver, or
     that is polled over SNMP without one."""
@@ -121,6 +139,9 @@ def device_platform(provider: str, node: dict) -> str:
 def device_type_for(provider: str, node: dict) -> str:
     """The inventory device type a device node gets: the driver of its
     platform, the SNMP-only type of it, or ``icmp_only``."""
+    if provider in FABRIC_PROVIDERS:
+        # A fabric address is not necessarily an SSH/SNMP endpoint.
+        return ICMP_ONLY
     return _device_types_by_platform().get(device_platform(provider, node), ICMP_ONLY)
 
 
@@ -148,6 +169,10 @@ def _existing(node: dict, ip: str, hosts_by_ip: Mapping[str, dict], hosts_by_id:
             host = hosts_by_id.get(int(host_id)) if host_id is not None else None
         except TypeError, ValueError:
             host = None
+    return host
+
+
+def _host_summary(host: dict | None) -> dict | None:
     if host is None:
         return None
     return {
@@ -163,6 +188,9 @@ def importable_devices(
     snapshot: dict | None,
     provider: str,
     hosts: list[dict] | None = None,
+    *,
+    org_ref: int | None = None,
+    aliases: list[dict] | None = None,
 ) -> dict[str, Any]:
     """The devices of ``snapshot`` (a ``provider`` source's latest
     collection) that can be imported into the inventory.
@@ -174,7 +202,10 @@ def importable_devices(
     (its node id, what an import names it by), ``name``, ``ip``,
     ``model``, ``serial``, ``kind``, ``site``, ``platform``,
     ``device_type``, ``capabilities`` and ``existing`` (the inventory host
-    it already is, or ``None``).
+    it already is, or ``None``). ACI and SD-WAN require an exact source link;
+    a conflicting inventory address or name is a separate ``conflict``.
+    For other sources, ``aliases`` includes interface addresses of fabric
+    hosts so the picker can flag the same collisions as bulk add.
     """
     provider = provider_key(provider)
     if not snapshot:
@@ -183,22 +214,47 @@ def importable_devices(
     if not prefixes:
         return {"devices": [], "reason": f"Devices of a {provider or 'this'} source cannot be imported."}
     hosts = hosts or []
+    fabric = provider in FABRIC_PROVIDERS
+    # A fabric-local identity can block an insert in either direction,
+    # but only an exact source link can identify a fabric host.
+    indexed = hosts if fabric else [h for h in hosts if h.get("source_provider") in FABRIC_PROVIDERS]
+    index = InventoryIndex(indexed, aliases)
     hosts_by_ip = {str(h.get("ip_address") or "").strip(): h for h in hosts if h.get("ip_address")}
     hosts_by_id = {int(h["id"]): h for h in hosts if h.get("id") is not None}
     site_names = {
         s.get("id"): str(s.get("name") or s.get("id") or "") for s in snapshot.get("sites") or [] if isinstance(s, dict)
     }
     by_ip: dict[str, dict[str, Any]] = {}
+    ambiguous: set[str] = set()
     for node in snapshot.get("nodes") or []:
         if not isinstance(node, dict) or not str(node.get("id") or "").startswith(prefixes):
             continue
-        ip = _usable_ip(node.get("ip"))
+        if provider == "cisco_aci":
+            if node.get("role") not in ("controller", "leaf", "spine"):
+                continue
+            ip = _usable_ip(node.get("fabric_ip"))
+            if not ip or "%" in ip:
+                continue
+            address = ip_address(ip)
+            if address.is_unspecified or address.is_multicast:
+                continue
+            ip = str(address)
+            if ip in by_ip:
+                ambiguous.add(ip)
+        else:
+            # Older Manager snapshots stored the system IP under "ip".
+            ip = _usable_ip(node.get("system_ip", node.get("ip")) if fabric else node.get("ip"))
         if not ip or ip in by_ip:
             continue
         device_type = device_type_for(provider, node)
+        name = str(node.get("label") or node.get("serial") or ip)
+        if fabric:
+            host = index.match_source(provider, org_ref, node["id"]) if org_ref is not None else None
+        else:
+            host = _existing(node, ip, hosts_by_ip, hosts_by_id)
         by_ip[ip] = {
             "key": str(node["id"]),
-            "name": str(node.get("label") or node.get("serial") or ip),
+            "name": name,
             "ip": ip,
             "model": str(node.get("model") or ""),
             "serial": str(node.get("serial") or ""),
@@ -207,7 +263,23 @@ def importable_devices(
             "platform": device_platform(provider, node),
             "device_type": device_type,
             "capabilities": capabilities(device_type),
-            "existing": _existing(node, ip, hosts_by_ip, hosts_by_id),
+            "existing": _host_summary(host),
         }
+        if not fabric and host and host.get("source_provider") in FABRIC_PROVIDERS:
+            by_ip[ip]["existing"] = None
+            by_ip[ip]["conflict"] = fabric_conflict(host["source_provider"])
+        elif not host and indexed:
+            serial = by_ip[ip]["serial"][:128] if device_type == CATO_SOCKET_DEVICE_TYPE else ""
+            other, matched_by = index.match_key(serial=serial, ips=[ip], name=name)
+            if other and fabric:
+                address_label = "fabric address" if provider == "cisco_aci" else "system IP"
+                field = address_label if matched_by == "ip" else "name"
+                by_ip[ip]["conflict"] = f"Another inventory host uses this {field}. No link was made."
+            elif other:
+                by_ip[ip]["conflict"] = fabric_conflict(other["source_provider"])
+    for ip in ambiguous:
+        del by_ip[ip]
+    if provider == "cisco_aci" and not by_ip:
+        return {"devices": [], "reason": "No controller, leaf or spine has a unique usable fabric address."}
     devices = sorted(by_ip.values(), key=lambda d: (d["name"].lower(), d["ip"]))
     return {"devices": devices, "reason": "" if devices else NO_DEVICES_REASON}

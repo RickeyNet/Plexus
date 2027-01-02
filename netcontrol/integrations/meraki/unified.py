@@ -34,9 +34,10 @@ from netcontrol.integrations.meraki.normalize import (
     _worst,
     kv_section,
 )
+from netcontrol.integrations.meraki.subnets import NON_DEVICE_KINDS
 from netcontrol.integrations.opnsense.ha import carp_pairs
 from netcontrol.integrations.opnsense.normalize import PROVIDER as PROVIDER_OPNSENSE
-from netcontrol.integrations.provider_keys import provider_key
+from netcontrol.integrations.provider_keys import FABRIC_PROVIDERS, provider_key
 
 # Meraki nodes carry layout hints so a large organization opens instantly
 # instead of going through force-directed physics. The block is placed to the
@@ -50,10 +51,9 @@ _CATEGORY = {
     "switch": "switch",
     "wireless": "wireless",
     "cellularGateway": "router",
+    "epg": "users",
+    "aci_out": "cloud",
 }
-# Snapshot kinds that are not devices: neighbors, WAN stubs, VPN peers and the
-# nodes of a SASE cloud (its PoPs and backbone, and its remote users).
-NON_DEVICE_KINDS = ("external", "wan", "vpn_peer", "cloud", "users", "user")
 _GRAPH_STATUS = {"online": "up", "offline": "down", "alerting": "alerting"}
 # Snapshot edge kind -> Topology edge protocol.
 # ``attach`` is a cloud attachment (VPC to transit gateway, peering...);
@@ -67,6 +67,8 @@ _PROTOCOL = {
     "vpn3p": "vpn-ipsec",
     "attach": "cloud",
     "manage": "management",
+    "fabric": "fabric",
+    "aci-attachment": "aci-attachment",
 }
 _EDGE_KIND = {
     "stack": "stack",
@@ -75,6 +77,8 @@ _EDGE_KIND = {
     "vpn-ipsec": "vpn3p",
     "cloud": "attach",
     "management": "manage",
+    "fabric": "fabric",
+    "aci-attachment": "aci-attachment",
 }
 # Inventory device_category -> viewer node kind (each category is a kind of
 # the same name in the viewer's KIND table).
@@ -92,6 +96,8 @@ _SOURCE_NAME = {
     "appgate": "Appgate SDP API",
     "opnsense": "OPNsense API",
     "bigip": "F5 BIG-IP API",
+    "cisco_sdwan": "Cisco Catalyst SD-WAN API",
+    "cisco_aci": "Cisco ACI API",
 }
 
 
@@ -191,6 +197,8 @@ def virtual_appliance_pairs(snapshots: list[tuple[int, dict]]) -> dict[tuple[int
     public: dict[str, tuple[int, str]] = {}
     private: dict[str, list[dict[str, Any]]] = {}
     for org_ref, snapshot in snapshots:
+        if snapshot.get("provider") in FABRIC_PROVIDERS:
+            continue  # Older snapshots put the system IP in the address field.
         nodes = {n["id"]: n for n in snapshot.get("nodes") or []}
 
         def is_device(node: dict | None) -> bool:
@@ -329,7 +337,7 @@ def merge_meraki_into_graph(
             "label": node.get("label") or graph_id,
             "ip": node.get("ip") or "",
             "device_type": "unknown" if is_external else provider,
-            "device_category": "" if is_external else _CATEGORY.get(node["kind"], node["kind"]),
+            "device_category": "" if is_external else _CATEGORY.get(ref["kind"], ref["kind"]),
             "model": node.get("model") or "",
             "group_id": None,
             "group_name": "" if is_external else ref["site_name"],
@@ -430,6 +438,8 @@ def merge_meraki_into_graph(
             if node.get("instance_id"):
                 ref["instance_id"] = node["instance_id"]
                 ref["subnet"] = node.get("subnet") or ""
+            if provider == "cisco_sdwan" and node.get("sdwan_role") == "vedge":
+                ref["kind"] = "router"
             box = ha_boxes.get((org_ref, ref["site_id"]))
             if box is not None:
                 ref["box"], ref["box_name"] = box["id"], box["name"]
@@ -442,7 +452,7 @@ def merge_meraki_into_graph(
                 continue
 
             target: dict | None = None
-            host_id = (node.get("inventory") or {}).get("host_id")
+            host_id = None if provider in FABRIC_PROVIDERS else (node.get("inventory") or {}).get("host_id")
             if host_id is not None:
                 target = host_node(int(host_id))
             if target is None and match_host is not None:
@@ -459,7 +469,7 @@ def merge_meraki_into_graph(
             graph_id = collapse(target, ref, x, y) if target is not None else new_node(ref, node, provider, x, y)
             id_map[node["id"]] = graph_id
 
-            if node["kind"] in ("external", "wan"):
+            if provider in FABRIC_PROVIDERS or node["kind"] in ("external", "wan"):
                 continue  # a WAN stub's address belongs to the device behind it
             if target is None and discovered is not None:
                 absorb(graph_id, discovered(node))
@@ -520,12 +530,15 @@ def merge_meraki_into_graph(
             if edge["kind"] == "lan" and frozenset((str(a), str(b))) in discovered_pairs:
                 continue
             a_port, b_port = str(edge.get("a_port") or ""), str(edge.get("b_port") or "")
+            directed = provider == "cisco_sdwan" and edge["kind"] == "vpn"
             edges.append(
                 {
                     "id": f"meraki:{org_ref}:{edge['id']}",
                     "from": a,
                     "to": b,
-                    "label": " -- ".join(p for p in (a_port, b_port) if p),
+                    "label": edge.get("label") if directed or edge["kind"] == "aci-attachment"
+                    else " -- ".join(p for p in (a_port, b_port) if p),
+                    **({"encap": edge.get("encap", "")} if directed else {}),
                     "protocol": _PROTOCOL.get(edge["kind"], "lldp"),
                     "source_interface": a_port,
                     "target_interface": b_port,
@@ -763,6 +776,8 @@ def graph_to_snapshot(
                     "vpn_mode": src.get("vpn_mode") or "none",
                     "sections": list(src.get("sections") or []),
                 }
+                if ref.get("provider") == "cisco_sdwan":
+                    sites[site_id]["status"] = src.get("status") or "unknown"
             return site_id
         if node.get("in_inventory"):
             site_id = f"g:{node.get('group_id')}"
@@ -814,7 +829,7 @@ def graph_to_snapshot(
             if src:
                 sections.extend(s for s in src.get("sections") or [] if s.get("title") != "Plexus inventory")
         elif src:
-            kind = src["kind"]
+            kind = ref["kind"] if ref.get("provider") == "cisco_sdwan" else src["kind"]
             status = src.get("status") or "unknown"
             sections.extend(src.get("sections") or [])
         else:
@@ -891,6 +906,11 @@ def graph_to_snapshot(
         }
         if g.get("source") == "meraki":
             edge["provider"] = g.get("provider") or "meraki"
+            if edge["provider"] == "cisco_sdwan" and protocol == "vpn":
+                edge["label"] = g.get("label")
+                edge["directed"] = True
+            if protocol == "aci-attachment":
+                edge["label"] = g.get("label")
         # The Cato Cloud's links to its PoPs: drawn however many tunnels the
         # viewer hides.
         ends = {cato_ids.get(a, ""), cato_ids.get(b, "")}
@@ -905,6 +925,7 @@ def graph_to_snapshot(
                     ("A port", edge["a_port"]),
                     ("B end", nodes[b]["label"]),
                     ("B port", edge["b_port"]),
+                    ("Attachment" if protocol == "aci-attachment" else "Tunnel direction", edge.get("label")),
                     (
                         "Discovered via",
                         _SOURCE_NAME.get(provider_key(g.get("provider") or g.get("source")), protocol.upper()),
@@ -922,14 +943,17 @@ def graph_to_snapshot(
 
     site_list = list(sites.values())
     for site in site_list:
-        members = [n for n in nodes.values() if n["site"] == site["id"] and n["kind"] not in ("external", "wan")]
-        site["status"] = _worst([m["status"] for m in members]) if members else "unknown"
+        members = [n for n in nodes.values() if n["site"] == site["id"]
+                   and n["kind"] not in ("external", "wan", "epg", "aci_out")]
+        site.setdefault("status", _worst([m["status"] for m in members]) if members else "unknown")
         site["device_count"] = len(members)
 
     # Inside a cloud site, attachments shape the box like cables do, and so
     # do the tunnels inside a Cato PoP's box (its users, under the PoP).
     def shapes_box(e: dict) -> bool:
-        return e["kind"] == "attach" or (e.get("provider") == "cato" and nodes[e["a"]]["site"] == nodes[e["b"]]["site"])
+        return e["kind"] in ("attach", "fabric") or (
+            e.get("provider") == "cato" and nodes[e["a"]]["site"] == nodes[e["b"]]["site"]
+        )
 
     _layout(site_list, nodes, [{**e, "kind": "lan"} if shapes_box(e) else e for e in edges])
     node_list = list(nodes.values())

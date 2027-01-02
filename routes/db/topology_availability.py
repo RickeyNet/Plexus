@@ -40,6 +40,7 @@ from routes.database import rows_to_list
 from routes.db.host_dependencies import parse_behind
 from routes.db.inventory import group_ids_condition
 from routes.db.like import like_prefix, search_clause
+from routes.db.meraki import MerakiOrgChanged, _lock_org
 from routes.db.metrics import time_weighted_uptime
 from routes.db.monitoring import _OPEN_OR_HELD_SQL, record_target_statuses
 from routes.db.site_wan_links import delete_orphaned_site_wan_links
@@ -149,7 +150,7 @@ MUTE_SCOPES = ("entity", "site")
 # Edge entities, and services and certificates that belong to a device (an
 # OPNsense firewall's): muting the device at either end (meta ``a`` / ``b``)
 # mutes them, as removing that device removes them.
-_EDGE_TYPES = ("uplink", "tunnel", "link", "service", "certificate")
+_EDGE_TYPES = ("uplink", "tunnel", "link", "service", "certificate", "peering")
 # What an entity of the availability summary carries of the mute covering it,
 # besides ``through_device`` and ``device_name`` (see ``_entity_mute``).
 _ENTITY_MUTE_FIELDS = ("id", "scope", "site", "reason", "created_by", "created_at")
@@ -666,6 +667,7 @@ async def apply_topology_entity_states(
     clean_types: Collection[str] = (),
     status_read: bool = False,
     preserve_unseen: bool = False,
+    access_revision: int = 0,
 ) -> dict[str, Any]:
     """Bring the stored state of one organization / account up to date with
     the entities of its latest collection.
@@ -695,11 +697,24 @@ async def apply_topology_entity_states(
     now = now or _now()
     db = await _dbcore.get_db()
     try:
+        if provider == "cisco_aci":
+            # A login edit can commit between snapshot storage and this
+            # projection. Serialize with it through the commit below.
+            async with db.atomic():
+                org = await _lock_org(db, org_ref)
+                if not org or org["provider"] != provider or org["options"].get("_access_revision", 0) != access_revision:
+                    raise MerakiOrgChanged
         cursor = await db.execute(
             "SELECT * FROM topology_entity_state WHERE provider = ? AND org_ref = ?",
             (provider, org_ref),
         )
         stored = {_key(r): r for r in rows_to_list(await cursor.fetchall())}
+        if provider == "cisco_aci" and any(
+            max(row["last_seen"], row["state_since"]) > now for row in stored.values()
+        ):
+            # A newer collection (or a failure that ended known time) won
+            # the source lock. Do not replay older states or score rules.
+            raise MerakiOrgChanged
         inserts: list[tuple] = []
         updates: list[tuple] = []
         transitions: list[dict] = []
@@ -882,6 +897,16 @@ async def apply_topology_entity_states(
                     for t in transitions
                 ],
             )
+        if provider == "cisco_aci" and not status_read:
+            # Keep the source lock through both projections: a narrower
+            # login must not inherit a late write of the old account's scores.
+            scores = [e for e in entities if e.get("values")]
+            # A missed read breaks the chart, without judging a rule or
+            # adding a zero to the daily rollup.
+            for key, row in stored.items():
+                if key not in seen and row["entity_type"] == "health" and (metric := _meta(row).get("metric")):
+                    scores.append({"entity_type": "health", "entity_id": row["entity_id"], "values": {metric: None}})
+            await _insert_entity_values(db, provider, org_ref, scores, now)
         await db.commit()
     finally:
         await db.close()
@@ -1684,6 +1709,16 @@ async def record_topology_entity_values(
     not read) and adds nothing to the daily row. A collection already
     stored at the same time for the source is not stored again, so one
     recorded twice does not count twice. Returns the raw rows written."""
+    db = await _dbcore.get_db()
+    try:
+        count = await _insert_entity_values(db, provider, org_ref, samples, now)
+        await db.commit()
+        return count
+    finally:
+        await db.close()
+
+
+async def _insert_entity_values(db, provider: str, org_ref: int, samples: list[dict], now: str | None) -> int:
     at = str(now or _now())[:19].replace("T", " ")
     day = at[:10]
     raw: list[tuple] = []
@@ -1697,36 +1732,31 @@ async def record_topology_entity_values(
                 daily.append((*key, day, str(metric), 1, value, value, value))
     if not raw:
         return 0
-    db = await _dbcore.get_db()
-    try:
-        cursor = await db.execute(
-            "SELECT 1 AS found FROM topology_entity_values WHERE sampled_at = ? AND provider = ? AND org_ref = ? LIMIT 1",
-            (at, str(provider), int(org_ref)),
-        )
-        if await cursor.fetchone():
-            return 0
+    cursor = await db.execute(
+        "SELECT 1 AS found FROM topology_entity_values WHERE sampled_at = ? AND provider = ? AND org_ref = ? LIMIT 1",
+        (at, str(provider), int(org_ref)),
+    )
+    if await cursor.fetchone():
+        return 0
+    await db.executemany(
+        """INSERT INTO topology_entity_values
+           (provider, org_ref, entity_type, entity_id, metric, sampled_at, value)
+           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+        raw,
+    )
+    if daily:
         await db.executemany(
-            """INSERT INTO topology_entity_values
-               (provider, org_ref, entity_type, entity_id, metric, sampled_at, value)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
-            raw,
+            """INSERT INTO topology_entity_value_daily
+               (provider, org_ref, entity_type, entity_id, day, metric,
+                sample_count, sum_value, min_value, max_value)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT (provider, org_ref, entity_type, entity_id, day, metric) DO UPDATE SET
+                   sample_count = topology_entity_value_daily.sample_count + excluded.sample_count,
+                   sum_value = topology_entity_value_daily.sum_value + excluded.sum_value,
+                   min_value = LEAST(topology_entity_value_daily.min_value, excluded.min_value),
+                   max_value = GREATEST(topology_entity_value_daily.max_value, excluded.max_value)""",
+            daily,
         )
-        if daily:
-            await db.executemany(
-                """INSERT INTO topology_entity_value_daily
-                   (provider, org_ref, entity_type, entity_id, day, metric,
-                    sample_count, sum_value, min_value, max_value)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                   ON CONFLICT (provider, org_ref, entity_type, entity_id, day, metric) DO UPDATE SET
-                       sample_count = topology_entity_value_daily.sample_count + excluded.sample_count,
-                       sum_value = topology_entity_value_daily.sum_value + excluded.sum_value,
-                       min_value = LEAST(topology_entity_value_daily.min_value, excluded.min_value),
-                       max_value = GREATEST(topology_entity_value_daily.max_value, excluded.max_value)""",
-                daily,
-            )
-        await db.commit()
-    finally:
-        await db.close()
     return len(raw)
 
 
@@ -1892,7 +1922,9 @@ TOPOLOGY_SLA_STATUS_COLUMNS = (
 _TOPOLOGY_SLA_KEY = ("target_id", "provider", "org_ref", "entity_type", "entity_id")
 
 
-async def record_topology_sla_target_statuses(results: list[dict], evaluated_at: str) -> list[dict]:
+async def record_topology_sla_target_statuses(
+    results: list[dict], evaluated_at: str, *, preserve_sources: frozenset[tuple[str, int]] = frozenset(),
+) -> list[dict]:
     """Store one evaluation pass of the topology targets (see
     ``record_target_statuses``): the latest status per (target, entity), a
     history row per change, the rows not evaluated this pass dropped."""
@@ -1903,6 +1935,7 @@ async def record_topology_sla_target_statuses(results: list[dict], evaluated_at:
         history_table="topology_sla_target_status_history",
         key_columns=_TOPOLOGY_SLA_KEY,
         status_columns=TOPOLOGY_SLA_STATUS_COLUMNS,
+        preserve_sources=preserve_sources,
     )
 
 

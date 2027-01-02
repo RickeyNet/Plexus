@@ -9,11 +9,11 @@ feed from a cursor; everything else is shared:
     :func:`run_due_cycles` every ``TICK_SECONDS``; each provider whose
     interval (default 60 s, 30 to 3600) has passed and whose polling is on
     gets :func:`run_poll_cycle`. Each source of the provider not opted out
-    is polled in turn: at most ``MAX_PAGES_PER_POLL`` pages per cycle, the
+    is polled in turn: cursor feeds read at most ``MAX_PAGES_PER_POLL`` pages per cycle, the
     cursor stored after every page once its events are stored (a restart
     neither replays nor skips; a replayed page is deduplicated anyway). A
     source is polled by one app worker at a time (a lease on its feed row,
-    ``LEASE_SECONDS``) and once per interval whichever worker does it (its
+    ``lease_seconds``) and once per interval whichever worker does it (its
     stored ``last_poll_at``); a failure backs it off exponentially (an access or
     feed refusal up to hourly, anything else up to ten minutes), stored on
     the feed row so every worker sees it; it never stops the other sources.
@@ -97,6 +97,10 @@ start with ``<provider>:<source id>:``, so the open alerts of a source that
 is no longer polled (an account removed, disabled or opted out) are
 resolved at the next cycle (:func:`resolve_orphaned`).
 
+APIC also reads current state, but publishes batches only after the whole
+partition passes validation. It declares no complete scopes, never infers
+recovery from the tracker or an opt-out, and uses its scan ID as the cursor.
+
 Object scope: a caller limited to selected inventory groups lists only the
 alerts raised on an inventory host it may read (a monitoring alert with no
 host is for unrestricted callers only).
@@ -110,6 +114,7 @@ import socket
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
@@ -121,6 +126,8 @@ from pydantic import BaseModel
 from netcontrol.integrations.azure import alerts as azure_alerts
 from netcontrol.integrations.meraki.enrich import load_inventory_index
 from netcontrol.integrations.meraki.normalize import InventoryIndex
+from netcontrol.integrations.provider_keys import FABRIC_PROVIDERS
+from netcontrol.maintenance_schedule import suppression_matches
 from netcontrol.object_scope import readable_host_ids, scoped
 from netcontrol.routes.entity_root_cause import reported_down_hosts
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session
@@ -197,6 +204,7 @@ class FeedPage:
     complete_scopes: list[str] = field(default_factory=list)
     unknown_keys: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    aci_source: dict | None = None
 
 
 class FeedError(Exception):
@@ -226,6 +234,12 @@ class FeedProvider:
     defaults: dict[str, Any] = field(default_factory=dict)
     # ``(key, label)`` of the parts of the feed that can be switched off.
     parts: tuple[tuple[str, str], ...] = ()
+    # Some feeds share outage notifications with the tracker, but only a
+    # vendor revision can clear their alarms.
+    tracker_recovery: bool = True
+    # A historical window can already report events on its first read.
+    backfills: bool = False
+    lease_seconds: int = LEASE_SECONDS
 
 
 _PROVIDERS: dict[str, FeedProvider] = {}
@@ -238,7 +252,7 @@ def register(provider: FeedProvider) -> None:
 def providers() -> dict[str, FeedProvider]:
     """The registered providers (the built-in ones are imported here)."""
     # Imported here: each provider module imports this one.
-    from netcontrol.routes import aws_alerts, azure_alerts, cato_alerts  # noqa: F401
+    from netcontrol.routes import aws_alerts, azure_alerts, cato_alerts, cisco_aci_alerts, cisco_sdwan_alerts  # noqa: F401
 
     return _PROVIDERS
 
@@ -397,7 +411,7 @@ def tracker_covered(row: dict, tracked: list[dict]) -> bool:
     if not scope:
         return False
     for t in tracked:
-        if t.get("state") not in _PROBLEM_STATES or not t.get("alert_state"):
+        if not t.get("outage_open", t.get("state") in _PROBLEM_STATES and t.get("alert_state")):
             continue
         if scope == "entity" and (t.get("entity_type"), t.get("entity_id")) == (
             row.get("entity_type"),
@@ -412,6 +426,13 @@ def tracker_covered(row: dict, tracked: list[dict]) -> bool:
 def host_id_for(row: dict, index: InventoryIndex | None, tracked: list[dict]) -> int | None:
     """The inventory host of an alert: by serial, else the host the tracker
     matched to its entity, else to a device of its site. Pure."""
+    if row.get("provider") in FABRIC_PROVIDERS:
+        # Only the explicit import link. The fabric-local IP or a host at
+        # the same site would give unrelated readers access to this alarm.
+        if index is None or row.get("entity_type") != "device":
+            return None
+        host = index.match_source(row["provider"], int(row["org_ref"]), str(row["entity_id"]))
+        return int(host["id"]) if host else None
     serial = str(row.get("serial") or "")
     if serial and index is not None:
         host = index.match(serial=serial)
@@ -456,23 +477,56 @@ def message_of(row: dict) -> str:
 async def _tracked(provider: str, org_ref: int, cache: dict[int, list[dict]]) -> list[dict]:
     if org_ref not in cache:
         try:
-            cache[org_ref] = await db.list_topology_entity_states(provider, org_ref)
+            tracked = await db.list_topology_entity_states(provider, org_ref)
+            if provider in FABRIC_PROVIDERS:
+                # These providers persist even hostless outages. A baseline
+                # down can have alert_state without any alert, and a lost
+                # Manager can leave an actual alert open in unknown state.
+                open_keys = {a["dedup_key"] for a in await db.list_unresolved_entity_alerts([provider])}
+                for entity in tracked:
+                    entity["outage_open"] = f"topo:{entity_subject_ref(entity)}" in open_keys
+            cache[org_ref] = tracked
         except Exception as exc:  # noqa: BLE001 - match without the tracker
+            if provider == "cisco_aci":
+                raise
             LOGGER.warning("alert feeds: tracked entities not read: %s", type(exc).__name__)
             cache[org_ref] = []
     return cache[org_ref]
 
 
-async def _raise(row: dict, index: InventoryIndex | None, tracked: list[dict]) -> tuple[str, int | None]:
+@dataclass
+class _FaultCoverage:
+    outages: set[tuple[str, str]]
+    down_hosts: dict[int, str]
+    suppressions: list[dict]
+
+
+async def _fault_coverage(alerts: list[dict]) -> _FaultCoverage:
+    """Index once per APIC batch instead of scanning the fabric for each fault."""
+    coverage = _FaultCoverage(set(), {}, await db.get_active_alert_suppressions())
+    if any(a["tracker_scope"] for a in alerts):
+        ref = int(alerts[0]["org_ref"])
+        tracked = await _tracked("cisco_aci", ref, {})
+        coverage.outages = await flapping_entities("cisco_aci", ref, tracked)
+        coverage.outages.update((t["entity_type"], t["entity_id"]) for t in tracked if t["outage_open"])
+        coverage.down_hosts = await reported_down_hosts()
+    return coverage
+
+
+async def _raise(
+    row: dict, index: InventoryIndex | None, tracked: list[dict], *, coverage: _FaultCoverage | None = None,
+) -> tuple[str, int | None]:
     """Raise one alert. Returns how (``monitoring``, ``notification``,
     ``topology`` or ``host_down``) and the host it was raised on, or the
     host whose down alert stands for it."""
+    if coverage and row.get("tracker_scope") and (row["entity_type"], row["entity_id"]) in coverage.outages:
+        return "topology", None
     if tracker_covered(row, tracked):
         return "topology", None
     if tracked and row.get("tracker_scope"):
         held = await flapping_entities(str(row.get("provider")), int(row.get("org_ref") or 0), tracked)
         flapping_rows = [
-            {**t, "state": "down", "alert_state": "down"}
+            {**t, "outage_open": True}
             for t in tracked
             if (t.get("entity_type"), t.get("entity_id")) in held
         ]
@@ -480,16 +534,23 @@ async def _raise(row: dict, index: InventoryIndex | None, tracked: list[dict]) -
             return "topology", None  # its flapping alert stands for it
     host_id = host_id_for(row, index, tracked)
     host = await db.get_host(host_id) if host_id else None
-    if host and row.get("tracker_scope") and int(host["id"]) in await reported_down_hosts():
+    if host and row.get("tracker_scope") and int(host["id"]) in (
+        coverage.down_hosts if coverage else await reported_down_hosts()
+    ):
         # The same outage as the host's own down alert, whether or not a
         # collection has seen the entity down yet.
         return VIA_HOST_DOWN, int(host["id"])
     name = str(row.get("entity_name") or row.get("site") or row.get("org_name") or "")
+    metric = f"{row.get('provider')} {row.get('condition') or 'alert'}"
+    if coverage and suppression_matches(
+        coverage.suppressions, int(host["id"]) if host else 0, metric, host.get("group_id") if host else None,
+    ):
+        return "suppressed", None
     via = await deliver_alert(
         host_id=int(host["id"]) if host else None,
         name=str(host.get("hostname") or name) if host else name,
         alert_type=ALERT_TYPE,
-        metric=f"{row.get('provider')} {row.get('condition') or 'alert'}",
+        metric=metric,
         message=message_of(row),
         severity=str(row.get("severity") or "warning"),
         dedup_key=dedup_key(str(row["alert_key"])),
@@ -497,6 +558,7 @@ async def _raise(row: dict, index: InventoryIndex | None, tracked: list[dict]) -
         subject_ref=f"{row.get('provider')}:{row['alert_key']}",
         subject_name=name,
         escalate=True,
+        hold_acknowledged=coverage is not None,
     )
     return via, (int(host["id"]) if host and via == "monitoring" else None)
 
@@ -510,10 +572,15 @@ async def ingest(provider: str, events: list[dict]) -> dict[str, Any]:
         index: InventoryIndex | None = None
         mutes = await _mute_index(provider) if result["alerts"] else None
         cache: dict[int, list[dict]] = {}
+        coverage = await _fault_coverage(result["alerts"]) if provider == "cisco_aci" and result["alerts"] else None
         for row in result["alerts"]:
             row = {**row, "provider": provider}
             key, severity = str(row["alert_key"]), str(row.get("severity") or "")
             try:
+                if row.get("vendor_suppressed"):
+                    if not row.get("alert_state"):
+                        await db.set_vendor_alert_raised(provider, key, "", "suppressed", None)
+                    continue
                 if muted(row, mutes):
                     # Stored and counted as raised, so unmuting does not notify it.
                     await db.set_vendor_alert_raised(provider, key, severity, MUTED_BY, None)
@@ -525,10 +592,11 @@ async def ingest(provider: str, events: list[dict]) -> dict[str, Any]:
                     continue
                 if index is None:
                     index = await load_inventory_index()
-                tracked = await _tracked(provider, int(row.get("org_ref") or 0), cache)
-                via, host_id = await _raise(row, index, tracked)
+                tracked = [] if coverage else await _tracked(provider, int(row.get("org_ref") or 0), cache)
+                via, host_id = await _raise(row, index, tracked, coverage=coverage)
                 await db.set_vendor_alert_raised(provider, key, severity, via, host_id)
-                raised += 1
+                if provider != "cisco_aci" or via == "monitoring":
+                    raised += 1
             except Exception as exc:  # noqa: BLE001 - delivery must never break ingestion
                 LOGGER.warning("alert feeds: raising a %s alert failed: %s", provider, type(exc).__name__)
         cleared = await clear_monitoring_alerts([dedup_key(str(r["alert_key"])) for r in result["clears"]])
@@ -571,6 +639,9 @@ def cleared_keys(rows: list[dict], tracked: list[dict]) -> list[str]:
 async def resolve_cleared(provider: str, org_ref: int) -> int:
     """Resolve the open alerts of a source whose condition cleared in the
     availability tracker (``cleared_keys``) and clear their alerts."""
+    feed = providers().get(provider)
+    if feed and not feed.tracker_recovery:
+        return 0
     async with _APPLY_LOCK:
         rows = await db.list_vendor_alerts(provider=provider, org_ref=org_ref, limit=5000)
         if not any(r.get("tracker_scope") for r in rows):
@@ -749,7 +820,7 @@ async def poll_source(feed: FeedProvider, source: dict, *, force: bool = False) 
     org_ref = int(source["id"])
     out: dict[str, Any] = {"org_ref": org_ref, "ok": True}
     try:
-        row = await db.claim_vendor_alert_feed(feed.provider, org_ref, feed.feed, OWNER, LEASE_SECONDS)
+        row = await db.claim_vendor_alert_feed(feed.provider, org_ref, feed.feed, OWNER, feed.lease_seconds)
     except Exception as exc:  # noqa: BLE001
         LOGGER.warning("alert feeds: %s source %s not claimed: %s", feed.provider, org_ref, type(exc).__name__)
         return {**out, "ok": False, "error": type(exc).__name__}
@@ -762,7 +833,8 @@ async def poll_source(feed: FeedProvider, source: dict, *, force: bool = False) 
         recent = _later(-0.8 * int(config(feed.provider)["interval_seconds"]))
         if not force and str(row.get("last_poll_at") or "") > recent:
             return {**out, "skipped": "polled recently"}
-        return {**out, **await _read(feed, source, row)}
+        async with AsyncExitStack() as publication:
+            return {**out, **await _read(feed, source, row, publication)}
     finally:
         try:
             await db.release_vendor_alert_feed(feed.provider, org_ref, feed.feed, OWNER)
@@ -770,14 +842,32 @@ async def poll_source(feed: FeedProvider, source: dict, *, force: bool = False) 
             LOGGER.debug("alert feeds: lease not released: %s", type(exc).__name__)
 
 
-async def _read(feed: FeedProvider, source: dict, row: dict) -> dict[str, Any]:
+async def _begin_aci_publication(publication: AsyncExitStack, org: dict) -> None:
+    # APIC has finished reading before the first batch. Exclude topology
+    # publication until both the final scan cursor and poll status are saved:
+    # only then can it recognise an outage delivered in an earlier batch.
+    ref = int(org["id"])
+    await publication.enter_async_context(db.aci_monitoring_lock({ref}, editing=True))
+    current = await db.get_meraki_org(ref)
+    if not current or any(current[k] != org[k] for k in ("provider", "base_url", "options")):
+        raise FeedError("The Cisco ACI source changed. Retry the fault read.")
+
+
+async def _read(feed: FeedProvider, source: dict, row: dict, publication: AsyncExitStack) -> dict[str, Any]:
     org_ref = int(source["id"])
     cursor = str(row.get("feed_cursor") or "")
     totals: dict[str, Any] = {"pages": 0, "records": 0, "new": 0, "resolved": 0, "alerted": 0, "security": 0}
     notes: list[str] = []
+    deadline = asyncio.get_running_loop().time() + feed.lease_seconds - 5
     try:
         async for page in feed.read_pages(source, cursor, MAX_PAGES_PER_POLL):
-            result = await ingest(feed.provider, page.alerts)
+            if page.aci_source is not None:
+                async with asyncio.timeout_at(deadline):
+                    if not totals["pages"]:
+                        await _begin_aci_publication(publication, page.aci_source)
+                    result = await ingest(feed.provider, page.alerts)
+            else:
+                result = await ingest(feed.provider, page.alerts)
             if page.complete_scopes:
                 seen = {str(a["key"]) for a in page.alerts if a.get("state", "open") == "open"}
                 totals["resolved"] += await resolve_absent(
@@ -799,7 +889,10 @@ async def _read(feed: FeedProvider, source: dict, row: dict) -> dict[str, Any]:
             totals["records"] += page.records
             for name in ("new", "resolved", "alerted"):
                 totals[name] += int(result[name])
-        totals["resolved"] += await resolve_cleared(feed.provider, org_ref)
+        if feed.provider == "cisco_aci":
+            await db.resolve_cleared_vendor_alerts(feed.provider, org_ref)
+        else:
+            totals["resolved"] += await resolve_cleared(feed.provider, org_ref)
     except Exception as exc:  # noqa: BLE001 - one source never stops the others
         error = exc if isinstance(exc, FeedError) else feed.describe_error(exc)
         failures = int(row.get("failures") or 0) + 1
@@ -820,7 +913,7 @@ async def _read(feed: FeedProvider, source: dict, row: dict) -> dict[str, Any]:
             next_poll_at=_later(delay),
         )
         return {**totals, "ok": False, "error": error.text, "feed_status": error.feed_status}
-    status = "positioned" if not cursor and totals["pages"] and not feed.current_state else "ok"
+    status = "positioned" if not cursor and totals["pages"] and not (feed.current_state or feed.backfills) else "ok"
     note = "; ".join(notes)
     if note:
         # Read, with a part refused or a region / subscription failed: shown,
@@ -857,7 +950,7 @@ async def run_poll_cycle(provider: str, trigger: str = "scheduled", *, force: bo
             return {"ok": False, "trigger": trigger, "polled": 0, "error": type(exc).__name__}
         sources = [s for s in sources if s.get("has_api_key")]
         orphaned = 0
-        if feed.current_state:
+        if feed.current_state and feed.tracker_recovery:
             try:
                 orphaned = await resolve_orphaned(provider, {int(s["id"]) for s in sources})
             except Exception as exc:  # noqa: BLE001 - tried again at the next cycle

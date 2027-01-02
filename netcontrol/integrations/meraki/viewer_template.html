@@ -222,6 +222,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     wan: { tag: 'WAN', name: 'WAN uplink', color: '#4dabf7', shape: 'pill' },
     vpn_peer: { tag: 'VPN', name: 'VPN peer', color: '#ae3ec9', shape: 'pill' },
     cloud: { tag: 'CLD', name: 'Cloud gateway / PoP', color: '#ae3ec9', shape: 'pill' },
+    epg: { tag: 'EPG', name: 'Endpoint group', color: '#0ca678', shape: 'pill' },
+    aci_out: { tag: 'OUT', name: 'External connection', color: '#ae3ec9', shape: 'pill' },
     vpc: { tag: 'VPC', name: 'AWS VPC / Azure VNet / GCP VPC', color: '#f08c00', shape: 'square' },
     users: { tag: 'USR', name: 'Remote users', color: '#0ca678', shape: 'pill' },
     user: { tag: 'USR', name: 'Remote user', color: '#0ca678', shape: 'circle' }
@@ -230,6 +232,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   var STATUS = { online: '#2fb344', alerting: '#f59f00', offline: '#e5484d', dormant: '#8892a6', unknown: '#8892a6' };
   var EDGE = {
     lan: { name: 'LAN link (LLDP/CDP)', color: '#7b8aa8', dash: [] },
+    fabric: { name: 'Fabric link', color: '#7b8aa8', dash: [] },
+    'aci-attachment': { name: 'ACI attachment', color: '#f08c00', dash: [] },
     stack: { name: 'Switch stack / HA / cluster', color: '#1c7ed6', dash: [] },
     uplink: { name: 'WAN uplink', color: '#4dabf7', dash: [4, 4] },
     vpn: { name: 'VPN tunnel', color: '#ae3ec9', dash: [10, 6] },
@@ -370,7 +374,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     return true;
   }
   function edgeVisible(e) {
-    var layer = e.kind === 'stack' || e.kind === 'attach' || e.kind === 'manage' ? 'lan' : (e.kind === 'vpn3p' ? 'vpn' : e.kind);
+    var layer = ['stack', 'attach', 'manage', 'fabric', 'aci-attachment'].indexOf(e.kind) >= 0 ? 'lan' : (e.kind === 'vpn3p' ? 'vpn' : e.kind);
     if (e.onPath && pathActive()) return true;
     if (!layers[layer] || !nodeVisible(e.na) || !nodeVisible(e.nb)) return false;
     return !optionalTunnel(e) || layers.vpnAll || touchesSelection(e);
@@ -485,7 +489,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     }
     ctx.stroke(); ctx.setLineDash([]);
     // Port labels sit along the straight line between the ends: not on a route.
-    if (detail && layers.labels && view.k > 1.05 && e.kind === 'lan' && !faded && !e.route) {
+    if (detail && layers.labels && view.k > 1.05 && ['lan', 'fabric', 'aci-attachment'].indexOf(e.kind) >= 0 && !faded && !e.route) {
       ctx.fillStyle = theme.muted; ctx.font = '10px Segoe UI, system-ui, sans-serif';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       var dx = e.nb.x - e.na.x, dy = e.nb.y - e.na.y;
@@ -693,7 +697,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
       groups.push({ title: null, sections: ref.sections || [] });
       var links = edgesByNode[ref.id].map(function (e) {
         var peer = e.na === ref ? e.nb : e.na;
-        return [(EDGE[e.kind] || EDGE.lan).name, peer.label, e.na === ref ? e.a_port : e.b_port, e.na === ref ? e.b_port : e.a_port, e.status || ''];
+        var direction = e.directed ? (e.na === ref ? ' outbound' : ' inbound') : '';
+        return [(EDGE[e.kind] || EDGE.lan).name + direction, peer.label, e.na === ref ? e.a_port : e.b_port, e.na === ref ? e.b_port : e.a_port, e.status || ''];
       });
       if (links.length) groups[0].sections = groups[0].sections.concat([{ title: 'Connections', kind: 'table',
         columns: ['Type', 'Peer', 'Local port', 'Remote port', 'Status'], rows: links }]);
@@ -706,7 +711,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
       groups.push({ title: null, sections: (ref.sections || []).concat(members.length ? [{ title: 'Devices', kind: 'table',
         columns: ['Name', 'Type', 'Model', 'IP', 'Status'], rows: members }] : []) });
     } else if (selected.type === 'edge') {
-      title = ref.na.label + '  ↔  ' + ref.nb.label; sub = (EDGE[ref.kind] || EDGE.lan).name;
+      title = ref.na.label + (ref.directed ? '  →  ' : '  ↔  ') + ref.nb.label; sub = (EDGE[ref.kind] || EDGE.lan).name;
       groups.push({ title: null, sections: ref.sections || [] });
     } else {
       title = ref.title; sub = ref.sub || ''; groups.push({ title: null, sections: ref.sections || [] });
@@ -933,19 +938,18 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   // connection from the other end, traced with no user).
   function traceRequest(from, to, t, user) {
     if (to.app) {
-      return { source: pickEnd(from), destination_app: to.app, source_node: from.n.id, protocol: t.protocol, port: t.port,
+      return { source: pickEnd(from), destination_app: to.app, source_node: from.n && from.n.id, protocol: t.protocol, port: t.port,
         source_user: user };
     }
-    return { source: pickEnd(from), destination: pickEnd(to), source_node: from.n.id, destination_node: to.n.id,
+    return { source: pickEnd(from), destination: pickEnd(to), source_node: from.n && from.n.id, destination_node: to.n && to.n.id,
       protocol: t.protocol, port: t.port, source_user: user };
   }
   // The ends of a leg the tracer can trace, source first: two subnets or
   // addresses as picked, or a subnet or address and an internet application,
   // which is always the destination. Null for any other leg.
   function traceEnds(from, to) {
-    if (from.subnet && to.subnet) return [from, to];
-    if (from.subnet && to.app) return [from, to];
-    if (from.app && to.subnet) return [to, from];
+    if ((from.subnet || from.address) && (to.subnet || to.address || to.app)) return [from, to];
+    if (from.app && (to.subnet || to.address)) return [to, from];
     return null;
   }
   // Traces a leg both ways (once per traffic) and redraws the path with it;
@@ -1166,7 +1170,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   function siteGateway(s) {
     var best = null, bestRank = 99, order = ['vpc', 'appliance', 'switch', 'wireless'];
     nodes.forEach(function (n) {
-      if (n.site !== s.id || n.kind === 'wan' || n.kind === 'external' || n.kind === 'vpn_peer' || n.kind === 'cloud' || n.kind === 'users' || n.kind === 'user') return;
+      if (n.site !== s.id || NON_DEVICE[n.kind]) return;
       var rank = order.indexOf(n.kind); if (rank === -1) rank = order.length;
       if (rank < bestRank) { bestRank = rank; best = n; }
     });
@@ -1181,9 +1185,11 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
       (buckets[d] || []).forEach(function (item) {
         if (done[item.n.id] || dist[item.n.id] !== d) return;
         done[item.n.id] = item;
+        if (item.n !== source && (item.n.kind === 'epg' || item.n.kind === 'aci_out')) return;
         edgesByNode[item.n.id].forEach(function (e) {
           // A management link (FMC to FTD) carries no traffic.
           if (edgeDown(e) || e.na === e.nb || e.kind === 'manage') return;
+          if (e.directed && (e.na !== item.n || e.status !== 'reachable')) return;
           var next = e.na === item.n ? e.nb : e.na, nd = d + (e.kind === 'vpn3p' ? 2 : 1);
           if (done[next.id] || (dist[next.id] !== undefined && dist[next.id] <= nd)) return;
           dist[next.id] = nd;
@@ -1233,7 +1239,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     }
   }
   function nodeSiteName(n) { return (siteById[n.site] || {}).name || ''; }
-  function pickName(p) { return userText(p) || p.app || (p.subnet ? p.address || p.subnet.cidr : (nodeSiteName(p.n) || p.n.label)); }
+  function pickName(p) { return userText(p) || p.app || p.address || (p.subnet ? p.subnet.cidr : (nodeSiteName(p.n) || p.n.label)); }
   // A remote user at the end of a leg is named, "Lee Park (10.88.0.14)";
   // '' for any other pick. For display only: the trace is asked for pickEnd.
   function userText(p) {
@@ -1256,10 +1262,12 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
       return { title: name + ' · tracing', kind: 'trace', note: tracerNote() };
     } else if (leg.from.app && leg.to.app) {
       note = 'Two internet applications are not traced to each other: an application is traced from a subnet or IP address.';
-    } else if (leg.internet && !leg.ends) {
+    } else if (leg.internet && !leg.ends && (leg.from.app || leg.to.app)) {
       var other = leg.from.app ? leg.to : leg.from;
       note = (leg.from.app || leg.to.app) + ' is traced from a subnet or IP address: add ' + (other.label || other.n.label) +
         ' with the subnet box instead (one of its subnets, or an IP address).';
+    } else if (leg.internet && !leg.ends) {
+      note = 'Choose two subnets or IP addresses to trace the route and policy.';
     } else if (leg.internet) {
       note = (TRACER ? 'The path tracer in this file could not start: ' + tracer.error + '. ' : '') + 'Not traced.';
     } else if (leg.from.subnet && leg.to.subnet) {
@@ -1290,8 +1298,8 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     if (pathPicks.length) {
       sections.push({ title: 'Picked', kind: 'table', columns: ['Pick', 'Device', 'Site'],
         rows: pathPicks.map(function (p) {
-          if (!p.n) return [p.label, 'Internet (not on the map)', ''];
-          return [p.subnet ? (p.address || p.subnet.cidr) + ' (' + p.subnet.name + ')' : 'Device', p.n.label, nodeSiteName(p.n)];
+          if (!p.n) return [p.label, p.app ? 'Internet (not on the map)' : 'No map owner', ''];
+          return [p.subnet ? (p.address || p.subnet.cidr) + ' (' + p.subnet.name + ')' : p.address || 'Device', p.n.label, nodeSiteName(p.n)];
         }) });
       if (hasTraces) sections.push({ title: 'Traces in this file', kind: 'kv', rows: [['Traffic traced', trafficText(EMBEDDED_TRAFFIC)],
         ['Picks traced', EMBEDDED_PATH.picks.map(function (p) { return p.label || p.key; }).join('; ')]] });
@@ -1300,7 +1308,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     pathLegs.forEach(function (leg) {
       var name = pickName(leg.from) + '  →  ' + pickName(leg.to), trace = legTraceSection(leg, name);
       if (leg.traced) anyTraced = true;
-      if (leg.internet) { if (!leg.lit) sections.push({ title: name + ' (internet)', kind: 'text', text: 'Out to the internet; an application is not on the map.' }); }
+      if (leg.internet) { if (!leg.lit && (leg.from.app || leg.to.app)) sections.push({ title: name + ' (internet)', kind: 'text', text: 'Out to the internet; an application is not on the map.' }); }
       else if (leg.same) sections.push({ title: name + ' (same device)', kind: 'text', text: 'Routed locally by ' + leg.from.n.label + '.' });
       else if (!leg.hops) sections.push({ title: name + ' (no path)', kind: 'text', text: 'No path over links that are up.' });
       // A traced leg lists the hops of its trace instead of the path over the links.
@@ -1365,7 +1373,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   function setPathMode(on) {
     pathMode = on; pathPicks = []; pathMessage = ''; pathReversed = {};
     $('btn-path').classList.toggle('on', on);
-    $('p-subnet-row').style.display = on && subnets.length ? '' : 'none';
+    $('p-subnet-row').style.display = on && (subnets.length || TRACER) ? '' : 'none';
     $('p-subnet').value = ''; $('p-hosts').textContent = '';
     if (on) fillSubnetOptions();
     computePath();
@@ -1638,6 +1646,11 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     if (named.length) found = named;
     if (found.length === 1) { addSubnetPick(found[0], typed); return; }
     if (found.length && !named.length) { askPlaces(found, text, typed); return; }
+    if (!found.length && (parseV4(text) || /^(?=.*:.*:)[\da-f:.]+(?:\/\d{1,3})?$/i.test(text))) {
+      this.value = ''; showHostSuggestions();
+      togglePathPick({ key: 'i:' + text, n: null, address: text, label: text }, true);
+      return;
+    }
     // A remote user's name, email or device stands for the user.
     var users = found.length ? [] : findUsers(text);
     if (users.length === 1) { addSubnetPick(users[0], typed); return; }
@@ -1746,7 +1759,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   }
 
   // ── Chrome: header, legend, layers ───────────────────────────────────────
-  var NON_DEVICE = { external: true, wan: true, vpn_peer: true, cloud: true, users: true, user: true };
+  var NON_DEVICE = { external: true, wan: true, vpn_peer: true, cloud: true, users: true, user: true, epg: true, aci_out: true };
   // The counts of what the map shows: the export's own summary for
   // everything, counted again for one source.
   function shownSummary() {
@@ -1815,8 +1828,10 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
   // ── Source picker ────────────────────────────────────────────────────────
   // As on the Topology page: everything, the inventory, every integration,
   // or one integration (provider:aws, provider:cato...).
-  var PROVIDERS = ['meraki', 'cato', 'fmc', 'panorama', 'appgate', 'aws', 'azure', 'gcp'];
+  var PROVIDERS = ['meraki', 'cato', 'cisco_sdwan', 'cisco_aci', 'fmc', 'panorama', 'appgate', 'aws', 'azure', 'gcp'];
   var PROVIDER_NAME = {
+    cisco_sdwan: 'Cisco Catalyst SD-WAN',
+    cisco_aci: 'Cisco ACI',
     meraki: 'Meraki', cato: 'Cato', fmc: 'Cisco FMC', panorama: 'Palo Alto Panorama', appgate: 'Appgate SDP',
     aws: 'AWS', azure: 'Azure', gcp: 'GCP'
   };
@@ -2039,7 +2054,7 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     } else {
       var e = h.ref;
       tip.appendChild(el('b', null, (EDGE[e.kind] || EDGE.lan).name));
-      tip.appendChild(el('div', null, e.na.label + (e.a_port ? ' [' + e.a_port + ']' : '') + '  ↔  ' + e.nb.label + (e.b_port ? ' [' + e.b_port + ']' : '')));
+      tip.appendChild(el('div', null, e.na.label + (e.a_port ? ' [' + e.a_port + ']' : '') + (e.directed ? '  →  ' : '  ↔  ') + e.nb.label + (e.b_port ? ' [' + e.b_port + ']' : '')));
       if (e.status) tip.appendChild(el('div', null, e.status));
     }
     tip.style.display = 'block';
@@ -2095,14 +2110,15 @@ pre { background: var(--bg); border: 1px solid var(--border); border-radius: 6px
     if (!EMBEDDED_PATH) return;
     setPathMode(true);
     EMBEDDED_PATH.picks.forEach(function (pick) {
-      var n = pick && nodeById[pick.node], subnet = null;
-      if (!n || pathPicks.length >= MAX_PATH_PICKS || pathPicks.some(function (p) { return p.key === pick.key; })) return;
+      if (!pick || pathPicks.length >= MAX_PATH_PICKS || pathPicks.some(function (p) { return p.key === pick.key; })) return;
+      var n = pick.node == null ? null : nodeById[pick.node], subnet = null;
+      if (!n && (pick.node != null || !pick.address || pick.subnet)) return;
       if (pick.subnet) {
         var owner = pick.subnet.node_id || pick.node;
         allSubnets.forEach(function (s) { if (!subnet && s.cidr === pick.subnet.cidr && s.node_id === owner) subnet = s; });
         subnet = subnet || pick.subnet;
       }
-      pathPicks.push({ key: pick.key, n: n, subnet: subnet, address: subnet ? pick.address || null : null, label: pick.label || n.label });
+      pathPicks.push({ key: pick.key, n: n, subnet: subnet, address: pick.address || null, label: pick.label || pick.address || n.label });
     });
     computePath(); showPath();
     if (pathPicks.length) zoomTo({ type: 'path' });

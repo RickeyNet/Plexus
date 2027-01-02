@@ -43,7 +43,7 @@ const LOAD_TEXT: { key: keyof HealthLoad; text: (value: number, load: HealthLoad
   { key: 'memory_pct', text: (v) => `Memory ${percent(v)}` },
   { key: 'memory_mb', text: (v) => `Memory ${formatMemory(Math.round(v))}` },
   { key: 'storage_pct', text: (v) => `Storage ${percent(v)}` },
-  { key: 'storage_bytes', text: (v) => `Storage ${formatBytesValue(v)}` },
+  { key: 'storage_bytes', text: (v, load) => load.capacity_bytes == null ? `Storage ${formatBytesValue(v)}` : `${formatBytesValue(v)} used` },
   {
     key: 'free_bytes',
     text: (v, load) =>
@@ -59,10 +59,14 @@ const LOAD_TEXT: { key: keyof HealthLoad; text: (value: number, load: HealthLoad
  */
 export function healthLoadParts(load: HealthLoad | undefined): string[] {
   if (!load) return [];
-  return LOAD_TEXT.flatMap(({ key, text }) => {
+  const parts = LOAD_TEXT.flatMap(({ key, text }) => {
     const value = load[key];
     return typeof value === 'number' && Number.isFinite(value) ? [text(value, load)] : [];
   });
+  if ('storage_bytes' in load && load.free_bytes == null && load.capacity_bytes != null) {
+    parts.push(`${formatBytesValue(load.capacity_bytes)} capacity`);
+  }
+  return parts;
 }
 
 /** The highest share (CPU, memory, storage) of a load, for its tone; null when none was read. */
