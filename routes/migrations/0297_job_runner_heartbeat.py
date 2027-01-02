@@ -1,6 +1,6 @@
 """Give running local jobs a full heartbeat window on upgrade."""
 
-VERSION = 295
+VERSION = 297
 DESCRIPTION = "Track the last heartbeat of a running scheduled job"
 
 

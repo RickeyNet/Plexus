@@ -1,6 +1,6 @@
 """Stop schedules whose creators were disabled or deleted before this upgrade."""
 
-VERSION = 294
+VERSION = 296
 DESCRIPTION = "Pause job schedules of disabled accounts and archive those of deleted accounts"
 
 

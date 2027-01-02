@@ -1,6 +1,6 @@
 """Keep the original time limit when a failed workflow runs again."""
 
-VERSION = 296
+VERSION = 298
 DESCRIPTION = "Store the workflow time limit with each run"
 
 

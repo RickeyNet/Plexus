@@ -1,6 +1,6 @@
 """Named Ansible environments. Existing Ansible tasks use Built-in (broker id 0)."""
 
-VERSION = 290
+VERSION = 292
 DESCRIPTION = "Versioned Ansible environments, checks and task references"
 
 

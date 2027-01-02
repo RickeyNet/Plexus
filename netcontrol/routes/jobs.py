@@ -2563,6 +2563,7 @@ async def websocket_job(websocket: WebSocket, job_id: int):
                 )
             )
 
+    # rules: allow ws-accept-before-auth -- _socket_access above calls verify_ws_session first
     await websocket.accept()
     if job.get("remote_plan"):
         await _remote_stream(websocket, job_id, job, raw)

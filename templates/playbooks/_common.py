@@ -44,11 +44,11 @@ from routes.runner import BasePlaybook, LogEvent
 # playbooks fall back to simulation mode.  We import it once here so
 # every playbook can read the same flag instead of repeating the try/except.
 try:
-    from netmiko import ConnectHandler  # type: ignore
-    from netmiko.exceptions import (  # type: ignore
+    from netmiko import ConnectHandler
+    from netmiko.exceptions import (
         NetmikoAuthenticationException,
         NetmikoTimeoutException,
-        ReadTimeout as NetmikoReadTimeout,  # type: ignore
+        ReadTimeout as NetmikoReadTimeout,
     )
 
     NETMIKO_AVAILABLE = True

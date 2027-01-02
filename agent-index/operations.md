@@ -165,18 +165,15 @@ PLEXUS_LOAD_PG_URL=postgresql://plexus@127.0.0.1:5432/plexus_scratch python tool
   the first `## X.Y.Z` heading in `CHANGELOG.md`. Bump `VERSION` and `_FALLBACK_VERSION` together.
 - `CHANGELOG.md` format: `# Changelog`, then `## Unreleased`, then `## X.Y.Z - YYYY-MM-DD` sections, newest first.
   Entries are single-line bullets: `- Area: ...` (e.g. `Configuration:`, `Dashboard:`, `IPAM:`), `- Fixed: ...`,
-  `- Security: ...`, `- Docs: ...`. Written for operators: what changed, what it was before, the API/env names
-  involved, and links to docs. New entries go under `## Unreleased`. No commit ids, no real environment data.
+  `- Security: ...`, `- Docs: ...`. Written for operators: what changed, what it was before, API/env names, doc links. New entries go under `## Unreleased`. No commit ids, no real environment data.
 - `## 1.0.0` is the first published release; the lower sections (0.1.0 to 1.1.0) are unpublished dev builds that
-  keep their old numbers, so headings are not in numeric order.
-- `RELEASE_NOTES.md` is an older free-form summary ("Unreleased changes after 1.0.2", `###` topic sections);
-  nothing checks it. `deploy/airgap/RELEASE_NOTES_v1.0.0.md` belongs to the air-gap bundle.
+  keep their old numbers.
+- `RELEASE_NOTES.md` is an older free-form summary; nothing checks it. `deploy/airgap/RELEASE_NOTES_v1.0.0.md` belongs to the air-gap bundle.
 
 ## Outside consumers (rename with care)
 
-Callers outside the repo hold these names, so grep and the generated maps never show them as used. Renaming or
-removing one breaks deployed installs silently: keep the old name working (a redirect, an alias, a legacy key) or
-mark the change as breaking in `CHANGELOG.md`.
+Callers outside the repo hold these names; grep and the generated maps do not show them. Keep an old name working
+(a redirect, an alias, a legacy key) or mark the change as breaking in `CHANGELOG.md`.
 
 - **URLs registered with a third party:** OIDC callback `GET /api/auth/oidc/callback` and SAML ACS
   `POST /api/auth/saml/acs` (set at the identity provider). Each install also stores the full OIDC
@@ -194,8 +191,7 @@ mark the change as breaking in `CHANGELOG.md`.
   names. A rename needs a migration and a legacy alias, as
   `routes/migrations/0070_rename_anyconnect_provider_to_fmc.py` did: `LEGACY_PROVIDERS` in
   `netcontrol/integrations/provider_keys.py` reads `anyconnect` as `fmc` for the source routes, the
-  device import and the software tracker. Copying 0070 alone loses data: most copies of a provider key came after
-  it. Also rename each `provider` column that holds a source's key (grep `provider` in `routes/migrations/` from 0075
+  device import and the software tracker. Copying 0070 alone loses data: also rename each `provider` column that holds a source's key (grep `provider` in `routes/migrations/` from 0075
   on: availability, mutes, SLA, security events, vendor alerts), `hosts.source_provider`, and the keys that contain
   it (`vendor_alerts.alert_key`; the `topo:`, `sla:topo:`, `security:`, `vendor_alert:` and `meraki_alert:` alert
   `dedup_key` values, else open alerts never clear).
@@ -203,8 +199,8 @@ mark the change as breaking in `CHANGELOG.md`.
   image tags and the GitHub Releases lookup the updater uses (section "In-app updates"), listener ports devices
   send syslog, traps and flows to (`deploy/FIREWALL.md`).
 - **Help and wiki page names:** `PAGES` in `netcontrol/docs_catalog.py` names the wiki page of each `docs/` file
-  (`tools/build_wiki.py`); the in-app Help and outside links open guides by that name (a page's `guide:` value), so
-  a published page name has no alias: renaming one is a breaking change. Renaming the
+  (`tools/build_wiki.py`); the in-app Help and outside links open guides by that name (`guide:`), with no
+  alias: renaming one is a breaking change. Renaming the
   `docs/` file only means updating its `PAGES` row and the relative links to it.
 
 ## Gotchas

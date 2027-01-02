@@ -1,6 +1,6 @@
 """Opt-in poller identities and single-release device attempts."""
 
-VERSION = 292
+VERSION = 294
 DESCRIPTION = "Run selected jobs on paired pollers, with durable per-device outcomes"
 
 

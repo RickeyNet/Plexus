@@ -1,6 +1,6 @@
 """Remember which channels already heard how a scheduled workflow run ended."""
 
-VERSION = 297
+VERSION = 299
 DESCRIPTION = "Share notice recipients between a workflow run and its schedule"
 
 

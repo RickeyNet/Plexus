@@ -1,6 +1,6 @@
 """Keep saved overrides and job history even after an environment is removed."""
 
-VERSION = 291
+VERSION = 293
 DESCRIPTION = "Ansible environment choices on saved jobs and version snapshots on runs"
 
 

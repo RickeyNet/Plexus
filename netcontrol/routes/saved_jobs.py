@@ -423,9 +423,9 @@ async def _checked_fields(request: Request, body: _SavedJobFields) -> dict:
     access_group_ids: list[int] = []
     if body.visibility == "groups":
         access_group_ids = sorted(set(body.access_group_ids))
-        unknown = await job_inputs.unknown_access_groups(access_group_ids)
-        if unknown:
-            raise _field_error("access_group_ids", f"Access group {unknown[0]} does not exist.")
+        unknown_groups = await job_inputs.unknown_access_groups(access_group_ids)
+        if unknown_groups:
+            raise _field_error("access_group_ids", f"Access group {unknown_groups[0]} does not exist.")
 
     target_name = ""
     inventory_group_id = None
