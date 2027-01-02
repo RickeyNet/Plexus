@@ -39,6 +39,9 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     "ios-xe": {"label": "Cisco IOS XE", "psirt": "iosxe"},
     "ios-xr": {"label": "Cisco IOS XR", "psirt": "iosxr"},
     "nx-os": {"label": "Cisco NX-OS", "psirt": "nxos"},
+    "aci-apic": {"label": "Cisco ACI APIC", "psirt": None},
+    "aci-switch": {"label": "Cisco ACI switch", "psirt": "aci"},
+    "aci-unverified": {"label": "Cisco ACI (conflicting or unfamiliar build)", "psirt": None},
     "asa": {"label": "Cisco ASA", "psirt": "asa"},
     "ftd": {"label": "Cisco Secure Firewall Threat Defense", "psirt": "ftd"},
     "fmc": {"label": "Cisco Secure Firewall Management Center", "psirt": "fmc"},
@@ -63,6 +66,11 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     # publishes both as knowledge articles an automated client cannot read
     # (docs/f5-big-ip.md). Advisories and lifecycle entries are entered.
     "bigip": {"label": "F5 BIG-IP", "psirt": None},
+    "sdwan-manager": {"label": "Cisco Catalyst SD-WAN Manager", "psirt": None},
+    "sdwan-controller": {"label": "Cisco Catalyst SD-WAN Controller", "psirt": None},
+    "sdwan-validator": {"label": "Cisco Catalyst SD-WAN Validator", "psirt": None},
+    "sdwan-vedge": {"label": "Cisco SD-WAN vEdge", "psirt": None},
+    "sdwan-unclassified": {"label": "Cisco Catalyst SD-WAN (unclassified)", "psirt": None},
     "aos-cx": {"label": "Aruba AOS-CX", "psirt": None},
     "aos-switch": {"label": "Aruba AOS-Switch / HP ProCurve", "psirt": None},
     "instant-on": {"label": "Aruba Instant On", "psirt": None},
@@ -286,6 +294,95 @@ def canonical_version(text: Any) -> str:
     )
 
 
+SDWAN_PLATFORMS = ("sdwan-manager", "sdwan-controller", "sdwan-validator", "sdwan-vedge")
+SDWAN_XE_LIFECYCLE_PREFIX = "lifecycle:sdwan-ios-xe:"
+_SDWAN_RELEASE = re.compile(
+    r"(?:version\s+|v)?(\d{1,2})\.(\d{1,2})(?:\.(\d{1,4})([a-z]?(?:\.\d+)*(?:-[a-z0-9]+(?:[._-][a-z0-9]+)*)?))?",
+    re.IGNORECASE | re.ASCII,
+)
+_SDWAN_IOS_XE = re.compile(r"(?:16|17|26)\.[0-9]{1,2}\.[0-9]{1,3}[a-z]?")
+
+
+def reported_build(raw: Any) -> str:
+    """A controller's version field, excluding missing-value markers. Keep opaque builds for history."""
+    text = str(raw or "").strip()
+    return "" if text.lower() in {"-", "--", "0", "0.0.0", "n/a", "na", "none", "null", "unknown", "not available"} else text
+
+
+sdwan_build = reported_build
+ACI_PLATFORMS = ("aci-apic", "aci-switch")
+_ACI_RELEASE = re.compile(r"([1-9][0-9]?)\.[0-9]{1,2}\([0-9]{1,3}[a-z]?\)")
+
+
+def aci_version(platform: str, raw: Any) -> str:
+    """Keep the exact maintenance suffix. A switch never inherits the APIC release."""
+    version = reported_build(raw)
+    if platform == "aci-switch":
+        version = re.sub(r"^n9000-", "", version, flags=re.IGNORECASE)
+    match = _ACI_RELEASE.fullmatch(version)
+    if not match or platform not in ACI_PLATFORMS:
+        return ""
+    major = int(match[1])
+    if platform == "aci-apic":
+        return version if major < 10 else ""
+    return version if 11 <= major < 20 else ""
+
+
+def aci_release(device: dict) -> str:
+    """Require agreement between the saved build and the release used for matching."""
+    platform = str(device.get("platform") or "")
+    version = str(device.get("version") or "")
+    if device.get("version_conflict") or aci_version(platform, device.get("raw_version") or version) != version:
+        return ""
+    return version
+
+
+def sdwan_version(raw: Any) -> str:
+    """Parse the whole release, never just the first number in a model or part of a build."""
+    match = _SDWAN_RELEASE.fullmatch(sdwan_build(raw))
+    if not match:
+        return ""
+    major, minor, patch, suffix = match.groups()
+    release = f"{int(major)}.{int(minor)}"
+    return f"{release}.{int(patch)}{suffix}" if patch else release
+
+
+def sdwan_psirt_eligible(device: dict) -> bool:
+    """Only an identified IOS XE edge with a plain release can use the OS query.
+
+    Recheck the raw field too: an older tracker row may have dropped a build suffix.
+    """
+    version = str(device.get("version") or "")
+    return (
+        device.get("platform") == "ios-xe"
+        and bool(_SDWAN_IOS_XE.fullmatch(version))
+        and sdwan_version(device.get("raw_version") or version) == version
+    )
+
+
+def psirt_release_key(platform: str, version: str) -> str:
+    """One exact OS query. Normalize padded IOS XE numbers as Manager does."""
+    if platform == "ios-xe":
+        version = sdwan_version(version) or version
+    return f"{platform}:{version}"
+
+
+def psirt_releases(advisory: dict) -> list[str]:
+    """Confirmed pairs, including old single-platform PSIRT answers.
+
+    Never reconstruct a cross-product from a shared advisory's flat version
+    list. Only subsequent OS-specific answers can qualify those releases.
+    """
+    if advisory.get("source") != "cisco-psirt":
+        return []
+    if pairs := advisory.get("psirt_releases"):
+        return pairs
+    platform = advisory.get("platform")
+    if not platform:
+        return []
+    return [psirt_release_key(platform, v) for v in advisory.get("affected_versions") or []]
+
+
 # A DSM release: version, build and the update number, written as Synology's
 # release notes ("7.2.1-69057 Update 5") or its security advisories
 # ("7.2.1-69057-5") write it; the SYNOLOGY-SYSTEM-MIB ``version`` object may
@@ -484,7 +581,7 @@ def _version_row(node: dict, keys: tuple[str, ...] = VERSION_ROW_KEYS) -> str:
 
 
 # Providers whose snapshot devices report a software version.
-_VERSIONED_PROVIDERS = ("meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "bigip")
+_VERSIONED_PROVIDERS = ("meraki", "cato", "fmc", "panorama", "appgate", "opnsense", "bigip", "cisco_sdwan", "cisco_aci")
 # Management servers whose own node (kind "cloud") reports a version.
 _MANAGER_PLATFORMS = ("fmc", "panorama")
 
@@ -597,6 +694,14 @@ def snapshot_platform(provider: str, node: dict) -> str:
         return "appgate" if kind == "appliance" else ""
     if provider == "bigip":
         return "bigip" if kind == "appliance" else ""
+    if provider == "cisco_aci":
+        platform = str(node.get("platform") or "")
+        return platform if platform in ACI_PLATFORMS else ""
+    if provider == "cisco_sdwan":
+        platform = str(node.get("platform") or "")
+        if platform == "ios-xe" or platform in SDWAN_PLATFORMS:
+            return platform
+        return "sdwan-unclassified" if kind == "appliance" else ""
     if provider == "opnsense":
         # The firewall itself; its OpenVPN servers and gateways carry no version.
         return "opnsense" if kind == "appliance" else ""
@@ -633,10 +738,24 @@ def snapshot_devices(snapshot: dict, provider: str) -> list[dict[str, Any]]:
         if kind in ("wan", "external", "vpn_peer", "users", "user", "vpc"):
             continue
         raw_version = _version_row(node)
+        if provider == "cisco_aci":
+            raw_version = reported_build(node.get("version") or raw_version)
         platform = snapshot_platform(provider, node)
         if not raw_version or not platform or (kind == "cloud" and platform not in _MANAGER_PLATFORMS):
             continue
-        version = canonical_version(raw_version)
+        if provider == "cisco_aci":
+            # Keep the observation in history, but persist the uncertainty
+            # across reloads and exclude it from both PSIRT and lifecycle.
+            version = aci_version(platform, raw_version)
+            if node.get("version_conflict") or not version:
+                platform, version = "aci-unverified", raw_version
+        elif provider == "cisco_sdwan":
+            version = sdwan_version(raw_version)
+            if not version:
+                # Retain an unfamiliar build without treating a substring as a known release.
+                platform, version = "sdwan-unclassified", sdwan_build(raw_version)
+        else:
+            version = canonical_version(raw_version)
         if not version:
             continue
         inventory = node.get("inventory") if isinstance(node.get("inventory"), dict) else {}
@@ -654,6 +773,7 @@ def snapshot_devices(snapshot: dict, provider: str) -> list[dict[str, Any]]:
                 "major_upgrade": canonical_version(_version_row(node, MAJOR_UPGRADE_ROW_KEYS)),
                 "host_id": inventory.get("host_id") if inventory else None,
             }
+            | ({"source": provider} if provider in ("cisco_sdwan", "cisco_aci") else {})
             # The firmware status a collector read (Meraki), for the firmware findings.
             | ({"firmware_status": node["firmware_status"]} if isinstance(node.get("firmware_status"), dict) else {})
             # The hardware end-of-sale / end-of-support status a collector read (Meraki).
@@ -664,7 +784,10 @@ def snapshot_devices(snapshot: dict, provider: str) -> list[dict[str, Any]]:
 
 def snapshot_device_key(provider: str, org_ref: int, device: dict) -> str:
     """The tracked-device key of a ``snapshot_devices`` entry of one source:
-    ``<provider>:<org_ref>:<serial, else node id>``."""
+    ``<provider>:<org_ref>:<serial, else node id>``. ACI node numbers
+    repeat across pods and a replacement at the same DN has its own history."""
+    if provider == "cisco_aci":
+        return f"{provider}:{org_ref}:{device['node_id']}:{device.get('serial') or ''}"
     return f"{provider}:{org_ref}:{device.get('serial') or device.get('node_id')}"
 
 
@@ -745,18 +868,20 @@ def advisory_matches_search(advisory: dict, term: Any) -> bool:
 # ── Advisory matching ────────────────────────────────────────────────────────
 
 
-# The ``software_advisories.source`` of a Meraki advisory taken from the Cisco
-# product search. One that names a family but no affected version is stored
+# The ``software_advisories.source`` of a Cisco product search. An
+# advisory that names a family but no affected version is stored
 # with the specification ``*`` and is an *unconfirmed* match.
 MERAKI_ADVISORY_SOURCE = "cisco-psirt-meraki"
+APIC_ADVISORY_SOURCE = "cisco-psirt-apic"
 CONFIRMED = "confirmed"
 UNCONFIRMED = "unconfirmed"
 
 
 def advisory_match_confidence(advisory: dict) -> str:
-    """``unconfirmed`` for a Meraki advisory that gives no affected version
-    (it matches every device of its family), else ``confirmed``."""
-    if advisory.get("source") == MERAKI_ADVISORY_SOURCE and EVERY_VERSION in (advisory.get("affected_versions") or []):
+    """A Cisco product search alone is not evidence for an affected release."""
+    if advisory.get("source") in (MERAKI_ADVISORY_SOURCE, APIC_ADVISORY_SOURCE) and EVERY_VERSION in (
+        advisory.get("affected_versions") or []
+    ):
         return UNCONFIRMED
     return CONFIRMED
 
@@ -787,6 +912,30 @@ def advisory_applies(device: dict, advisory: dict) -> bool:
         return False
     platform = str(advisory.get("platform") or "")
     if platform and platform != str(device.get("platform") or ""):
+        return False
+    if device.get("platform") == "aci-unverified":
+        return False
+    if advisory.get("source") == APIC_ADVISORY_SOURCE and device.get("platform") != "aci-apic":
+        return False
+    if device.get("platform") in ACI_PLATFORMS:
+        release = aci_release(device)
+        if not release:
+            return False
+        if advisory.get("source") == "cisco-psirt":
+            if device["platform"] != "aci-switch" or psirt_release_key("aci-switch", release) not in psirt_releases(advisory):
+                return False
+    # IOS XE is shared with inventory. The built-in SD-WAN dates cover
+    # only Manager devices; a normal administrator entry still covers both.
+    if advisory.get("source") == "lifecycle" and str(advisory.get("advisory_id")).startswith(SDWAN_XE_LIFECYCLE_PREFIX):
+        if device.get("source") != "cisco_sdwan":
+            return False
+    if device.get("source") == "cisco_sdwan" or device.get("platform") in SDWAN_PLATFORMS:
+        if advisory.get("source") == "cisco-psirt":
+            if not sdwan_psirt_eligible(device):
+                return False
+            if psirt_release_key(device["platform"], device["version"]) not in psirt_releases(advisory):
+                return False
+    if device.get("platform") == "sdwan-unclassified" and (not platform or not sdwan_version(device.get("version"))):
         return False
     product = str(advisory.get("product_match") or "").strip().lower()
     if product and product not in str(device.get("model") or "").lower():
@@ -830,12 +979,14 @@ def version_spread(devices: list[dict]) -> list[dict[str, Any]]:
         by_platform[platform][version] = by_platform[platform].get(version, 0) + 1
     spread: list[dict[str, Any]] = []
     for platform, counts in by_platform.items():
-        newest = newest_version(list(counts))
-        most_common = max(counts, key=lambda v: (counts[v], version_tokens(v)))
+        # Opaque/conflicting observations have no safe release ordering.
+        ordered = platform != "aci-unverified"
+        newest = newest_version(list(counts)) if ordered else ""
+        most_common = max(counts, key=lambda v: (counts[v], version_tokens(v) if ordered else ()))
         total = sum(counts.values())
         versions = [
-            {"version": version, "count": count, "behind_newest": version != newest}
-            for version, count in sorted(counts.items(), key=lambda item: version_tokens(item[0]), reverse=True)
+            {"version": version, "count": count, "behind_newest": ordered and version != newest}
+            for version, count in sorted(counts.items(), key=lambda item: version_tokens(item[0]) if ordered else (), reverse=True)
         ]
         spread.append(
             {
@@ -845,7 +996,7 @@ def version_spread(devices: list[dict]) -> list[dict[str, Any]]:
                 "version_count": len(counts),
                 "newest_version": newest,
                 "most_common_version": most_common,
-                "behind_newest": total - counts[newest],
+                "behind_newest": total - counts[newest] if ordered else 0,
                 "versions": versions,
             }
         )

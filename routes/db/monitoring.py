@@ -101,6 +101,7 @@ __all__ = [
     "ALERT_SOURCE_SUBJECTS",
     "ALERT_SOURCE_TYPES",
     "resolve_monitoring_alerts",
+    "resolve_cleared_vendor_alerts",
     "list_resolved_flapping_to_follow_up",
     "mark_flapping_resolve_followed_up",
     "get_entity_up_or_worse_changes",
@@ -1277,7 +1278,7 @@ ALERT_SOURCE_SUBJECTS: dict[str, str] = {
 }
 # The Source filter keys of the alerts a Cato check raised (their alert type).
 ALERT_SOURCE_TYPES: dict[str, str] = {"cato-egress": "cato_egress", "cato-shared-hosts": "cato_shared_host"}
-_INTEGRATION_SOURCES: tuple[str, ...] = ("meraki", "cato", "aws", "azure", "topology")
+_INTEGRATION_SOURCES: tuple[str, ...] = ("meraki", "cato", "aws", "azure", "cisco_sdwan", "cisco_aci", "topology")
 
 # A service alert's service (``subject_ref`` is its id) is readable when it
 # has a member and every member is placed on a host of the given groups: a
@@ -1432,7 +1433,7 @@ def _alert_group_key_sql(group_by: str) -> str:
         # Fixed module constants only, so they are written into the SQL.
         whens = [f"WHEN a.subject_kind = '{kind}' THEN '{key}'" for key, kind in ALERT_SOURCE_SUBJECTS.items()]
         whens += [f"WHEN a.alert_type = '{kind}' THEN '{key}'" for key, kind in ALERT_SOURCE_TYPES.items()]
-        whens += [f"WHEN a.metric LIKE '{name} %' THEN '{name}'" for name in _INTEGRATION_SOURCES]
+        whens += [f"WHEN a.metric LIKE '{like_prefix(name + ' ')}' ESCAPE '\\' THEN '{name}'" for name in _INTEGRATION_SOURCES]
         whens.append("WHEN a.host_id IS NOT NULL AND a.subject_kind = '' THEN 'device'")
         whens.append("WHEN a.subject_kind <> '' THEN a.subject_kind")
         return f"CASE {' '.join(whens)} ELSE 'other' END"
@@ -2141,6 +2142,18 @@ async def expire_alert_acknowledgements() -> int:
     finally:
         await db.close()
     return reopened
+
+
+async def resolve_cleared_vendor_alerts(provider: str, org_ref: int) -> int:
+    """Finish committed vendor clears in one pass, including after a restart."""
+    closed = await _resolve_alerts_where(
+        """subject_kind = 'vendor_alert' AND subject_ref IN (
+             SELECT provider || ':' || alert_key FROM vendor_alerts
+             WHERE provider = ? AND org_ref = ? AND status = 'resolved'
+           )""",
+        (provider, org_ref), "auto-resolved", notify=True,
+    )
+    return len(closed)
 
 
 async def resolve_monitoring_alerts(
@@ -4576,6 +4589,7 @@ async def record_target_statuses(
     history_table: str,
     key_columns: tuple[str, ...],
     status_columns: tuple[str, ...],
+    preserve_sources: frozenset[tuple[str, int]] = frozenset(),
 ) -> list[dict]:
     """One SLA evaluation pass into a latest-status table and its history
     (``sla_target_status`` for inventory hosts, ``topology_sla_target_status``
@@ -4583,12 +4597,17 @@ async def record_target_statuses(
     ``key_columns`` identify one (target, subject) row and lead
     ``status_columns``; the history rows carry the key, the metric, value,
     status, previous status and window. Returns ``results`` with
-    ``previous_status`` ('' when new) and ``status_since`` on each."""
+    ``previous_status`` ('' when new) and ``status_since`` on each.
+    A source skipped because its access changed may already have results
+    from the new login. Leave those rows out of the stale-row sweep."""
     keys = ", ".join(key_columns)
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(f"SELECT {keys}, status, status_since FROM {table}")
-        previous = {_status_key(r, key_columns): r for r in rows_to_list(await cursor.fetchall())}
+        previous = {
+            _status_key(r, key_columns): r for r in rows_to_list(await cursor.fetchall())
+            if not preserve_sources or (r["provider"], r["org_ref"]) not in preserve_sources
+        }
         upserts = []
         history = []
         out = []

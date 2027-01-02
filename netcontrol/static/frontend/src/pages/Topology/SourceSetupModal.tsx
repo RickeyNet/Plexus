@@ -154,7 +154,9 @@ export function SourceSetupModal({ org, onEdit, onClose }: SourceSetupModalProps
     startBuild.mutate(org.id, {
       onSuccess: (started) => setJobId(started.job_id),
       onError: (err) => {
-        if (/already running/i.test(errorText(err))) {
+        // ACI joins the running job by ID. A conflict without an ID is
+        // retryable; the source's last result may still be "never".
+        if (org.provider !== "cisco_aci" && /already running/i.test(errorText(err))) {
           setFollowing(true);
           qc.invalidateQueries({ queryKey: ["meraki", "sources"] });
         } else setStartError(errorText(err));

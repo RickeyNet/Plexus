@@ -44,7 +44,7 @@ export function DeviceAdvisoriesModal({
   isAdmin = false,
   onOpenSettings,
 }: Props) {
-  const covered = coverageFor(coverage, device.platform);
+  const covered = coverageFor(coverage, device.platform, device.version);
   const query = useSoftwareDeviceAlerts(device.device_key);
   const alerts = query.data?.alerts ?? [];
   const firmware = alerts.filter((a) => isFirmwareFinding(a));

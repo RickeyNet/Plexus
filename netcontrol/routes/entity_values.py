@@ -8,7 +8,8 @@ reports of the Microsoft Hyper-V servers (``record_hyperv_values``, called
 by ``netcontrol.routes.hyperv_monitoring``), and once for each stored
 collection of an F5 BIG-IP source (``record_bigip_values``: the health of
 the appliance; its values are already stored by the availability tracker,
-so this only judges them). The values and the built-in
+so this only judges them). Cisco ACI health scores use the same rule
+engine after each collection, with no built-in thresholds. The values and the built-in
 alert levels come from ``netcontrol.integrations.vsphere.metrics``,
 ``netcontrol.integrations.hyperv.metrics`` and
 ``netcontrol.integrations.bigip.metrics`` (one module per source type,
@@ -51,6 +52,7 @@ import routes.database as db
 
 from netcontrol import alert_rule_conditions
 from netcontrol.integrations.bigip import metrics as bigip_metrics
+from netcontrol.integrations.cisco_aci import metrics as aci_metrics
 from netcontrol.integrations.hyperv import metrics as hyperv_metrics
 from netcontrol.integrations.traffic import store_time
 from netcontrol.integrations.vsphere import metrics as vsphere_metrics
@@ -67,6 +69,7 @@ VALUE_SOURCES = {
     vsphere_metrics.PROVIDER: vsphere_metrics,
     hyperv_metrics.PROVIDER: hyperv_metrics,
     bigip_metrics.PROVIDER: bigip_metrics,
+    aci_metrics.PROVIDER: aci_metrics,
 }
 RULE_GONE_BY = db.RULE_REMOVED_RESOLVED_BY
 ENTITY_GONE_BY = "auto-resolved"
@@ -262,8 +265,16 @@ async def close_source_alerts(org_ref: int, provider: str = PROVIDER) -> int:
         del _RULE_STATES[state_key]
     closed = 0
     for key in sorted(await db.list_open_monitoring_alert_keys(None, include_held=True)):
-        if key.startswith(prefix) and (":value:" in key or ":rule:" in key):
-            closed += await db.resolve_monitoring_alerts(key, SOURCE_GONE_BY, notify=False)
+        if provider == aci_metrics.PROVIDER:
+            from netcontrol.routes.topology_sla import entity_ref_of
+
+            if not key.startswith((prefix, f"vendor_alert:{provider}:{org_ref}:")) and not entity_ref_of(key).startswith(
+                f"{provider}:{org_ref}:"
+            ):
+                continue
+        elif not key.startswith(prefix) or (":value:" not in key and ":rule:" not in key):
+            continue
+        closed += await db.resolve_monitoring_alerts(key, SOURCE_GONE_BY, notify=False)
     return closed
 
 
@@ -299,6 +310,14 @@ async def record_bigip_values(org_ref: int, snapshot: dict | None, *, now: str |
     always 0 here. Returns ``raised`` and ``resolved`` too. Never raises."""
     return await _record(
         bigip_metrics.PROVIDER, org_ref, lambda _: bigip_metrics.entity_values(snapshot), bigip_metrics, now,
+        already_stored=True,
+    )
+
+
+async def record_aci_values(org_ref: int, snapshot: dict, *, now: str) -> dict[str, int]:
+    """Judge only scores from the just-recorded APIC observation."""
+    return await _record(
+        aci_metrics.PROVIDER, org_ref, lambda _: snapshot.get("aci_health") or [], aci_metrics, now,
         already_stored=True,
     )
 
@@ -352,6 +371,9 @@ async def _judge(
         if covered:
             muted.add(entity_key)
         host = await db.get_host(int(row["host_id"])) if row.get("host_id") else None
+        targets.append((row, entity, host, entity_key, covered))
+        if metrics is aci_metrics:
+            continue  # Only user-defined rules apply to health scores.
         for name in metrics.cleared_alerts(row):
             key = vsphere_metrics.alert_dedup_key(entity_key, name)
             if key in open_keys:
@@ -365,7 +387,6 @@ async def _judge(
                 counts["raised"] += 1
             except Exception as exc:  # noqa: BLE001 - one alert must not stop the others
                 LOGGER.warning("entity values: alert for %s failed: %s", entity_key, type(exc).__name__)
-        targets.append((row, entity, host, entity_key, covered))
 
     decisions = []
     prefix = f"topo:{provider}:{org_ref}:"

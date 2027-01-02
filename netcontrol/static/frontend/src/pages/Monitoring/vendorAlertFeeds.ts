@@ -1,5 +1,5 @@
 /**
- * The words each vendor alert feed (the Cato events feed, AWS, Azure) uses in
+ * The words each vendor alert feed uses in its
  * entries panel (Monitoring > Alerts, Source filter) and its settings (Configure > Rules, Kind Vendor alert feeds, Topology >
  * Sources for Cato, Cloud Visibility > Accounts for AWS and Azure). One table,
  * so a feed is one entry here, not another copy of the panel and settings.
@@ -82,6 +82,36 @@ export const VENDOR_ALERT_FEEDS: Record<string, VendorAlertFeedText> = {
     pollLabel: 'Read Azure alerts and Resource Health',
     costNote: 'Two Azure Resource Manager reads per subscription per poll (more pages for large subscriptions)',
     vendor: 'Azure',
+    securityEvents: false,
+  },
+  cisco_sdwan: {
+    title: 'Cisco Catalyst SD-WAN alarms',
+    description:
+      'Manager alarms, read every five minutes by default. An alarm stays open until Manager reports it cleared.',
+    emptyText: 'No Manager alarms. Check the Cisco Catalyst SD-WAN source and its alarm read permission.',
+    sourceNoun: 'Manager',
+    settingsWhere: 'Monitoring > Configure > Rules > Vendor alert feeds',
+    subjectHeading: 'Device / site',
+    sourceHeading: 'Manager',
+    viaHeading: 'Manager severity',
+    pollLabel: 'Read Manager alarms',
+    costNote: 'Each poll checks inventory, reads alarm pages and rechecks up to 25 older open alarms per Manager.',
+    vendor: 'Cisco Catalyst SD-WAN',
+    securityEvents: false,
+  },
+  cisco_aci: {
+    title: 'Cisco ACI faults',
+    description:
+      'APIC faults, read every 15 minutes by default. An unconfirmed fault stays open until APIC reports a clear.',
+    emptyText: 'No APIC faults. Check the Cisco ACI source and its permission to read faultInst.',
+    sourceNoun: 'fabric',
+    settingsWhere: 'Monitoring > Configure > Rules > Vendor alert feeds',
+    subjectHeading: 'Affected object',
+    sourceHeading: 'Fabric',
+    viaHeading: 'APIC severity',
+    pollLabel: 'Read APIC faults',
+    costNote: 'Each poll checks fabric identity and reads the current faults in pages of up to 500.',
+    vendor: 'Cisco ACI',
     securityEvents: false,
   },
 };

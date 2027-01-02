@@ -37,6 +37,7 @@ from netcontrol.integrations.meraki import eox as meraki_eox, firmware as meraki
 from netcontrol.integrations.meraki.dhcp_subnets import snapshot_pools as dhcp_snapshot_pools
 from netcontrol.integrations.meraki.forwarding import appliance_block, canonical, peer_block, share, switch_block
 from netcontrol.integrations.meraki.wireless import access_points as wireless_access_points
+from netcontrol.integrations.provider_keys import FABRIC_PROVIDERS
 
 SCHEMA_VERSION = 1
 
@@ -284,6 +285,7 @@ class InventoryIndex:
     (incl. aliases) and name."""
 
     def __init__(self, hosts: list[dict] | None = None, aliases: list[dict] | None = None) -> None:
+        self._by_source: dict[tuple[str, int, str], dict] = {}
         self._by_instance: dict[str, dict] = {}
         self._by_serial: dict[str, dict] = {}
         self._by_ip: dict[str, dict] = {}
@@ -300,6 +302,11 @@ class InventoryIndex:
     def add(self, host: dict) -> None:
         """Index one more host (``aws_instance_id``, ``serial_number``,
         ``ip_address``, ``hostname``); a key already taken keeps its host."""
+        # The offline path tracer imports this module but never indexes inventory hosts.
+        from netcontrol.monitoring_mode import source_key
+
+        if key := source_key(host):
+            self._by_source.setdefault(key, host)
         instance = str(host.get("aws_instance_id") or "").strip().lower()
         if instance:
             self._by_instance.setdefault(instance, host)
@@ -312,6 +319,10 @@ class InventoryIndex:
         name = _short_name(host.get("hostname"))
         if name:
             self._by_name.setdefault(name, host)
+
+    def match_source(self, provider: str, org_ref: int, device_id: str) -> dict | None:
+        """An explicit inventory link, independent of address and name."""
+        return self._by_source.get((provider, org_ref, device_id))
 
     def match_key(
         self, *, serial: str = "", ips: list[str] | None = None, name: str = "", instance_id: str = ""
@@ -340,7 +351,10 @@ class InventoryIndex:
     def match(
         self, *, serial: str = "", ips: list[str] | None = None, name: str = "", instance_id: str = ""
     ) -> dict | None:
-        return self.match_key(serial=serial, ips=ips, name=name, instance_id=instance_id)[0]
+        host, _ = self.match_key(serial=serial, ips=ips, name=name, instance_id=instance_id)
+        # A fabric-local address can block a duplicate inventory insert
+        # (match_key), but cannot establish identity for another source.
+        return None if host and host.get("source_provider") in FABRIC_PROVIDERS else host
 
 
 # The address pools of an appliance's Client VPN (IPsec) and AnyConnect VPN,

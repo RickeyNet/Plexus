@@ -30,6 +30,7 @@ import {
   useTopologySources,
   useValidateMerakiOrg,
   isCloudAccountProvider,
+  isFabricProvider,
   isInventoryCollectionResult,
   ORG_PROVIDERS,
 } from "@/api/meraki";
@@ -51,6 +52,7 @@ import {
   PROVIDER_INVENTORY,
 } from "./helpers";
 import { CollectionProgressCard } from "./CollectionProgressCard";
+import { AciConfigHistory } from "./AciConfigHistory";
 import { ImportDevicesStep } from "./ImportDevicesStep";
 import { InventoryCollectModal } from "./InventoryCollectModal";
 import { CatoAlertsSettings } from "./CatoAlertsSettings";
@@ -71,7 +73,7 @@ import { defaultOptionsFor } from "./sourceForm";
 const ORG_SOURCE_TYPES = new Set<string>(ORG_PROVIDERS);
 
 /** Organization sources that sign in with a user and password rather than an API key. */
-const LOGIN_SOURCE_TYPES = new Set<string>(["fmc", "panorama", "appgate", "vsphere", "bigip"]);
+const LOGIN_SOURCE_TYPES = new Set<string>(["fmc", "panorama", "appgate", "vsphere", "bigip", "cisco_sdwan", "cisco_aci"]);
 
 function isOrgSource(source: TopologySource): boolean {
   return ORG_SOURCE_TYPES.has(source.type);
@@ -392,7 +394,8 @@ export function SourcesModal({
       <p className="text-muted" style={{ marginTop: 0, fontSize: "0.9rem" }}>
         Everything on the map comes from one of these sources. Meraki
         organizations, Cato accounts, Cisco FMCs, Palo Alto Panoramas, Appgate
-        SDP collectives, OPNsense firewalls, F5 BIG-IP appliances, AWS accounts, Azure subscriptions and GCP projects are
+        SDP collectives, OPNsense firewalls, F5 BIG-IP appliances, Cisco ACI and
+        Cisco Catalyst SD-WAN fabrics, AWS accounts, Azure subscriptions and GCP projects are
         read from their APIs. A VMware vCenter or ESXi host is read and listed
         here too; its hosts and virtual machines are not drawn on the map yet. All other devices, the ones in the inventory, are
         scanned over SNMP for their CDP and LLDP neighbors, and read over SSH
@@ -581,6 +584,7 @@ export function SourcesModal({
                   }
                   isAdmin={isAdmin}
                   canImport={canWrite && canUseFeature("inventory", auth)}
+                  canReadConfig={canUseFeature("config-backups", auth) && !auth?.object_scope?.restricted}
                   canWrite={canWrite}
                   canCollect={
                     canCollect(source) &&
@@ -618,7 +622,7 @@ export function SourcesModal({
 
       <h4 style={{ margin: "1.25rem 0 0.5rem" }}>
         Collection history (Meraki, Cato, Cisco FMC, Palo Alto Panorama,
-        Appgate SDP, OPNsense, VMware vSphere and F5 BIG-IP)
+        Appgate SDP, OPNsense, VMware vSphere, F5 BIG-IP, Cisco ACI and Cisco Catalyst SD-WAN)
       </h4>
       {snapshots.error && !snapshots.data ? (
         <QueryError what="collection history" query={snapshots} />
@@ -673,6 +677,7 @@ interface SourceRowProps {
   org: MerakiOrg | undefined;
   isAdmin: boolean;
   canImport: boolean;
+  canReadConfig: boolean;
   canWrite: boolean;
   canCollect: boolean;
   isBusy: boolean;
@@ -708,7 +713,7 @@ function collectTitle(source: TopologySource, isAdmin: boolean): string {
     return source.type === "vsphere"
       ? "Read the inventory of this vCenter or ESXi host"
       : `Collect from ${providerLabel(source.type)} and update the map`;
-  if (source.type === "fmc" || source.type === "appgate" || source.type === "vsphere" || source.type === "bigip")
+  if (LOGIN_SOURCE_TYPES.has(source.type) && source.type !== "panorama")
     return "No password stored";
   if (source.type === "opnsense") return "No API key and secret stored";
   return source.type === "panorama"
@@ -721,6 +726,7 @@ function SourceRow({
   org,
   isAdmin,
   canImport,
+  canReadConfig,
   canWrite,
   canCollect,
   isBusy,
@@ -878,6 +884,9 @@ function SourceRow({
               </button>
             )
           )}
+          {source.type === "cisco_aci" && source.id != null && canReadConfig && (
+            <AciConfigHistory orgRef={source.id} name={source.name} />
+          )}
           {isOrg && isAdmin && (
             <>
               {canImport && source.type === "cato" && source.id != null && source.snapshot_id != null && (
@@ -912,12 +921,13 @@ function SourceRow({
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"
-                disabled={!org || (source.type === "bigip" && source.collecting)}
+                disabled={!org || (source.type === "bigip" && source.collecting) ||
+                  (isFabricProvider(source.type) && (source.collecting || source.demo))}
                 onClick={() => org && onEdit(org)}
               >
                 Edit
               </button>
-              {source.type === "bigip" && source.id != null && source.snapshot_id != null && (
+              {(source.type === "bigip" || (canImport && isFabricProvider(source.type))) && source.id != null && source.snapshot_id != null && (
                 <>
                   <button type="button" className="btn btn-sm btn-secondary" onClick={() => setImporting(true)}>
                     Import Devices

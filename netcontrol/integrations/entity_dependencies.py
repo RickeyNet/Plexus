@@ -39,7 +39,7 @@ _EDGE_TYPES = frozenset({"tunnel", "vpn_connection", "circuit", "peering", "link
 # Entities that belong to one device (meta "a").
 _DEVICE_OWNED = frozenset({"service", "certificate"})
 # Providers whose sites carry a state of their own (``availability._SITE_PROVIDERS``).
-_SITE_PROVIDERS = frozenset({"cato", "appgate"})
+_SITE_PROVIDERS = frozenset({"cato", "appgate", "cisco_sdwan"})
 # Meraki link layer edges between devices.
 _MERAKI_LAN_KINDS = frozenset({"lan", "stack"})
 

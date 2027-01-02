@@ -49,6 +49,13 @@ describe('topologyExportUrl', () => {
     });
   });
 
+  it('keeps a typed address with no subnet or map owner in the exported path', () => {
+    const outside = { key: 'i:203.0.113.9', address: '203.0.113.9', label: '203.0.113.9' };
+    const app = { key: 'app:example.com', app: 'example.com', label: 'example.com' };
+    const url = topologyExportUrl(null, true, { picks: [picks[1], outside, app], traffic: { protocol: 'tcp', port: 443 } });
+    expect(JSON.parse(query(url).get('path') ?? '').picks).toEqual([picks[1], outside]);
+  });
+
   it('carries the user the flow is from only when one is named', () => {
     const asked = topologyExportUrl(null, false, { picks, traffic: { protocol: '' }, sourceUser: ' alice@example.com ' });
     expect(JSON.parse(query(asked).get('path') ?? '')).toMatchObject({ source_user: 'alice@example.com' });

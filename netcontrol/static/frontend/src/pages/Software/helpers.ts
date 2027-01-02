@@ -30,6 +30,10 @@ export function sourceLabel(source: string | null | undefined): string {
       return 'VMware vSphere';
     case 'bigip':
       return 'F5 BIG-IP';
+    case 'cisco_sdwan':
+      return 'Cisco Catalyst SD-WAN';
+    case 'cisco_aci':
+      return 'Cisco ACI';
     case 'hyperv':
       return 'Microsoft Hyper-V';
     case 'manual':
@@ -38,6 +42,8 @@ export function sourceLabel(source: string | null | undefined): string {
       return 'Imported';
     case 'cisco-psirt':
       return 'Cisco PSIRT';
+    case 'cisco-psirt-apic':
+      return 'Cisco PSIRT (APIC)';
     case 'cisco-psirt-meraki':
       return 'Cisco PSIRT (Meraki)';
     case 'firmware':
@@ -430,14 +436,15 @@ interface MatchFields {
 }
 
 /**
- * True when a Meraki advisory states no affected version, so it matches every
+ * True when a Cisco product advisory states no affected version, so it matches every
  * device of its family. An alert carries the server's `match_confidence`; an
  * advisory row is judged by its source and a lone `*` version.
  */
 export function isUnconfirmedMatch(item: MatchFields | null | undefined): boolean {
   if (!item) return false;
   if (item.match_confidence) return item.match_confidence === 'unconfirmed';
-  return (item.source ?? item.advisory_source) === 'cisco-psirt-meraki' && (item.affected_versions ?? []).includes('*');
+  const source = item.source ?? item.advisory_source;
+  return (source === 'cisco-psirt-meraki' || source === 'cisco-psirt-apic') && (item.affected_versions ?? []).includes('*');
 }
 
 /** Tooltip of the "Unconfirmed" marker. */

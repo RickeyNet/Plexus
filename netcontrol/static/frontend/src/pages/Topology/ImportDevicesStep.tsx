@@ -3,7 +3,7 @@ import { Link } from "react-router";
 
 import { useConfigBackupPolicies } from "@/api/configuration";
 import { useSnmpProfiles } from "@/api/inventory";
-import { useTopologySources } from "@/api/meraki";
+import { isFabricProvider, useTopologySources } from "@/api/meraki";
 import {
   type ImportableDevice,
   type ImportDevicesResult,
@@ -98,19 +98,21 @@ function MonitoringNote({ enabledAtLoad }: { enabledAtLoad: boolean }) {
 
 function DeviceRow({
   device,
-  fromBigIp,
+  sourceOnly,
   checked,
   disabled,
   onToggle,
 }: {
   device: ImportableDevice;
-  fromBigIp: boolean;
+  sourceOnly: boolean;
   checked: boolean;
   disabled: boolean;
   onToggle: () => void;
 }) {
   let action: string;
-  if (fromBigIp) {
+  if (device.conflict) {
+    action = device.conflict;
+  } else if (sourceOnly) {
     action = device.existing ? "Keep settings" : "Use source status";
   } else if (device.existing && canImportDevice(device)) {
     action = "Switch to Full monitoring in the current group";
@@ -218,7 +220,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
   if (importable.error && !importable.data) return <QueryError what="the devices of this source" query={importable} />;
   if (!importable.data) return <LoadingState text="Reading the devices it found…" />;
   const data = importable.data;
-  const fromBigIp = data.provider === "bigip";
+  const sourceOnly = data.provider === "bigip" || isFabricProvider(data.provider);
 
   if (result) return <ImportOutcome result={result} onNavigate={onNavigate} />;
 
@@ -321,7 +323,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
               <DeviceRow
                 key={device.key}
                 device={device}
-                fromBigIp={fromBigIp}
+                sourceOnly={sourceOnly}
                 checked={selected.has(device.key)}
                 disabled={!canImportDevice(device) || (!selected.has(device.key) && selected.size >= max)}
                 onToggle={() => setPicked(toggleDevice(selected, device, max))}
@@ -385,7 +387,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
         </label>
       </fieldset>
 
-      {!fromBigIp && <div className={updatesOnly ? "hidden" : "form-group"}>
+      {!sourceOnly && <div className={updatesOnly ? "hidden" : "form-group"}>
         <label className="form-label" htmlFor={`${uid}-profile`}>
           SNMP profile
         </label>
@@ -427,7 +429,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
         )}
       </div>}
 
-      {!fromBigIp && <div className={updatesOnly ? "hidden" : "form-group"}>
+      {!sourceOnly && <div className={updatesOnly ? "hidden" : "form-group"}>
         <div className="form-label">Configuration backups</div>
         {backupCount === 0 ? (
           <div className="text-muted" style={NOTE}>
@@ -464,7 +466,7 @@ export function ImportDevicesStep({ orgRef, onNavigate }: ImportDevicesStepProps
         )}
       </div>}
 
-      {!fromBigIp && <MonitoringNote enabledAtLoad={data.monitoring_enabled} />}
+      {!sourceOnly && <MonitoringNote enabledAtLoad={data.monitoring_enabled} />}
 
       {error && <Callout tone="danger">Import failed: {error}</Callout>}
       <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>

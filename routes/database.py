@@ -43,6 +43,7 @@ Tables:
     config_drift_events - detected configuration drift instances
     config_backup_policies - scheduled configuration backup policies per group
     config_backups     - stored configuration backup records
+    aci_config_versions - masked APIC policy history per fabric source
     compliance_profiles - golden template compliance rule sets
     compliance_profile_assignments - profile-to-group bindings with scan schedule
     compliance_scan_results - per-host compliance scan findings
@@ -1227,6 +1228,18 @@ ON config_drift_event_history(event_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_config_drift_event_history_host_created
 ON config_drift_event_history(host_id, created_at DESC);
+
+-- 0291 adds the source foreign key after the meraki_orgs migration.
+CREATE TABLE IF NOT EXISTS aci_config_versions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    org_ref         INTEGER NOT NULL,
+    captured_at     TEXT NOT NULL,
+    checked_at      TEXT NOT NULL,
+    object_count    INTEGER NOT NULL,
+    config_json     TEXT NOT NULL,
+    observed_json   TEXT NOT NULL,
+    audit_json      TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS config_backup_policies (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,

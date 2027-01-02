@@ -28,6 +28,7 @@ from netcontrol import port_links
 from netcontrol.db_errors import client_error_for
 from netcontrol.device_neighbors import name_key as _name_key
 from netcontrol.integrations.meraki.unified import external_key, external_keys
+from netcontrol.integrations.provider_keys import FABRIC_PROVIDERS
 from netcontrol.interface_rules import normalize_interface_name as _normalize_iface, port_key
 from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, split_by_confirmation
 from netcontrol.neighbor_kind import PHONE_CAPABILITIES, capability_words, neighbor_is_end_device
@@ -1642,8 +1643,9 @@ async def _build_topology(group_id: int | None, links_scope: LinkScope | None = 
         _dup_host_map: dict[int, int] = {}  # duplicate host_id -> canonical host_id
         _hostname_to_canonical: dict[str, int] = {}
         _ip_to_host: dict[str, int] = {}  # IP address -> host_id
+        fabric_hosts = {h["id"] for h in hosts if h.get("source_provider") in FABRIC_PROVIDERS}
         for nid, ndata in nodes_by_id.items():
-            if isinstance(nid, int):
+            if isinstance(nid, int) and nid not in fabric_hosts:
                 norm = ndata["label"].strip().lower().split(".")[0]
                 ext_key_for = f"ext_{norm}"
                 _ext_to_host[ext_key_for] = nid
@@ -1875,7 +1877,10 @@ async def _merge_meraki(
             # (its VPN address is Cato's, not an inventory host's).
             if n["kind"] in ("wan", "vpn_peer", "cloud", "users", "user"):
                 continue
-            host = match(n)
+            if snap.get("provider") in FABRIC_PROVIDERS:
+                host = inventory.match_source(snap["provider"], org_ref, n["id"])
+            else:
+                host = match(n)
             if host:
                 live_match[(org_ref, n["id"])] = host["id"]
                 wanted.add(host["id"])

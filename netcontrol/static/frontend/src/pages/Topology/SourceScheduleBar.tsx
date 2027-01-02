@@ -123,10 +123,11 @@ export function SourceScheduleBar() {
         style={{ fontSize: "0.85em", marginTop: "0.4rem" }}
       >
         Collects every Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate
-        SDP, OPNsense, VMware vSphere and F5 BIG-IP source that has an API key or password, one at a time, once its
+        SDP, OPNsense, VMware vSphere, F5 BIG-IP, Cisco ACI and Cisco Catalyst SD-WAN source that has an API key or password, one at a time, once its
         interval has passed since its last collection (Collect Now restarts the
         clock). {minMinutes} to {maxMinutes} minutes; a source can turn this off
-        or set its own interval in its Edit form. AWS, Azure and GCP discovery
+        or set its own interval in its Edit form. Cisco ACI faults are polled
+        separately under Monitoring &gt; Configure &gt; Rules. AWS, Azure and GCP discovery
         is scheduled under Cloud Visibility.
       </div>
     </div>

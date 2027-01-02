@@ -28,7 +28,8 @@ network firmware advisories. See [Ubuntu host monitoring](ubuntu-host-monitoring
 
 1. Make sure Plexus knows some versions. An inventory host gets its version
    from SNMP enrichment or an SSH poll (the **Software** column on the
-   Inventory page); a Meraki organization, Cato account, Cisco FMC or F5 BIG-IP
+   Inventory page); a Meraki organization, Cato account, Cisco FMC, Cisco ACI,
+   [Cisco Catalyst SD-WAN fabric](cisco-sdwan.md#software-versions-and-support) or F5 BIG-IP
    gets it from its topology collection (**Network → Topology → Sources**).
    **Load Sample** on the Topology page is enough to try the page.
 2. Open **Network → Software**. The first visit builds the tracked set from
@@ -39,8 +40,9 @@ network firmware advisories. See [Ubuntu host monitoring](ubuntu-host-monitoring
    Alerts** at once.
 4. Optionally **sync Cisco PSIRT** (admin): enter the client ID and secret
    of a Cisco API Console application under **Settings**, then click **Sync
-   Cisco PSIRT**. Plexus asks Cisco about every Cisco version it tracks and
-   stores the advisories that affect them.
+   Cisco PSIRT**. Plexus asks Cisco about [eligible releases](#cisco-psirt-openvuln).
+   For Catalyst SD-WAN this covers identified IOS XE edges with plain
+   releases only. Enter or import advisories for the other platforms and builds.
 
 ## Export to Excel
 
@@ -57,6 +59,8 @@ counts. Each source with matching devices also has its own tab.
 
 | Source | Devices | Version read | Platform |
 |---|---|---|---|
+| [Cisco ACI](cisco-aci.md#software-versions-and-support) | Every controller, leaf and spine with a reported build, by source, node and serial | Running image, then system and fabric node versions | APIC (`aci-apic`), ACI switch (`aci-switch`) or history only for conflicting and unfamiliar builds (`aci-unverified`) |
+| [Cisco Catalyst SD-WAN](cisco-sdwan.md#software-versions-and-support) | Every controller and edge with a reported version, by source and UUID | Manager's device list, falling back to device inventory. Keeps build suffixes. | Manager (`sdwan-manager`), Controller (`sdwan-controller`), Validator (`sdwan-validator`), vEdge (`sdwan-vedge`), IOS XE (`ios-xe`) or `sdwan-unclassified` |
 | Inventory | every host with a stored software version | `software_version` of the host (SNMP sysDescr, or SSH `show version` read by inventory **Discover devices** / **Sync** with the Plexus service credential or a picked one; that read also sets the host's model, serial and device type, so IOS XE switches are `cisco_xe` without SNMP) | from the host's driver: `cisco_ios` is IOS XE when the version is 16.x or later, `cisco_nxos`, `cisco_xr`, `cisco_ftd` (ASA when the model says so), `juniper_junos`, `arista_eos`, `fortinet_fortios`, `paloalto_panos`, `aruba_aoscx` (AOS-CX), `aruba_osswitch` and `hp_procurve` (AOS-Switch), `aruba_instant_on` (Instant On), `netgear_prosafe`, `netgear_smart` and `netgear_ap` (Netgear managed switch, smart switch, access point), `apc_ups` (APC Network Management Card: the card's firmware), `synology_dsm` (Synology DSM: SYNOLOGY-SYSTEM-MIB `version`, `DSM 7.2.1-69057 Update 5` is tracked as `7.2.1-69057-5`, ordered by version, build, then update; see [synology.md](synology.md)); otherwise guessed from the text, else **Other** |
 | Inventory (APC UPS) | every `apc_ups` host the monitoring poll has read | the UPS firmware (`upsAdvIdentFirmwareRevision`, `UPS 09.3 (ID18)` is shown as `9.3`), as a device of its own named `<host> (UPS)` | APC Smart-UPS firmware (`apc-ups`); see [apc-ups.md](apc-ups.md) |
 | Inventory (SNMP firewalls) | `checkpoint_gaia`, `sonicwall_sonicos`, `watchguard_firebox` hosts with a stored version | Discovery reads `svnVersion`, `snwlSysFirmwareVersion` or `wgSoftwareVersion` respectively. For Fireware, sysA is the running version and sysB is recovery. | Check Point Gaia (`gaia`), SonicWall SonicOS (`sonicos`), WatchGuard Fireware (`fireware`). See [Device definitions](monitoring.md#device-definitions). |
@@ -315,9 +319,8 @@ use it:
    schedule**. A stored secret that can no longer be decrypted (the
    encryption key changed) is reported as such: enter it again.
 
-A sync asks Cisco about every distinct version of every tracked Cisco
-platform that openVuln covers: IOS, IOS XE, IOS XR, NX-OS, ASA, FTD, FMC
-and FXOS (Meraki is not in that query; see Meraki families below). One request is sent
+A sync asks Cisco about eligible releases of IOS, IOS XE, IOS XR, NX-OS, ASA, FTD, FMC
+and FXOS (see below for the separate ACI queries and Meraki families). One request is sent
 per version, paced to stay inside Cisco's rate limits, so a fleet with
 twenty distinct Cisco versions takes about a minute. Every advisory Cisco
 answers with is stored with source **Cisco PSIRT**, the exact version it
@@ -325,11 +328,23 @@ was answered for as its affected version (later syncs add further versions
 to the same advisory), Cisco's Security Impact Rating as the severity, the
 CVSS base score, the CVEs, the Cisco bug IDs, the first fixed releases and
 the publication URL. An advisory Cisco answers for versions of more than
-one platform matches on version alone. The advisories are then matched
+one platform matches on version alone, except for devices from
+[Catalyst SD-WAN Manager](cisco-sdwan.md#software-versions-and-support):
+only plain IOS XE releases are queried, and Plexus remembers the platform
+and version of each answer even when the advisory ID is shared. A shared
+record saved without those pairs needs a new IOS XE confirmation to match
+an edge. The advisories are then matched
 like any other. A sync runs as a
 background job whose progress is shown on the page; a version Cisco has no
 advisory for is simply skipped, and a refused login stops the sync and is
 reported.
+
+**[Cisco ACI](cisco-aci.md#software-versions-and-support).** The same sync
+checks ACI switches separately, only for exact releases listed by Cisco.
+APIC has no version query: exact product matches appear as **Unconfirmed**
+until you enter affected versions. Controller and switch records keep
+separate IDs. Neither uses first-fixed versions from the feed. A partial
+sync retains previous results.
 
 The credentials only ever reach `id.cisco.com` (the OAuth2 token) and
 `apix.cisco.com` (the API); redirects are not followed.
@@ -570,6 +585,12 @@ support of a device model) is the **Lifecycle** tab
 - **VMware ESXi and vCenter Server** take the release, the first two
   numbers of the version (`8.0.3-24022510` is series `8.0`), unless an
   entry matches the version.
+- **[Cisco ACI](cisco-aci.md#software-versions-and-support)** uses the first
+  two numbers, with built-in support dates for APIC 5.0–5.3 and switches
+  15.0–15.3. The security support date drives alerts.
+- **[Cisco Catalyst SD-WAN](cisco-sdwan.md#software-versions-and-support)**
+  uses the first two numbers for identified platforms. The linked table
+  lists the releases with built-in security support dates.
 - **Every other platform** has the series an administrator's entry names.
   An entry covers the versions it is a prefix of on a version component
   boundary: `17.9` covers `17.9.4a` and `17.9.5`, not `17.90.1`. When two
@@ -585,7 +606,8 @@ Anyone with the `software` feature can see the list. Entries can also be
 imported over the API (create or replace
 by platform and series, source `import`). An entry is how every platform
 gets a status; for OPNsense it overrides the built-in estimate, and for
-VMware ESXi and vCenter Server the built-in published date.
+VMware ESXi, vCenter Server, Windows Server, Cisco ACI and Cisco Catalyst SD-WAN
+the built-in published date.
 
 ### The OPNsense estimate
 
@@ -757,6 +779,11 @@ acknowledged like any other advisory's without anyone opening the page:
   supported again (an entry moved the date), the advisory is withdrawn: it
   keeps its settings but affects no version, so its alerts resolve.
 
+For built-in Catalyst SD-WAN dates the advisory lists only the tracked
+versions using that date, so a more specific series entry can override it.
+The built-in IOS XE advisory uses `lifecycle:sdwan-ios-xe:<series>` and
+applies only to devices collected through Manager.
+
 ### Meraki advisories in Settings
 
 **Settings → Meraki advisories** has five controls: **Check Meraki devices
@@ -865,7 +892,7 @@ imports, require `software.write` and unrestricted inventory access.
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/software/overview` | `summary` (`advisories` counts the whole catalogue, `field_notices` the field notices in it), `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, `advisories_total` (the catalogue's size before a search), recent `changes`, `settings` (no secrets), `advisory_coverage` (what checks each platform; see [Advisory coverage](#advisory-coverage)). Query `platform` and `source` (`inventory`, `meraki`, `cato`, `fmc`, `probe`) narrow `devices` only. `search` narrows `devices` (name, model, serial, site, organization, version, or the ID, a CVE or a bug ID of an advisory the device has an open alert for), `alerts` (those of the devices found) and `advisories` (those whose ID, title, CVE or bug ID it names, and those with an alert on a device found); see [Bug IDs and search](#bug-ids-and-search). A device of an application probe whose application reports a newer release has `update_available` (that version) |
+| `GET` | `/api/software/overview` | `summary` (`advisories` counts the whole catalogue, `field_notices` the field notices in it), `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, `advisories_total` (the catalogue's size before a search), recent `changes`, `settings` (no secrets), `advisory_coverage` (what checks each platform; see [Advisory coverage](#advisory-coverage)). Query `platform` and `source` (for example `inventory`, `meraki`, `cato`, `fmc`, `cisco_sdwan`, `probe`) narrow `devices` only. `search` narrows `devices` (name, model, serial, site, organization, version, or the ID, a CVE or a bug ID of an advisory the device has an open alert for), `alerts` (those of the devices found) and `advisories` (those whose ID, title, CVE or bug ID it names, and those with an alert on a device found); see [Bug IDs and search](#bug-ids-and-search). A device of an application probe whose application reports a newer release has `update_available` (that version) |
 | `POST` | `/api/software/refresh` | Rebuild the tracked set and re-match; returns counts and the version changes (`software.write`) |
 | `GET` | `/api/software/history?device_key=` | Every version one device was seen on, with `seen_from` / `seen_until` |
 | `GET` | `/api/software/advisories?kind=&search=` | All advisories and field notices, each with `kind` and `bug_ids`. `kind` (`advisory` or `field-notice`, else 400) keeps one kind; `search` keeps the entries whose ID, title, CVE or bug ID contains it |
@@ -948,7 +975,9 @@ After an update, a Meraki source that synced before reads `ok` with an empty
   relative to your own fleet. End of life is known for OPNsense (estimated
   from the release cadence, confirmed by the firewall), for VMware ESXi and
   vCenter Server 6.5 to 8.0 and Windows Server 2016 to 2025 on a Hyper-V
-  server (lists of published dates built into Plexus, not feeds) and for
+  server, and selected [Cisco ACI](cisco-aci.md#software-versions-and-support)
+  and [Catalyst SD-WAN releases](cisco-sdwan.md#software-versions-and-support)
+  (lists of published dates built into Plexus, not feeds) and for
   the series an
   administrator enters; there is no end-of-life feed for the other vendors.
 - VMware security advisories (VMSA) are not synced. Broadcom publishes them

@@ -248,6 +248,8 @@ export function providerLabel(provider?: string | null): string {
   if (provider === 'opnsense') return 'OPNsense';
   if (provider === 'vsphere') return 'VMware vSphere';
   if (provider === 'bigip') return 'F5 BIG-IP';
+  if (provider === 'cisco_sdwan') return 'Cisco Catalyst SD-WAN';
+  if (provider === 'cisco_aci') return 'Cisco ACI';
   return provider === 'cato' ? 'Cato' : 'Meraki';
 }
 
@@ -331,6 +333,8 @@ export function providerSourceName(provider?: string | null): string {
   if (provider === 'opnsense') return 'OPNsense API';
   if (provider === 'vsphere') return 'VMware vSphere API';
   if (provider === 'bigip') return 'F5 BIG-IP API';
+  if (provider === 'cisco_sdwan') return 'Cisco Catalyst SD-WAN API';
+  if (provider === 'cisco_aci') return 'Cisco ACI API';
   return provider === 'cato' ? 'Cato API' : 'Meraki Dashboard';
 }
 
@@ -341,6 +345,8 @@ export function providerSourceName(provider?: string | null): string {
  * stack; the box its ends sit in (`ha:...` or `cluster:...`) tells which.
  */
 export function edgeProtocolLabel(edge: TopologyEdge, a?: TopologyNode, b?: TopologyNode): string {
+  if (edge.protocol === 'aci-attachment') return 'ACI attachment';
+  if (edge.protocol === 'fabric') return 'Fabric link';
   if (edge.protocol === 'stack' && (edge.provider === 'fmc' || edge.provider === 'panorama')) {
     const sites = [a, b].map((n) => n?.meraki?.site_id ?? '');
     if (sites.some((s) => s.startsWith('cluster:'))) return 'CLUSTER';
@@ -362,6 +368,8 @@ export function providerScopeName(provider?: string | null): string {
   if (provider === 'opnsense') return 'OPNsense firewall';
   if (provider === 'vsphere') return 'vCenter or ESXi host';
   if (provider === 'bigip') return 'F5 BIG-IP appliance';
+  if (provider === 'cisco_sdwan') return 'Cisco Catalyst SD-WAN Manager';
+  if (provider === 'cisco_aci') return 'Cisco APIC';
   return provider === 'cato' ? 'Cato account' : 'Meraki organization';
 }
 
@@ -385,6 +393,8 @@ export function nodeSize(node: TopologyNode): number {
  * kind (`appliance`, `wan`, `cloud`...) is shown as it is.
  */
 const NODE_KIND_LABELS: Record<string, string> = {
+  epg: 'endpoint group',
+  aci_out: 'external connection',
   vpn_peer: 'VPN peer',
   vpn_server: 'VPN server',
 };
@@ -432,7 +442,8 @@ export function merakiNodeShape(node: TopologyNode): string {
   if (kind === 'wan') return 'triangleDown';
   if (kind === 'vpn_peer') return 'hexagon';
   // A SASE cloud: its PoPs and backbone, and the remote-user group.
-  if (kind === 'cloud') return 'hexagon';
+  if (kind === 'cloud' || kind === 'aci_out') return 'hexagon';
+  if (kind === 'epg') return 'dot';
   if (kind === 'users') return 'star';
   // A VPC's own router.
   if (kind === 'vpc') return 'diamond';
@@ -500,7 +511,8 @@ export function nodeColor(node: TopologyNode, tc: TopoThemeColors): VendorColor 
 }
 
 export function edgeProtocolColor(protocol: string | null | undefined, tc: TopoThemeColors): EdgeColor {
-  if (protocol === 'lldp') return tc.edgeLldp;
+  if (protocol === 'lldp' || protocol === 'fabric') return tc.edgeLldp;
+  if (protocol === 'aci-attachment') return tc.edgeCloud;
   if (protocol === 'ospf') return tc.edgeOspf;
   if (protocol === 'bgp') return tc.edgeBgp;
   if (protocol === 'inferred-fdb') return tc.edgeInferred;

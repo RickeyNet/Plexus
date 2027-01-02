@@ -9,6 +9,7 @@ import type { AlertFeedParams, AlertFeedSource, VendorAlert } from '@/api/vendor
 import { formatCount } from '@/lib/formatCount';
 import { severityRank } from '@/lib/severity';
 import { compareDate, compareNumber, compareText, type Comparator, type SortDir } from '@/lib/useTableSort';
+import { formatDuration } from '@/pages/Reports/helpers';
 
 export interface AlertFeedRow {
   key: string;
@@ -55,6 +56,7 @@ export const ALERT_VIA_LABELS: Record<string, string> = {
   notification: 'Notified',
   topology: 'Already notified (availability)',
   host_down: 'Already notified (device down)',
+  suppressed: 'Suppressed by vendor',
   muted: 'Muted',
   not_monitored: 'Not monitored',
   port_not_counted: 'Not a network link',
@@ -133,6 +135,15 @@ export function backupFailureNote(detail: Record<string, unknown> | undefined): 
   return where.join(' · ');
 }
 
+function aciFaultNote(detail: VendorAlert['detail']): string {
+  return [
+    detail?.confirmed === false && 'Unconfirmed',
+    typeof detail?.age_seconds === 'number' && `Open for ${formatDuration(detail.age_seconds)}`,
+    detail?.ack === true && 'Acknowledged in APIC',
+    typeof detail?.occur === 'number' && `APIC occurrences: ${formatCount(detail.occur)}`,
+  ].filter(Boolean).join(' · ');
+}
+
 export function vendorAlertRow(a: VendorAlert): AlertFeedRow {
   return {
     key: a.alert_key,
@@ -151,7 +162,7 @@ export function vendorAlertRow(a: VendorAlert): AlertFeedRow {
     muted: Boolean(a.muted),
     hostId: a.host_id ?? null,
     entityKey: a.entity_key ?? '',
-    note: backupFailureNote(a.detail),
+    note: a.provider === 'cisco_aci' ? aciFaultNote(a.detail) : backupFailureNote(a.detail),
     // The columns GET /api/monitoring/vendor-alerts searches (``q``).
     searchText: haystack([
       a.title,

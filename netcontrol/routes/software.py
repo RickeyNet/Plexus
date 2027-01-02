@@ -5,7 +5,7 @@ What runs what:
 * :func:`refresh_software` gathers the software version of every device
   Plexus knows - inventory hosts (what SNMP or SSH stored on the host), the
   UPS behind an APC card (firmware from the monitoring poll), the devices
-  of the latest topology collection of every Meraki, Cato, Cisco FMC,
+  of the latest topology collection of every Meraki, Cato, Cisco FMC, Catalyst SD-WAN,
   Panorama, Appgate and OPNsense source, the ESXi hosts and the vCenter of
   every vSphere source (``snapshot_devices``), the version of Windows of
   every Hyper-V server that reports through its agent
@@ -17,7 +17,7 @@ What runs what:
   topology collection, and on **Refresh**.
 * Advisories come from five places: entered by hand, imported as JSON,
   synced from Cisco PSIRT (openVuln), which asks Cisco about every distinct
-  version of every Cisco platform in the tracked set, synced from the
+  eligible version of each supported Cisco platform, synced from the
   GitHub repository security advisories of the monitored applications
   (:mod:`software_ghsa`), or generated for release series that are ending
   or end of life (:mod:`software_eol`, source ``lifecycle``). Cisco field
@@ -57,6 +57,7 @@ from pydantic import BaseModel, Field
 from netcontrol import xlsx
 from netcontrol.integrations import apps as app_monitors
 from netcontrol.integrations.apc.snmp import STATUS_KIND as UPS_STATUS_KIND
+from netcontrol.integrations.meraki.enrich import load_inventory_index
 from netcontrol.integrations.pathtrace.source_user import clean_source_user
 from netcontrol.integrations.provider_keys import provider_key
 from netcontrol.integrations.software.cve_enrichment import CveFeedError
@@ -74,9 +75,10 @@ from netcontrol.integrations.software.meraki_advisories import (
     families_or_unknown,
     fill_ranges_from_nvd,
 )
-from netcontrol.integrations.software.psirt import OS_TYPES, PsirtApiError, PsirtClient
+from netcontrol.integrations.software.psirt import OS_TYPES, AciReleaseUnlisted, PsirtApiError, PsirtClient
 from netcontrol.integrations.software.versions import (
     ADVISORY_KINDS,
+    APIC_ADVISORY_SOURCE,
     EVERY_VERSION,
     FIELD_NOTICE,
     MERAKI_ADVISORY_SOURCE,
@@ -84,6 +86,7 @@ from netcontrol.integrations.software.versions import (
     SEVERITIES,
     UNCONFIRMED,
     UPS_FIRMWARE_PLATFORM,
+    aci_release,
     advisory_match_confidence,
     advisory_matches_search,
     classify_host,
@@ -91,10 +94,14 @@ from netcontrol.integrations.software.versions import (
     normalize_bug_ids,
     normalize_field_notice_id,
     normalize_severity,
+    psirt_release_key,
+    psirt_releases,
+    sdwan_psirt_eligible,
     severity_at_least,
     snapshot_device_key,
     snapshot_devices,
     validate_version_spec,
+    version_affected,
     version_spread,
     version_tokens,
 )
@@ -171,6 +178,12 @@ _MERAKI_PLATFORMS = frozenset({*FAMILY_PLATFORMS.values(), "meraki"})
 # Settings holding the start time of the last sync in which Cisco answered a
 # query of that part (``run_psirt_sync``); never a credential.
 PSIRT_LAST_SUCCESS = "psirt_last_success_at"
+APIC_LAST_SUCCESS = "psirt_apic_last_success_at"
+# Suffix each key with the exact release. A failed check retains the
+# release's earlier success timestamp and its stored findings.
+ACI_SWITCH_LAST_SUCCESS = "psirt_aci_switch_success:"
+ACI_SWITCH_STATUS = "psirt_aci_switch_status:"
+APIC_STATUS = "psirt_apic_status"
 MERAKI_LAST_SUCCESS = "meraki_last_success_at"
 _ADVISORY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\-]{0,119}$")
 # Alert severities the notification channels know.
@@ -196,6 +209,9 @@ _overview_cache: PayloadCache[JsonPayload] = PayloadCache(
 
 def _overview_changed() -> None:
     _overview_cache.clear()
+
+
+invalidate_software_overview = _overview_changed
 
 
 def _true(value: Any) -> bool:
@@ -413,6 +429,7 @@ async def collect_software_entries() -> list[dict[str, Any]]:
     """
     entries: list[dict[str, Any]] = []
     claimed_hosts: set[int] = set()
+    inventory = None
     for org_ref, snapshot in await latest_snapshots():
         # A snapshot stored under a legacy key (migration 0070 renamed the
         # stored rows, not the snapshots) keys its devices as the current one.
@@ -420,6 +437,13 @@ async def collect_software_entries() -> list[dict[str, Any]]:
         org_name = str((snapshot.get("org") or {}).get("name") or "")
         for device in snapshot_devices(snapshot, provider):
             host_id = device.get("host_id")
+            if provider == "cisco_aci":
+                # Imports may postdate the snapshot. Fabric addresses and node
+                # names can recur across sources; only use the explicit link.
+                if inventory is None:
+                    inventory = await load_inventory_index()
+                host = inventory.match_source(provider, org_ref, device["node_id"])
+                host_id = host["id"] if host else None
             # Absent from a snapshot collected before the status was read: ''.
             eox = device.get("hardware_eox") or {}
             if host_id:
@@ -427,6 +451,8 @@ async def collect_software_entries() -> list[dict[str, Any]]:
             entries.append(
                 {
                     "device_key": snapshot_device_key(provider, org_ref, device),
+                    **({"access_revision": (snapshot.get("collection") or {}).get("access_revision", 0)}
+                       if provider == "cisco_aci" else {}),
                     "source": provider,
                     "org_ref": org_ref,
                     "host_id": int(host_id) if host_id else None,
@@ -595,8 +621,16 @@ async def evaluate_software_alerts(
 async def refresh_software(*, notify: bool = True) -> dict[str, Any]:
     """Collect, store, match, alert. One at a time."""
     async with _refresh_lock:
+        revisions = await db.aci_access_revisions()
         entries = await collect_software_entries()
-        result = await db.replace_software_versions(entries)
+        # A full replacement can both reintroduce obsolete devices and
+        # remove newly visible ones. Fence the whole publication, including
+        # sources whose previous login now yields no snapshot.
+        observed = {d["org_ref"]: d["access_revision"] for d in entries if d["source"] == "cisco_aci"}
+        async with db.aci_monitoring_lock(set(revisions) | set(observed)):
+            if revisions != await db.aci_access_revisions() or not observed.items() <= revisions.items():
+                raise HTTPException(status_code=409, detail="Cisco ACI access changed. Refresh software versions again.")
+            result = await db.replace_software_versions(entries)
         # The end-of-life advisories of the series the devices now run.
         result["lifecycle"] = await sync_lifecycle_advisories()
         result["firmware"] = await sync_firmware_advisories()
@@ -709,7 +743,10 @@ def _psirt_targets(devices: list[dict]) -> list[tuple[str, str]]:
     targets = {
         (_PSIRT_PLATFORMS[d["platform"]], d["version"])
         for d in devices
-        if d.get("platform") in _PSIRT_PLATFORMS and d.get("version")
+        if d.get("platform") in _PSIRT_PLATFORMS
+        and d.get("version")
+        and (d.get("source") != "cisco_sdwan" or sdwan_psirt_eligible(d))
+        and (d["platform"] != "aci-switch" or aci_release(d))
     }
     return sorted(targets)
 
@@ -848,6 +885,26 @@ async def _meraki_nvd_source(raw: dict[str, str], stack: AsyncExitStack, errors:
     return NvdVersionSource(client.fetch, budget)
 
 
+async def _sync_apic_advisories(client: PsirtClient) -> int:
+    """Keep product candidates separate from version answers, even for a shared Cisco ID."""
+    written = 0
+    for item in await client.apic_advisories():
+        key = f"{item['advisory_id']}:aci-apic"
+        existing = await db.get_software_advisory(key)
+        if existing and (
+            existing["source"] != APIC_ADVISORY_SOURCE or existing["affected_versions"] != [EVERY_VERSION]
+        ):
+            # An operator has supplied reviewed affected versions.
+            continue
+        await db.upsert_software_advisory({
+            **item, "advisory_id": key, "source": APIC_ADVISORY_SOURCE, "platform": "aci-apic",
+            "affected_versions": [EVERY_VERSION], "fixed_versions": [],
+            "bug_ids": normalize_bug_ids(item.get("bug_ids") or [])[0], "severity_source": "vendor",
+        }, merge_lists=True)
+        written += 1
+    return written
+
+
 async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True) -> dict[str, Any]:
     """Ask Cisco PSIRT about every tracked Cisco version and store the
     advisories it answers with, then re-evaluate the alerts. With
@@ -858,10 +915,12 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
     started = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
     errors: list[str] = []
     found = 0
+    apic_found = 0
     meraki_found = 0
     # Which parts asked Cisco and were answered: the advisory coverage of the overview
     # shows the time of the last such run of each (``_advisory_coverage``).
     succeeded: dict[str, str] = {}
+    aci_status: dict[str, str] = {}
     meraki_queries: list[tuple[str, str]] = []
     targets: list[tuple[str, str]] = []
     status = "completed"
@@ -869,11 +928,16 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
         client_id, secret = await _psirt_credentials()
         devices = await db.list_software_versions()
         targets = _psirt_targets(devices) if cisco_versions else []
+        apic = cisco_versions and any(d.get("platform") == "aci-apic" and aci_release(d) for d in devices)
+        aci_status = {ACI_SWITCH_STATUS + v: "aci_check_failed" for os_type, v in targets if os_type == "aci"}
+        if apic:
+            aci_status[APIC_STATUS] = "aci_check_failed"
         raw_settings = await _settings()
         meraki_on = _true(raw_settings.get("meraki_advisories_enabled"))
         if meraki_on:
             meraki_queries = _meraki_queries(devices)
-        background_jobs.update_progress(job_id, phase="querying", done=0, total=len(targets) + len(meraki_queries))
+        total = len(targets) + int(apic) + len(meraki_queries)
+        background_jobs.update_progress(job_id, phase="querying", done=0, total=total)
         async with _psirt_client(client_id, secret) as client:
             # A refused login fails the whole sync; a failed query only skips its version.
             await client.authenticate()
@@ -886,13 +950,24 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                     advisories = await client.advisories_by_version(os_type, version)
                 except PsirtApiError as exc:
                     errors.append(f"{os_type} {version}: {_psirt_error_message(exc)}")
+                    if isinstance(exc, AciReleaseUnlisted):
+                        aci_status[ACI_SWITCH_STATUS + version] = "aci_unlisted"
                     if exc.status_code in (401, 403):
                         break
                     continue
                 answered += 1
                 os_platform = _PLATFORM_OF_OS_TYPE[os_type]
+                if os_type == "aci":
+                    succeeded[ACI_SWITCH_LAST_SUCCESS + version] = started
+                    aci_status[ACI_SWITCH_STATUS + version] = "ok"
                 for advisory in advisories:
+                    if os_type == "aci":
+                        # A shared Cisco ID can list different fixes for other
+                        # operating systems. Do not mix their version lists.
+                        advisory = {**advisory, "advisory_id": f"{advisory['advisory_id']}:aci-switch", "fixed_versions": []}
                     existing = await db.get_software_advisory(advisory["advisory_id"])
+                    if os_type == "aci" and existing and existing["source"] != "cisco-psirt":
+                        continue
                     if existing and existing.get("source") == MERAKI_ADVISORY_SOURCE:
                         # The Meraki part stored this ID first. It keeps its
                         # own record (moved to the per-family ID the Meraki
@@ -907,7 +982,8 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                     platform = os_platform
                     if existing and existing.get("platform") != os_platform:
                         # Answered for more than one platform (now or by an
-                        # earlier sync): match on version only, and stay so.
+                        # earlier sync): keep one shared catalogue ID. The
+                        # per-query evidence below survives this merge.
                         platform = ""
                     await db.upsert_software_advisory(
                         {
@@ -915,6 +991,7 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                             "source": "cisco-psirt",
                             "platform": platform,
                             "affected_versions": [version],
+                            "psirt_releases": [psirt_release_key(os_platform, version)],
                             # Cisco's bugIDs in its spelling; merged across versions.
                             "bug_ids": normalize_bug_ids(advisory.get("bug_ids") or [])[0],
                             # Cisco's Security Impact Rating: enrichment keeps it.
@@ -927,6 +1004,14 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
             # sync stays.
             if answered:
                 succeeded[PSIRT_LAST_SUCCESS] = started
+            if apic:
+                background_jobs.update_progress(job_id, done=len(targets), current="Cisco APIC")
+                try:
+                    apic_found = await _sync_apic_advisories(client)
+                    succeeded[APIC_LAST_SUCCESS] = started
+                    aci_status[APIC_STATUS] = "ok"
+                except PsirtApiError as exc:
+                    errors.append(f"APIC: {_psirt_error_message(exc)}")
             if meraki_queries:
                 async with AsyncExitStack() as stack:
                     nvd = await _meraki_nvd_source(raw_settings, stack, errors)
@@ -936,29 +1021,32 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                         _clamp(raw_settings.get("meraki_max_pages"), DEFAULT_MERAKI_MAX_PAGES, 1, MAX_MERAKI_MAX_PAGES),
                         errors,
                         job_id,
-                        len(targets),
+                        len(targets) + int(apic),
                         nvd,
                     )
                     if meraki_answered:
                         succeeded[MERAKI_LAST_SUCCESS] = started
                     if nvd is not None:
                         errors.extend(nvd.errors[:5])
-        background_jobs.update_progress(job_id, phase="matching", done=len(targets) + len(meraki_queries))
+        background_jobs.update_progress(job_id, phase="matching", done=total)
         alerts = await evaluate_software_alerts(notify=True)
         if errors:
             status = "partial"
         parts: list[str] = []
         # Skipped Cisco version queries are left out: "0 checked" reads as a failure.
         if cisco_versions:
-            parts.append(f"{len(targets)} version(s) checked, {found} advisory match(es)")
+            parts.append(f"{answered} version(s) checked, {found} advisory match(es)")
+        if apic:
+            parts.append(f"{apic_found} APIC product advisory record(s)")
         if meraki_queries:
             parts.append(f"{len(meraki_queries)} Meraki family search(es), {meraki_found} Meraki advisory record(s)")
         if errors:
             parts.append(f"{len(errors)} query failure(s)")
         message = ", ".join(parts) or "No Meraki devices to check"
         result = {
-            "versions_checked": len(targets),
+            "versions_checked": answered,
             "advisories": found,
+            "apic_advisories": apic_found,
             "meraki_advisories": meraki_found,
             "errors": errors[:20],
             "alerts": alerts,
@@ -984,6 +1072,7 @@ async def run_psirt_sync(job_id: str, user: str, *, cisco_versions: bool = True)
                 "psirt_last_sync_at": started,
                 "psirt_last_sync_status": status,
                 "psirt_last_sync_message": message,
+                **{key: "aci_check_failed" if status == "failed" else value for key, value in aci_status.items()},
                 **(succeeded if status != "failed" else {}),
             }
         )
@@ -1081,7 +1170,9 @@ async def software_overview_api(
     # filtered by the caller's groups and is never stored or served from here.
     # Either way the response carries the ETag of the body this caller gets.
     unscoped = (await request_scope(request)).unrestricted
-    cache_key = (platform, search, source)
+    # Another server may have retired a login since this process cached the overview.
+    revisions = tuple(sorted((await db.aci_access_revisions()).items())) if unscoped else ()
+    cache_key = (platform, search, source, *revisions)
     if unscoped:
         cached = _overview_cache.peek(cache_key)
         if cached is not None:
@@ -1122,6 +1213,11 @@ def _feed_status(raw: dict[str, str]) -> dict[str, dict[str, Any]]:
             "reason": "psirt_sync_off" if not psirt_on else "psirt_credentials_missing" if no_credentials else "",
             "last_sync_at": _psirt_last_success(raw),
         },
+        APIC_ADVISORY_SOURCE: {
+            "platforms": frozenset({"aci-apic"}),
+            "reason": "psirt_sync_off" if not psirt_on else "psirt_credentials_missing" if no_credentials else "",
+            "last_sync_at": raw.get(APIC_LAST_SUCCESS) or "",
+        },
         MERAKI_ADVISORY_SOURCE: {
             "platforms": _MERAKI_PLATFORMS,
             "reason": (
@@ -1142,7 +1238,7 @@ def _feed_status(raw: dict[str, str]) -> dict[str, dict[str, Any]]:
 
 
 # The sources the coverage counts: what an administrator enters or imports,
-# and the three synced feeds (``_feed_status``). Findings made on a device
+# and the synced feeds (``_feed_status``). Findings made on a device
 # itself (firmware status, an audit, end of life) are not advisory sources.
 _ENTERED_SOURCES = ("manual", "import")
 
@@ -1151,20 +1247,46 @@ def _advisory_coverage(devices: list[dict], advisories: list[dict], raw: dict[st
     """What checks each platform of ``devices`` (the tracked devices the
     caller may read) for advisories: the enabled advisories that concern it,
     how many of those are unconfirmed, and its sources with the time of
-    their last successful sync. ``reason`` says why nothing checks the
-    platform: empty when an advisory concerns it or one of its feeds has run,
+    their last successful sync. ACI switch results are grouped by release.
+    A failed ACI check reports a gap even if earlier findings remain.
+    Otherwise ``reason`` is empty when an advisory concerns it or one of its feeds has run,
     else the reason of its feed (``no_sync_yet`` for one that is ready but
     has not run), or ``no_advisory_source`` when no feed covers it."""
     feeds = _feed_status(raw)
     counted = (*_ENTERED_SOURCES, *feeds)
-    keys: dict[str, set[str]] = {}
+    # One ACI switch may have no Cisco catalogue entry even when its
+    # neighbor on a different maintenance build has a confirmed result.
+    keys: dict[tuple[str, str], set[str]] = {}
     for device in devices:
-        keys.setdefault(str(device.get("platform") or "other"), set()).add(str(device["device_key"]))
+        platform = str(device.get("platform") or "other")
+        version = str(device.get("version") or "") if platform == "aci-switch" else ""
+        keys.setdefault((platform, version), set()).add(str(device["device_key"]))
+    # A successful query for another OS must not imply coverage of an
+    # IOS XE platform consisting entirely of unqueryable Manager builds.
+    xe = [d for d in devices if d.get("platform") == "ios-xe"]
+    manager_xe_only = bool(xe) and all(d.get("source") == "cisco_sdwan" for d in xe)
+    manager_releases = {
+        psirt_release_key("ios-xe", d["version"]) for d in xe if manager_xe_only and sdwan_psirt_eligible(d)
+    }
+    if manager_xe_only and not manager_releases:
+        feeds["cisco-psirt"]["platforms"] -= {"ios-xe"}
     stored = {advisory.get("source") for advisory in advisories}
     usable = [a for a in advisories if a.get("enabled") and a.get("source") in counted]
 
-    def _concerns(advisory: dict, platform: str) -> bool:
+    def _concerns(advisory: dict, platform: str, version: str) -> bool:
         named = advisory.get("platform") or ""
+        if platform == "aci-unverified":
+            return False
+        if platform == "aci-switch":
+            if advisory["source"] == "cisco-psirt" and psirt_release_key(platform, version) not in psirt_releases(advisory):
+                return False
+            if not version_affected(version, advisory.get("affected_versions") or []):
+                return False
+        if advisory["source"] == "cisco-psirt" and platform == "ios-xe" and manager_xe_only:
+            if manager_releases.isdisjoint(psirt_releases(advisory)):
+                return False
+        if platform == "sdwan-unclassified" and not named:
+            return False
         if named:
             if named != platform:
                 return False
@@ -1173,13 +1295,14 @@ def _advisory_coverage(devices: list[dict], advisories: list[dict], raw: dict[st
             # concerns the platforms its feed covers, not every platform.
             return False
         # One found on given devices concerns only their platforms.
-        return not advisory.get("device_keys") or bool(keys[platform].intersection(advisory["device_keys"]))
+        return not advisory.get("device_keys") or bool(keys[platform, version].intersection(advisory["device_keys"]))
 
     coverage: list[dict[str, Any]] = []
-    for platform in sorted(keys):
-        concerning = [a for a in usable if _concerns(a, platform)]
+    for (platform, version), device_keys in sorted(keys.items()):
+        concerning = [a for a in usable if _concerns(a, platform, version)]
         sources: list[dict[str, Any]] = []
         reason = ""
+        gap = ""
         for source in counted:
             count = sum(1 for a in concerning if a["source"] == source)
             feed = feeds.get(source)
@@ -1187,8 +1310,18 @@ def _advisory_coverage(devices: list[dict], advisories: list[dict], raw: dict[st
                 continue
             status = ""
             if feed is not None:
-                # Advisories stored by a sync of which no time is kept count as a run.
-                status = feed["reason"] or ("" if feed["last_sync_at"] or source in stored else "no_sync_yet")
+                is_switch = platform == "aci-switch" and source == "cisco-psirt"
+                if is_switch or source == APIC_ADVISORY_SOURCE:
+                    success_key = ACI_SWITCH_LAST_SUCCESS + version if is_switch else APIC_LAST_SUCCESS
+                    status_key = ACI_SWITCH_STATUS + version if is_switch else APIC_STATUS
+                    feed = {**feed, "last_sync_at": raw.get(success_key, "")}
+                    outcome = raw.get(status_key)
+                    if outcome in ("aci_check_failed", "aci_unlisted"):
+                        gap = outcome
+                    status = gap or ("" if feed["last_sync_at"] else feed["reason"] or "no_sync_yet")
+                else:
+                    # Older feeds can have stored answers without a timestamp.
+                    status = feed["reason"] or ("" if feed["last_sync_at"] or source in stored else "no_sync_yet")
                 if platform in feed["platforms"]:
                     reason = reason or status
             sources.append(
@@ -1203,12 +1336,13 @@ def _advisory_coverage(devices: list[dict], advisories: list[dict], raw: dict[st
         coverage.append(
             {
                 "platform": platform,
-                "label": PLATFORMS.get(platform, PLATFORMS["other"])["label"],
-                "devices": len(keys[platform]),
+                **({"version": version} if version else {}),
+                "label": PLATFORMS.get(platform, PLATFORMS["other"])["label"] + (f" {version}" if version else ""),
+                "devices": len(device_keys),
                 "advisories": len(concerning),
                 "unconfirmed": sum(1 for a in concerning if advisory_match_confidence(a) == UNCONFIRMED),
                 "sources": sources,
-                "reason": "" if checked else reason or "no_advisory_source",
+                "reason": gap or ("" if checked else reason or "no_advisory_source"),
             }
         )
     return coverage
@@ -1341,7 +1475,8 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
             device["update_available"] = updates[device["device_key"]]
         lifecycle_counts[device["lifecycle_status"]] += 1
         counts = alerts_by_device.get(device["device_key"]) or {}
-        device["behind_newest"] = bool(device["version"]) and device["version"] != newest.get(device["platform"])
+        latest = newest.get(device["platform"])
+        device["behind_newest"] = bool(latest and device["version"]) and device["version"] != latest
         device["platform_label"] = PLATFORMS.get(device["platform"], PLATFORMS["other"])["label"]
         device["alert_count"] = counts.get("count", 0)
         device["alerts_by_severity"] = counts.get("by_severity", {})

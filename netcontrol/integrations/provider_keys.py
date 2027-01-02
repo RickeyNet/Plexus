@@ -15,6 +15,10 @@ from __future__ import annotations
 # An FMC was "anyconnect" while it only drew remote access VPN headends.
 LEGACY_PROVIDERS: dict[str, str] = {"anyconnect": "fmc"}
 
+# Fabric addresses identify devices only inside one source. Import and
+# topology must use an explicit source link, never an IP or name match.
+FABRIC_PROVIDERS = ("cisco_sdwan", "cisco_aci")
+
 
 def provider_key(provider: str | None) -> str:
     """A provider key as stored now: legacy keys map to their current one."""

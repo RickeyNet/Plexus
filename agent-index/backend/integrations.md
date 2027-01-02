@@ -11,7 +11,7 @@ Vendor APIs, snapshots, availability, software, CVEs and alert feeds.
 | Source CRUD, build job, scheduled collection, snapshot store, sample data, `/api/sources/*`, `/api/topology/path` | `netcontrol/routes/meraki_topology.py` (`_run_build`, `_store_snapshot`, `_SNAPSHOT_BUILDERS`, `CLOUDS`, `_availability_changed`, `cloud_availability_changed`, `run_scheduled_collections`) |
 | Merge snapshots into the one `/api/topology` graph | `netcontrol/integrations/meraki/unified.py` (`merge_meraki_into_graph`), `netcontrol/routes/topology.py` |
 | Shared snapshot format (reference normaliser) | `netcontrol/integrations/meraki/normalize.py` (`build_snapshot`, `status_snapshot`, `_STATUS_RANK`, `_UPLINK_STATUS`) |
-| A site's WAN facts as one vendor-neutral record (uplinks, ISP, ASN, loss, latency, tunnels, address) | `netcontrol/wan_facts.py`; readers of a stored snapshot: `netcontrol/integrations/meraki/wan_facts.py`, `netcontrol/integrations/cato/wan_facts.py` and `netcontrol/integrations/opnsense/wan_facts.py` (`read_sites_wan_facts`) |
+| Site WAN facts | `netcontrol/wan_facts.py`; `read_sites_wan_facts` in vendor `wan_facts.py` (Meraki, Cato, OPNsense, Cisco Catalyst SD-WAN) |
 | The likely cause of a site's lost connectivity, with a confidence and the evidence (pure; reads only the WAN record) | `netcontrol/outage_cause.py` (`likely_cause`) |
 | The cause a site or uplink down alert carries (which providers have a reader, time budget, never raises) | `netcontrol/alert_outage_cause.py` (`causes`), asked by the availability tracker; stored in `monitoring_alerts.outage_cause`, shown in notices by `outage_cause_of` (`netcontrol/routes/notification_channels.py`) |
 | The cause decided again once a site, device or WAN uplink is back (UPS on-battery and device restart alerts of the hosts at the site; no notice) | `netcontrol/outage_review.py` (`review`, called by the tracker), rules in `later_cause` (`netcontrol/outage_cause.py`), `routes/db/outage_review.py` |
@@ -31,6 +31,9 @@ Vendor APIs, snapshots, availability, software, CVEs and alert feeds.
 
 ## Package shape (verified)
 
+[`cisco_aci/`: APIC in Sources](cisco-aci.md): configuration history,
+availability, health scores, faults, forwarding and path trace.
+
 | Package | client | collector | normalize | sample | Other |
 |---|---|---|---|---|---|
 | `meraki/` | `client.py` | `collector.py` (`collect_organization`, `read_statuses`) | yes (+`status_snapshot`) | yes | `forwarding.py` (path-trace schema), `enrich.py`, `unified.py`, `html_export.py`, `alerts.py`, `compliance.py`, `uplink_metrics.py`, `vpn_stats.py`, `floor_plans.py` (AP planner import reads: floor plans, AP positions, radios, the floor image download), `address_use.py` (online clients in an MX's client VPN pools, for the lease feed; not in the offline path tracer) |
@@ -42,7 +45,7 @@ Vendor APIs, snapshots, availability, software, CVEs and alert feeds.
 | `vsphere/` | SOAP `client.py` (`VsphereClient`, `READ_METHODS`; certificate always checked) | `collector.py` (`collect_vsphere`: vCenter or one ESXi host, read part by part and page by page) | `source.py` `build_snapshot`: the inventory as read under `snapshot["inventory"]`, no nodes | yes (`build_sample_objects`, `build_sample_raw`) | a source (`provider` `vsphere`: `source.py` holds its options, CA check, failure messages and reasons; `collector.check_access` is the test; `org_id` pins the vCenter instance ID) whose collection is stored and mirrored as virtualization records (`records.py`: the pure mapping; `netcontrol/routes/virtualization.py` `sync_vsphere_virtual_machines`, called from `_store_snapshot`; records bound by `source_id`/`source_uid`, host placements in `cluster_host_sources`, migration 0277; tests `tests/test_vsphere_virtualization.py`) and tracked for availability and SLA (`availability.py`: the pure state rules of hosts, virtual machines, clusters and datastores, read by `extract_entity_states`; a switched-off machine or a host in maintenance mode is `unknown`, never `down`; tests `tests/test_vsphere_availability.py`) and measured (`perf.py` `collect_performance`: disk latency and traffic from the performance manager after `collect_vsphere`, never fatal; `metrics.py`: the pure values by metric name of each host, machine and datastore, `None` for one not read, and the built-in alert levels; `netcontrol/routes/entity_values.py` `record_vsphere_values`, called from `_store_snapshot`, stores them in `topology_entity_values` (raw, `retention_days`) and `topology_entity_value_daily` (`sla_retention_days`; migration 0278, both pruned by `purge_topology_entity_metrics`) and raises and resolves the built-in alerts and the alert rules on a `vsphere_*` metric; tests `tests/test_vsphere_values.py`) and drawn with the Hyper-V servers (`netcontrol/integrations/virtual_hosts.py`, read by `netcontrol/routes/virtual_topology.py`; tests `tests/test_virtual_hosts_topology.py`); tests `tests/test_vsphere_source.py`; design in `docs/superpowers/specs/2026-12-29-vsphere-hyper-v-collection-design.md`; tests `tests/test_vsphere_collection.py` |
 | `hyperv/` | none: the Windows server agent pushes a `virtualization` report (`report.py`, strict; `deploy/windows/server-agent`) | - | no snapshot: `netcontrol/routes/server_agents.py` stores it (`routes/db/hyperv.py`, migration 0279) | yes (`sample.report`) | `records.py` (pure mapping); `netcontrol/routes/hyperv_virtualization.py` mirrors it as virtualization records under the vSphere rules, one record per machine GUID across servers (holder, move, `held`); run by `server_agent_loop` through `netcontrol/routes/hyperv_monitoring.py` `run_pass`, which then builds one inventory from every stored report (`availability.build_inventory`) and records it as provider `hyperv`, source 1 (`availability.py` states, `metrics.py` values and built-in alerts, judged by `entity_values.record_hyperv_values`) and gives Software Versions each server's Windows version (`tracked_devices`, platform `windows-server`); tests `tests/test_hyperv_virtualization.py`, `tests/test_hyperv_monitoring.py` |
 | `bigip/` ([F5 BIG-IP](../../docs/f5-big-ip.md)) | iControl REST token, verified TLS | `collector.py` | `normalize.py` (appliances); `forwarding.py` (map, path); `availability.py` (HA, services, traffic) | `sample.build_sample_raw` | `source.py` (rights, chassis pin in `org_id`), `metrics.py`, `certificates.py`, `config.py`, `netcontrol/routes/bigip_backup.py`; `tests/test_bigip_collection.py`, `tests/test_bigip_source.py`, `tests/test_bigip_availability.py`, `tests/test_bigip_software.py`, `tests/test_path_trace_bigip.py` |
-| `cisco_sdwan/` | `CiscoSdwanClient` | `collect_cisco_sdwan`, `check_access` | observations | `sample_data` | [Collector only](../../docs/cisco-sdwan.md), not a registered source |
+| `cisco_sdwan/` | `CiscoSdwanClient` | `collect_cisco_sdwan`, `check_access` | `normalize.build_snapshot` (state, tunnel quality), `forwarding.py` (routes, policy), `pathtrace/sdwan.py` | `sample_data`, `build_sample_raw` | [Cisco Catalyst SD-WAN](../../docs/cisco-sdwan.md); `source.py` (binding, rights), `tests/test_cisco_sdwan_source.py` |
 | `apc/`, `synology/` | SNMP readers used by the poll | - | - | - | see [monitoring.md](monitoring.md) |
 | `apps/` | `base.AppMonitor` per app, `APPS` registry | - | - | yes | app probes (Home Assistant, Jellyfin) |
 | `pathtrace/`, `software/`, `os_cves/` | engines, not vendors | | | | no `anyconnect/` package: legacy key `anyconnect` is read as `fmc` |
@@ -86,16 +89,14 @@ not tracked.
 
 ## Software tracking
 
-Recipe: [change-software-tracking](../../.claude/skills/change-software-tracking/SKILL.md).
-Start from the Software tab or endpoint in the [feature lookup](../generated/feature-lookup.md).
+[change-software-tracking](../../.claude/skills/change-software-tracking/SKILL.md) · [Workflow](../generated/feature-lookup.md)
 
-- `PLATFORMS` in `versions.py`: one key per OS; `"psirt"` is the openVuln OSType or `None`.
-- Inventory hosts: `classify_host(device_type, model, raw_version)` via `DEVICE_TYPE_PLATFORMS` then `_TEXT_PLATFORMS`.
-- Snapshots: `snapshot_platform(provider, node)` + `snapshot_devices(snapshot, provider)`; version is read from a node kv row named in `VERSION_ROW_KEYS` (`Firmware`, `Software`, `Socket version`, `Version`). Device key `snapshot_device_key` = `<provider>:<org_ref>:<serial|node id>`.
+- `versions.py`: `PLATFORMS` per OS (`psirt` = OSType or None); `classify_host` checks `DEVICE_TYPE_PLATFORMS` then `_TEXT_PLATFORMS`.
+- `snapshot_devices` uses `snapshot_platform`, kv `VERSION_ROW_KEYS`; `snapshot_device_key` = provider:org_ref:serial-or-node.
+- [ACI](../../docs/cisco-aci.md#software-versions-and-support): source:DN:serial, `aci_version`, `_ACI_SUPPORT`. PSIRT `aci` switch releases; APIC product hits unconfirmed.
 - vSphere snapshots have no nodes: `vsphere_devices(snapshot)` reads `snapshot["inventory"]` (hosts' product, the vCenter's `about`), version `vsphere_version` = `<version>-<build>`, platforms `esxi` / `vcenter`, key `vsphere:<org_ref>:<host ref|server>`. End of general support per release: `VSPHERE_GENERAL_SUPPORT` in `lifecycle.py` (source `published`). No advisory sync (documented gap). A Hyper-V server has no snapshot either: `hyperv_monitoring.tracked_devices()` gives its Windows version (`windows_server_version`, key `hyperv:<host id>`, platform `windows-server`), end of extended support per build in `WINDOWS_SERVER_SUPPORT`.
-- `refresh_software` (schedule, after each collection, Refresh button) -> `software_versions`, history, `find_advisory_matches` -> `software_alerts` -> notification channels (not `monitoring_alerts`).
-- Advisory specs use `version_matches` grammar (`<17.6.5`, `17.9.*`, `*` alone = every version); validate with `validate_version_spec`.
-- Catalogue entries have a `kind` (`advisory` or `field-notice`, `ADVISORY_KINDS`; field notices are manual/import only, `normalize_field_notice_id`) and `bug_ids` (`normalize_bug_id(s)`; PSIRT `bugIDs` merge across syncs). Overview search: `list_software_versions(search=..., match_advisories=True)` also finds devices by an open alert's advisory ID, CVE or bug ID, and `advisory_matches_search` narrows the catalogue; the default (MCP host filter) does not.
+- `refresh_software` (schedule/collection/button) -> `software_versions`, history, `find_advisory_matches` -> `software_alerts` -> channels.
+- `validate_version_spec`, `version_matches` (`*` = all). `ADVISORY_KINDS`: advisory or manual/import field notice (`normalize_field_notice_id`); `normalize_bug_ids` (PSIRT merges). `list_software_versions(match_advisories=True)` searches open advisory IDs, CVEs and bugs; `advisory_matches_search` filters the catalogue.
 
 ## Vendor Monitoring Parity Standard: checklist
 
@@ -111,7 +112,7 @@ Source: `AGENTS.md` "Vendor Monitoring Parity Standard"; per-vendor state:
 | Faster-than-collection state | Optional: a `status_snapshot` + reader registered in `netcontrol/routes/source_status.py` |
 | Version classifier | `PLATFORMS`, `snapshot_platform`, `snapshot_devices` provider allow-list in `versions.py` |
 | Advisory source or documented gap | PSIRT key in `PLATFORMS`, a sync like `software_ghsa`, or a "Manual" row with reason in the coverage matrix |
-| Vendor alert feed (optional) | `FeedProvider` registered with `vendor_alerts.register` (see `cato_alerts.py`) |
+| Optional alert feed | `vendor_alerts.register` a `FeedProvider`: `cato_alerts.py`, `netcontrol/routes/cisco_sdwan_alerts.py` (overlap, explicit clears, `tracker_recovery=False`) |
 | Tests from `sample.py` | e.g. `tests/test_cato_topology.py` imports `cato.sample.build_sample_raw`; no SDK, no network |
 | Docs | `docs/<vendor>-topology.md`, register in `netcontrol/docs_catalog.py`, coverage matrix row |
 
