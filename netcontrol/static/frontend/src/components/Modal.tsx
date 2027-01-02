@@ -48,6 +48,8 @@ const SIZE_CLASS: Record<ModalSize, string> = {
 export interface ModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Handle Escape instead of closing, e.g. to cancel a choice inside the dialog. */
+  onEscape?: () => void;
   title?: string;
   children: ReactNode;
   size?: ModalSize;
@@ -60,20 +62,21 @@ export interface ModalProps {
 export function Modal({
   isOpen,
   onClose,
+  onEscape = onClose,
   title,
   children,
   size = 'default',
   footer,
   dismissible = true,
 }: ModalProps) {
-  // Latest onClose/dismissible without making them effect dependencies, so a
+  // Latest onEscape/dismissible without making them effect dependencies, so a
   // parent re-render can't churn the escape-stack ordering. Synced in a
   // dep-less effect rather than during render; the keydown handler only reads
   // them at event time, after effects have run.
-  const onCloseRef = useRef(onClose);
+  const onEscapeRef = useRef(onEscape);
   const dismissibleRef = useRef(dismissible);
   useEffect(() => {
-    onCloseRef.current = onClose;
+    onEscapeRef.current = onEscape;
     dismissibleRef.current = dismissible;
   });
   // Stable identity for this modal instance's escape-stack entry.
@@ -116,7 +119,7 @@ export function Modal({
       if (e.key === 'Escape') {
         if (!dismissibleRef.current) return;
         e.stopPropagation();
-        onCloseRef.current();
+        onEscapeRef.current();
         return;
       }
       if (e.key !== 'Tab') return;

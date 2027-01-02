@@ -148,8 +148,9 @@ tests it runs), and central on HTTPS.
   settings the poll reads (ICMP, VPN and layer 2 switches, concurrency,
   timeout, intervals); and the OID map of each device type. For the probes
   and path tests it runs: their type, target, port, interval, timeout and
-  options, and for an application probe **its token or API key**. **Never
-  an SSH or CLI credential**, and nothing about any other host or check.
+  options, and for an application probe **its token or API key**. Monitoring
+  never receives an SSH or CLI credential. [Jobs](#running-a-job-at-a-site)
+  need separate pairing and permission.
 - **HTTPS only.** Central answers the poller API only over HTTPS: the
   connection's own scheme, or `X-Forwarded-Proto: https` from a reverse
   proxy that `FORWARDED_ALLOW_IPS` trusts (the bundled nginx sets the
@@ -164,6 +165,121 @@ tests it runs), and central on HTTPS.
   followed, the address checked). It never logs the token or a credential.
 - The poller API is rate limited per address with the webhook receivers'
   budget, and a results POST is limited to 200 results and 8 MB.
+
+## Running a job at a site
+
+Monitoring and jobs use separate connections. Jobs start **off**, including
+after an upgrade. Assigning a host never authorizes sending an SSH login.
+An administrator must first set up the [job channel](../deploy/DEPLOYMENT.md#optional-job-channel).
+
+1. Under **Settings > Monitoring > Remote pollers**, open **Jobs: Off**.
+   Under **Assigned and central devices**, verify each device's SSH fingerprint and port against
+   a trusted record and save the device key. Check the poller's job key
+   against the site console. Select **Allow jobs**, choose access groups
+   (none means admins only) and explicitly grant any secret variables the
+   site may receive. The variable's **Usable by** rule still applies.
+   Save and confirm. The machine's operator can read credentials and
+   commands during a run. Use a limited, site-specific account.
+2. In **Delegator > Jobs**, launch **Template Configurator** with a template
+   or [Ansible](#ansible-at-a-site) with an environment. Choose
+   **Automatic** or **Use assigned pollers**, your own credential and up to 256
+   confirmed inventory devices. Check the devices, sites and mode. Even a
+   dry run signs in. A device override wins over its group's assignment;
+   unassigned devices run centrally. Monitoring backups never take jobs.
+   The confirmed device list is fixed, even for a dynamic group.
+3. You need **Jobs** with **Modify**, permission to run the task (and
+   commit for a live change), and write access to every target. Normal
+   approval and queue rules apply. Only IOS and IOS XE devices are
+   supported. Session recording, arbitrary addresses, schedules, chat
+   launches and other tasks cannot use this channel.
+4. Open the job to watch each device's task messages and outcome. The
+   poller masks the login and resolved secrets before sending output.
+   Command echoes, session transcripts and exception details stay off the
+   stream. If the link drops, the poller keeps up to 256 updates in memory
+   and sends missing lines in order when it reconnects within its lease.
+   **Output incomplete** marks lost or oversized output. **Not started**
+   means the device task did not start. A **Released once** entry tells
+   you if the site received access to the login. **Outcome unknown**
+   means a change may have happened, including when SSH disconnected during
+   a push or save.
+   Choose **Cancel Job** to withdraw waiting devices and stop running work.
+   **Cancelling** lasts until the workers acknowledge the stop or their
+   leases expire. An offline worker gets the stop when it reconnects.
+   Without acknowledgement within the lease (at most 30 seconds), the
+   device's outcome is unknown. Cancellation does not undo changes.
+5. To **Retry** or **Run Live**, review the outcomes and choose devices.
+   Only devices that never started are selected by default. Inspect any
+   uncertain devices before confirming. Each run needs a fresh destination
+   review and any required approval. Plexus never retries automatically.
+   Two records with the same SSH key count as one device: select just one
+   record and wait for an earlier worker's lease to end.
+
+**Automatic** uses the assigned poller only if **Allow jobs** is on,
+your account is allowed and the compatible job worker has checked in
+within 15 seconds. A monitoring check-in alone is not enough. Otherwise
+the preview shows **Central** for that device. Automatic still checks the
+verified port and key for pinned devices and needs an isolated worker on
+Central for those devices. **Use assigned pollers** instead refuses the
+whole launch if an assigned site is unavailable. Choose **Central** to
+use the ordinary central runner for all devices.
+
+The [job form, saved jobs and workflow steps](jobs.md#where-each-device-runs)
+use the same choices. Saving a choice sends no login. The person starting
+the run confirms the sites; a step may override the saved choice. A changed
+plan needs a new review. The job keeps one result across sites: a success
+and a failure give **Partial**. Losing a site after work starts never sends
+its devices to a backup or retries them centrally. Completed devices keep
+their results, and an unacknowledged change can leave the job **Failed**
+with an unknown device outcome.
+
+Clear **Allow jobs** to stop delivery while monitoring continues. Disabling
+the poller or rotating its token also removes its pairing. If compromised,
+rotate the token and exposed device credentials, end device sessions,
+verify changes and pair a rebuilt poller with a new key.
+
+The interactive API uses `POST /api/jobs/remote/preview` and
+`POST /api/jobs/remote/launch` with the same launch settings and a
+single-use confirmation valid for two minutes. The site uses only
+`POST /api/poller/jobs/v1` for jobs, with both its token and client
+certificate.
+
+### Ansible at a site
+
+Only a signed-in administrator can launch Ansible. Under **Run from**, choose
+**Use assigned pollers**, then keep the task's environment or choose another.
+Check its name and version in the confirmation. Changing the playbook or the
+selected version invalidates the plan. Each device gets its own isolated run
+at the confirmed destination. A dry run uses Ansible check mode.
+
+Use one play for `all` or `plexus_targets`, without fact gathering. For example:
+
+```yaml
+- hosts: plexus_targets
+  gather_facts: false
+  tasks:
+    - name: Read the software version
+      cisco.ios.ios_command:
+        commands: ["show version"]
+```
+
+Supported tasks are `cisco.ios.ios_command` with a list of `show` commands,
+`cisco.ios.ios_config` with `lines`, `ansible.builtin.debug` with a literal
+`msg` and `ansible.builtin.pause` with 1–600 `seconds`. Use literal values,
+no extra inputs, variables, delegation or includes. The limit is 256 tasks
+and 64 KiB. The site sends task progress and outcomes, not command output.
+
+Every destination must verify the selected environment before any site
+receives a login. Each site checks again before claiming a device. An
+isolated run can use only the confirmed device connection. Debug and pause
+plays need no network. **Not started** can mean the image is missing, its
+dependencies differ, the runner is unavailable or it cannot restrict SSH
+to that device. Check the job log and
+[site installation](../deploy/DEPLOYMENT.md#optional-job-channel). Plexus
+never downloads another image or moves the run to a different site.
+
+If a configuration step may have started before a failure, or the site
+cannot confirm that a cancelled run stopped, the device outcome is
+**Unknown**. Inspect the device before retrying.
 
 ## What a remote poll covers
 

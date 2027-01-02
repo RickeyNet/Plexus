@@ -1,0 +1,47 @@
+# Plexus runner service: starts one container per Ansible run, so a playbook
+# runs apart from the Plexus server. Installed by deploy/bootstrap.sh, which
+# replaces @INSTALL_DIR@ with the install directory (default /opt/plexus).
+# The server reaches it only through state/runner/broker.sock, which its
+# container mounts read-only; it never gets the Docker socket.
+[Unit]
+Description=Plexus runner service (isolated Ansible runs)
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=@INSTALL_DIR@
+Environment=PLEXUS_INSTALL_DIR=@INSTALL_DIR@
+ExecStart=/usr/bin/python3 @INSTALL_DIR@/deploy/plexus-runner-broker.py
+# A run never outlives the service: whatever a stop or a crash left behind
+# is removed here, and again before the service listens.
+ExecStopPost=/usr/bin/python3 @INSTALL_DIR@/deploy/plexus-runner-broker.py --sweep-only
+Restart=on-failure
+RestartSec=2
+# Stopping waits for the runs to be stopped (a few seconds each).
+TimeoutStopSec=90
+UMask=0022
+
+# Hardening, as for plexus-updater.service. Root is needed for Docker (the
+# client only needs the docker socket; connecting to a socket works on a
+# read-only mount) and to own the socket folder. The service writes only
+# into state/runner.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectHome=yes
+ReadWritePaths=-@INSTALL_DIR@/state/runner
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

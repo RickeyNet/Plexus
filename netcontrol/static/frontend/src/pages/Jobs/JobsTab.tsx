@@ -17,6 +17,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { useLinkedParam } from '@/lib/useLinkedParam';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import {
@@ -71,9 +72,16 @@ export function JobsTab() {
   const [dateRange, setDateRange] = useState<DateRange>('all');
 
   const [showLaunch, setShowLaunch] = useState(false);
-  // A link to one job (`/jobs?job=12`, as a schedule's past runs and its notices give) opens that job's window.
-  const { search } = useLocation();
+  // Another /jobs?job=12 link can reuse this tab. Apply it once per navigation
+  // so closing the window sticks through polling and list filters survive.
+  const { key, search } = useLocation();
+  const [linkedJob, clearLinkedJob] = useLinkedParam('job');
+  const [prevKey, setPrevKey] = useState(key);
   const [viewJobId, setViewJobId] = useState<number | null>(() => jobIdFromSearch(search));
+  if (key !== prevKey) {
+    setPrevKey(key);
+    setViewJobId(jobIdFromSearch(search));
+  }
 
   const filtered = useMemo(() => {
     const items = jobsQuery.data ?? [];
@@ -207,7 +215,10 @@ export function JobsTab() {
       )}
       <JobOutputModal
         jobId={viewJobId}
-        onClose={() => setViewJobId(null)}
+        onClose={() => {
+          setViewJobId(null);
+          if (linkedJob !== null) clearLinkedJob();
+        }}
         onRetried={(newId) => setViewJobId(newId)}
       />
     </div>
@@ -269,6 +280,9 @@ function JobRow({
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
           {job.playbook_name || 'Unknown'}
+          {job.ansible_environment_version != null && (
+            <Badge>{job.ansible_environment_name} · version {job.ansible_environment_version}</Badge>
+          )}
           {showPri && (
             <Badge tone={priorityTone(job.priority)}>{priorityLabel(job.priority)}</Badge>
           )}
@@ -292,8 +306,12 @@ function JobRow({
           </BusyButton>
         )}
         {isJobRetryable(job.status) && (
-          <BusyButton className="btn btn-sm btn-primary" busy={isBusy} onClick={(e) => { e.stopPropagation(); onRetry(); }}>
-            Retry
+          <BusyButton className="btn btn-sm btn-primary" busy={isBusy} onClick={(e) => {
+            e.stopPropagation();
+            if (job.assigned_pollers) onView();
+            else onRetry();
+          }}>
+            {job.assigned_pollers ? 'Review retry' : 'Retry'}
           </BusyButton>
         )}
         <button className="btn btn-sm btn-secondary" onClick={onView}>View Output</button>

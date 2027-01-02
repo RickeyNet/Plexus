@@ -1,13 +1,15 @@
 /**
  * Saved jobs API: a job launch kept under a name and launched again in one
- * step (`/api/saved-jobs`, feature `jobs`; `jobs.write` for everything but
- * reading). A saved job holds no credential: every launch uses one of the
+ * step (`/api/saved-jobs`, feature `jobs`; `jobs.write` for sharing choices
+ * and writes). A saved job holds no credential: every launch uses one of the
  * launcher's own.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import type { AccessGroupName } from '@/lib/accessGroups';
+
 import { detailRequest } from './customData';
-import type { JobInputField, JobLaunchResult } from './jobs';
+import type { JobInputField, JobLaunchResult, RemotePlan, RunFrom } from './jobs';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -38,6 +40,9 @@ export interface SavedJobProblem {
 }
 
 export interface SavedJob {
+  run_from?: RunFrom;
+  supports_sites?: boolean;
+  ansible_environment_id?: number | null;
   id: number;
   name: string;
   description: string;
@@ -80,6 +85,8 @@ export interface SavedJobDetail extends SavedJob {
 }
 
 export interface SavedJobFields extends SavedJobTargets {
+  run_from?: RunFrom;
+  ansible_environment_id?: number | null;
   name: string;
   description?: string;
   playbook_id?: number | null;
@@ -104,6 +111,9 @@ export interface SavedJobUpdateBody extends SavedJobFields {
 }
 
 export interface SavedJobLaunchBody {
+  run_from?: RunFrom;
+  confirmation?: string;
+  inspected?: boolean;
   version: number;
   commit?: boolean;
   credential_id?: number;
@@ -126,8 +136,19 @@ export interface SavedJobLaunchResult extends JobLaunchResult {
 
 const KEYS = {
   all: ['saved-jobs'] as const,
+  sharingGroups: ['saved-jobs', 'sharing-groups'] as const,
   detail: (id: number | null) => ['saved-jobs', id] as const,
 };
+
+/** Only the ids and names a Jobs editor can choose when sharing a saved job. */
+export function useSavedJobSharingGroups() {
+  return useQuery({
+    queryKey: KEYS.sharingGroups,
+    queryFn: ({ signal }) => detailRequest<AccessGroupName[]>('/saved-jobs/sharing-groups', { signal }),
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
 
 /** The saved jobs the signed-in user may see and use. */
 export function useSavedJobs(enabled = true) {
@@ -182,6 +203,10 @@ export function useDeleteSavedJob() {
  * field, a 409 a saved job that changed or lost something it points to, a
  * 404 one that was deleted or is no longer shared.
  */
+export function previewSavedJob(id: number, body: SavedJobLaunchBody) {
+  return detailRequest<{ plan: RemotePlan; confirmation: string }>(`/saved-jobs/${id}/preview`, { method: 'POST', body });
+}
+
 export function useLaunchSavedJob() {
   const qc = useQueryClient();
   return useMutation({

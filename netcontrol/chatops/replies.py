@@ -36,6 +36,9 @@ class Action:
     label: str
     command: str
     danger: bool = False
+    # A button can pin a confirmation to the exact preset while the
+    # command shown on text-only platforms keeps its typed syntax.
+    button_command: str = ""
 
 
 @dataclass
@@ -119,7 +122,7 @@ def to_slack(reply: Reply) -> dict[str, Any]:
                         "type": "button",
                         "action_id": f"{ACTION_KEY}_{n}",
                         "text": {"type": "plain_text", "text": a.label[:75]},
-                        "value": a.command[:2000],
+                        "value": (a.button_command or a.command)[:2000],
                         **({"style": "danger"} if a.danger else {"style": "primary"}),
                     }
                     for n, a in enumerate(reply.actions[:MAX_ACTIONS])
@@ -211,7 +214,8 @@ def adaptive_card(reply: Reply, *, submit: bool) -> dict[str, Any]:
     }
     if actions and submit:
         card["actions"] = [
-            {"type": "Action.Submit", "title": a.label[:60], "data": {ACTION_KEY: a.command}} for a in actions
+            {"type": "Action.Submit", "title": a.label[:60], "data": {ACTION_KEY: a.button_command or a.command}}
+            for a in actions
         ]
     return card
 

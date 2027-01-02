@@ -20,7 +20,7 @@ names for the core objects:
 | **Assignments** | Jobs: launch, watch and history | Job | `jobs` |
 | **Saved Jobs** | Jobs kept under a name, to launch again ([Saved jobs](#saved-jobs)) | Job | `jobs` |
 | **Schedules** | Saved jobs that run once or on a calendar ([Schedules](#schedules)) | Job | `jobs` |
-| **Approvals** | Jobs waiting for your approval | Job | `jobs.approve` |
+| **Approvals** | Jobs and workflow steps waiting for your approval | Job or workflow step | `jobs.approve` |
 | **Show Commands** | Read-only show commands run on devices ([Show commands](command-runner.md)) | - | `jobs` |
 | **Diagnosis** | Runbooks of read-only checks that look for the cause of a problem ([Diagnosis runbooks](diagnosis-runbooks.md)) | - | `jobs` |
 | **Tasks** | Python and Ansible automation scripts | Playbook | `playbooks` |
@@ -52,6 +52,7 @@ task or of another task; save a changed copy under a new filename.
 | Field | Meaning |
 |---|---|
 | Type | **Python (Netmiko)** or **Ansible (YAML)**. It cannot be changed after the task is created. |
+| Environment | Ansible only. An admin sets the [default environment](#choosing-an-ansible-environment) for the task. |
 | Name | The name shown in lists and in the launch dialog. |
 | Filename | Letters, digits, `_` and `-`. Plexus adds `.py` (Python) or `.yml` (Ansible). |
 | Description | Free text. |
@@ -163,15 +164,26 @@ job is launched; a refused launch answers `403`.
 
 ### Approvals
 
-An admin can tick **Require approval before jobs run** on a task. Every job
+Open **Delegator > Approvals** to see the jobs and workflow steps you can
+decide. You need `jobs.approve`, granted through an access group. Admins
+always have it.
+
+**Workflow steps** appear in order of deadline, soonest first. Read the
+note, check what follows each decision and open the run link for details.
+Add an optional comment, choose **Approve** or **Deny** and confirm.
+Approval counts as success. Denial or a timeout counts as failure, so it
+can start another step, such as a rollback. You cannot decide a step in a
+run you started. You also need write access to every device in the run and
+membership in one of the step's access groups if it names any.
+
+**Jobs** wait when an admin ticks **Require approval before jobs run**
+on a task. Every job
 from that task (launched, retried, run live, or started from a ChatOps
 preset) then starts in status `pending_approval` instead of `queued`. The
 queue never starts it. The task list shows an **Approval required** badge.
 
-A user with the `jobs.approve` permission (an access group grants it; admins
-always have it) opens the **Approvals** tab. It lists the jobs waiting for
-them, oldest first, with the task, targets, mode (dry run or commit), inputs
-and requester. Type an optional comment and choose:
+The tab lists waiting jobs oldest first, with the task, targets, mode
+(dry run or commit), inputs and requester. Type an optional comment and choose:
 
 - **Approve**: the job moves to `queued` and runs like any other job. If its
   instruction set changes after launch, the job is not run (see
@@ -368,6 +380,36 @@ Launch the job again to run the new text.`, and the next queued job starts.
 before this check existed run with the text the instruction set holds when
 they start.
 
+### Where each device runs
+
+For **Template Configurator** and supported [Ansible plays](remote-pollers.md#ansible-at-a-site),
+choose **Run from**. Other tasks run on Central.
+
+| Choice | Where the job runs |
+|---|---|
+| **Automatic** | The device's assigned poller if it is online, paired for jobs and allows you to use it. Otherwise Central. This is the initial choice in the new job form. |
+| **Central** | The central server for every device, regardless of monitoring assignments. |
+| **Use assigned pollers** | Require every assigned poller to be ready and allowed. Unassigned devices and devices explicitly set to Central still run centrally. |
+
+Check the list of devices and sites when you choose **Run dry-run** or
+**Run and commit**. A site receives your login even for a dry run. A
+device setting wins over its group's setting. For example, two devices
+can use the group's North poller and one can use Central. They share one
+job number, approval, output and result. Open **Assigned devices and sites**
+in the job to see the destinations, then **Device outcomes** when it ends.
+Central-only jobs show Central for all targets.
+
+An administrator sets up [job access and device keys](remote-pollers.md#running-a-job-at-a-site).
+For a split job, select your own credential and verify that every device,
+including the central ones, has a key. Automatic keeps using verified keys
+and the isolated worker when a pinned device runs centrally. Missing keys,
+an unsupported task or a missing secret grant can stop the launch. A
+review fixes the device list, including a dynamic group's members. Central
+checks your write access again when the queued job starts. If a reviewed
+device is missing or no longer writable, the job stops before running.
+If a site goes offline after confirmation, work never moves to another site.
+Check any **Outcome unknown** on the device before retrying.
+
 ## Saved jobs
 
 A saved job keeps a whole launch under a name: the task, the targets, the
@@ -375,6 +417,9 @@ instruction set, the task inputs, the priority and the mode. You launch it
 again from **Change > Delegator > Saved Jobs** without filling in the launch
 form, and you can share it with other users. Seeing the tab needs the `jobs`
 feature; everything but reading needs **Modify** (`jobs.write`).
+
+For an Ansible task, leave **Environment** at **Task default** or choose
+another [Ansible environment](#choosing-an-ansible-environment) for this saved job.
 
 A saved job holds no credential. Everyone who launches it signs in to the
 devices with a credential of their own, and every launch passes the same
@@ -392,9 +437,11 @@ badge says how many fields it asks for at launch. The search box filters by
 name, description, task, owner and target group.
 
 **Needs attention** marks a saved job that cannot be launched as it is, with
-the reason under it: its task, its instruction set or its target group was
+the reason under it: its task, its Ansible environment, its instruction set or its target group was
 deleted, some of its hosts no longer exist, or a stored input no longer fits
 the task's inputs. Its owner or an admin repairs it with **Edit**.
+If a deleted task returns, Plexus reconnects it automatically only when
+both the task name and the file name match what the job saved.
 
 A user limited to some inventory groups sees a saved job only when they may
 read every target stored on it. A saved job on a dynamic group is the
@@ -411,12 +458,24 @@ job starts.
 | **Description** | Optional, up to 500 characters. |
 | **Run on** | **Chosen hosts**, **An inventory group** or **A dynamic group**. A group is saved as the group, so each launch runs on the hosts it has at that moment. **Ad-Hoc IP Addresses** can be added to any of them. |
 | **Mode** | **Dry run** (default) or **Commit**: the mode it is saved with. A task with no dry-run mode is always **Commit**. |
+| **Run from** | Save a [destination choice](#where-each-device-runs). Existing saved jobs keep **Central**. Choose Central for schedules and chat, which cannot confirm a list of sites. |
 | **Ask at launch** | The fields that are asked for at every launch: **Targets**, **Instructions**, **Priority**, and each task input by itself. Nothing is ticked at first. |
-| **Shared with** | **Nobody: only you and admins**, **Members of access groups** or **Everyone who can see jobs**. Only an admin can choose the access groups; another owner keeps the groups an admin chose, or changes to one of the other two. |
+| **Shared with** | **Nobody: only you and admins**, **Members of access groups** or **Everyone who can see jobs**. For group sharing, tick one or more access groups by name. You can choose groups you don't belong to. |
 | **Credential** | Only when you create or copy: one of your credentials, remembered for your own launches. **Default credential** remembers none. |
 
 Saving runs the launch checks that need no credential for you, so you cannot
 save a job you could not launch yourself. **Depends On** is not saved.
+
+To change who can use your saved job, select **Edit** and change the ticks
+under **Shared with**. Choose **Nobody: only you and admins** to stop sharing.
+Select **Save Changes**. Anyone who loses access can no longer launch the
+saved job from Jobs or chat. If the job has a [chat preset](chatops.md#job-presets),
+an admin must approve the new version for chat.
+
+If a host you chose disappears from inventory, Plexus stops the save or
+launch. Use **Clear** in **Hosts** and select the hosts you want, even if
+you also entered ad-hoc addresses. To save a past job with a missing host,
+use **+ New Saved Job** to choose fresh targets.
 
 - **Edit** and **Delete** are on a saved job you own, and on every saved job
   for an admin. If someone else saved a change while your form was open, the
@@ -441,7 +500,8 @@ tab to change the rest.
 
 **Launch** on a row starts the job at once and opens its output when all of
 this is true: the saved job asks for no field, its mode is **Dry run**, you
-have a credential remembered for it, and it does not need attention.
+have a credential remembered for it, it does not need attention, and the
+task has no **Run from** choice.
 Otherwise a dialog opens:
 
 - The fields the saved job keeps fixed are shown as text and cannot be
@@ -457,6 +517,8 @@ Otherwise a dialog opens:
   chose.
 - **Run dry-run** and **Run and commit** work as in the launch form, whatever
   mode the saved job has. **Run and commit** always asks you to confirm.
+- **Run from** starts with the saved choice. Changing it here applies to
+  this launch only. Each launch reviews the current devices and sites.
 
 If the saved job was changed after the dialog opened, the launch is refused
 with who changed it and when, and the dialog shows the saved job as it is
@@ -541,8 +603,12 @@ dialog was open, the save is refused with who changed it and when.
 
 All four need **Modify** on `jobs`.
 
+Pausing, editing or deleting a saved job's schedule cancels any job it
+created that is still in the queue or waiting for approval. Resuming the
+schedule does not bring that job back. A job already running continues.
+
 - **Pause.** Its owner or an admin. The schedule has no next start until it
-  is resumed. A job it already started keeps running.
+  is resumed.
 - **Resume.** Its owner only. Plexus makes the launch checks again. The
   next start is the first one after now: starts that passed while it was
   paused do not run.
@@ -554,7 +620,7 @@ All four need **Modify** on `jobs`.
   launch is refused: edit the schedule to review it first. It is not
   offered for a schedule of a workflow: start the workflow by hand.
 - **Delete.** Its owner or an admin. The schedule never runs again and
-  leaves the list. Jobs it already started are untouched.
+  leaves the list.
 
 ### A schedule's page and its past runs
 
@@ -612,6 +678,7 @@ step has a solid border, an approval step a dashed one.
 | Add a step | **+ Add Job Step** or **+ Add Approval Step**. The new step is selected and its fields open beside the drawing |
 | Change a step | Select it in the drawing. Give it a name; its key (the name used in the API and in runs) follows the name until you type one |
 | Say what a job step runs | Choose its **Saved job**. The step runs the saved job as it is stored: its task, devices and mode |
+| Choose where a step runs | By default it uses the saved job's **Run from**. Tick **Override saved destination for this step** to choose another. Starting by hand lists the devices for every job step, including **Central** steps. An earlier step can narrow the list but cannot add a destination. Central-only schedules need no interactive review. |
 | Join two steps | Select the first step. Under **What follows this step** choose **When** and **Next step**, then **Add Link**. Or choose **Pick in Drawing** and then select the next step in the drawing |
 | Change or remove a link | Under **What follows this step**, change the kind in the list or select **Remove** |
 | Join after several steps | A step with more than one step before it waits until all of them have ended. **It runs when** says whether one followed link is enough or every link must be followed |
@@ -619,6 +686,7 @@ step has a solid border, an approval step a dashed one.
 | Ask for a value at the start | Add a field under **Inputs asked at the start**. A secret cannot be asked for |
 | Pass a value to a step | Under **Inputs** of a job step, choose a workflow input or an output of an earlier step for an input the saved job leaves open |
 | Run on some devices only | Under **Devices**, choose the devices an earlier step finished on or failed on |
+| Choose who gets [workflow notices](workflows.md#notices) | Open **Notification channels** and tick the channels to tell when a run fails, is cancelled or waits for approval. Untick all of them to stop these notices |
 
 A link that would lead back to a step the run has already passed is not
 added. The editor says which two steps would form the circle.
@@ -634,6 +702,11 @@ or **Save** also what the server finds, such as a saved job you may not
 launch. Nothing is saved while a step has a problem. A warning, such as two
 steps that can change the same devices at the same time, is shown at its step
 and asks you to confirm the save.
+
+If Plexus says a step's link conditions are too complex to check, simplify
+the success and failure branches that lead to it. If only the check for
+simultaneous changes is too complex, Plexus warns you instead. Review which
+steps can change the same devices before saving.
 
 **Keyboard.** Every step in the drawing is a button. Tab or the arrow keys
 move between the steps in order, Enter or Space selects one, and Escape ends
@@ -814,10 +887,99 @@ A task of your own gets the two inputs and the same session by using
 `run_device_session` (see
 [Writing playbooks](writing-playbooks.md#device-sessions)).
 
+## Choosing an Ansible environment
+
+An environment supplies Ansible, its collections and Python packages. Only
+admins can select environments or run Ansible tasks. Sharing a saved job
+does not grant those rights.
+
+1. In **Delegator > Tasks**, create or edit an Ansible task and choose
+   **Environment**. **Built-in** ships with Plexus. New tasks start there,
+   and tasks from before the upgrade keep using it. For a task synced from
+   Git, choose **Environment** on its row to change only this setting.
+2. In **Saved Jobs**, choose **Task default** to follow the task at each
+   launch, or select a specific environment, including **Built-in**, to
+   override it for just this saved job. To undo the override, edit the saved
+   job and select **Task default**.
+3. For different pins, have the runner host [approve the image](../deploy/DEPLOYMENT.md#checking-ansible-environments)
+   and use **Check** in [Settings > Ansible Environments](ansible-environments.md).
+   Each new version needs a successful check. An exact copy of Built-in
+   uses the shipped image. All custom choices require an isolated runner,
+   even when the server allows Built-in to run in the app.
+
+For isolated runs, Plexus verifies the Built-in image against the selected
+version, including for exact copies. An older image left after an upgrade
+or a change of image between verification and launch stops the job. Rebuild
+the runner image and run **Check** again if its contents do not match.
+
+The job keeps the environment chosen at launch. When it starts, Plexus
+records the current version and name in **Assignments** and the job window.
+Later edits and deletions leave that record intact. A retry keeps the
+environment and takes its current version at the new start.
+
+If a saved override is deleted, **Needs attention** tells you to edit the
+saved job. A job still queued for that environment stops before running.
+Plexus never substitutes another environment for a missing choice or image.
+
+## Isolated Ansible runs
+
+An Ansible task can run in a container of its own, apart from the Plexus
+server. The container holds Ansible, the
+[collections](#ansible-collections-in-the-image) and the playbook's own job,
+and nothing of Plexus.
+
+**What a playbook can no longer reach.** An isolated run cannot read
+Plexus's encryption key or session key, its database address and password,
+any other setting of the server, the server's files, or the files of another
+run. It is not on the Plexus network, so the database does not answer it, and
+two runs cannot talk to each other. It runs as an unprivileged user on a
+read-only file system with two folders in memory (`/runner` and `/tmp`).
+
+**What stays the same.** The log fills while the playbook runs, secrets are
+masked before a line is stored or shown, a dry run changes nothing, and the
+job ends with the same counts and summary. The log's first lines say that the
+run is isolated and name the environment.
+
+**What is new.**
+
+| | |
+|---|---|
+| Cancel | **Cancel** stops the playbook and removes its container. A device session is cut where it is, so a device may be left half changed. |
+| Time limit | A run is stopped after 60 minutes. The job fails and says so. |
+| Memory | A run may use 1 GiB. A run that needs more is stopped and the job says so. |
+| A run that dies | When the container or runner service stops and Plexus receives the failure, the job fails with a line naming the cause. A workflow holds at that step. Nothing is retried. If the server itself stops, a [scheduled run](#schedules) can stay **Running**. Check the devices before starting another run. |
+| Clean-up | The run's files live in memory inside its container and go with it. If Docker stops responding, the playbook may keep running until the service can remove its container. The service retries automatically and checks for leftovers on restart. |
+| `localhost` tasks | A task that runs on `localhost` runs inside the run's container, not on the Plexus server. |
+
+**Turning it on.** The runs are started by a small service on the Docker
+host, `plexus-runner-broker`, which `deploy/bootstrap.sh` or the offline installer installs together
+with the image the runs start from. Plexus itself never gets control of
+Docker: it can only ask this service to run a playbook. On a server installed
+before this existed, run `sudo bash deploy/bootstrap.sh` once and then
+`docker compose up -d`, or update from the current offline bundle.
+
+For **Built-in**, `APP_ANSIBLE_ISOLATION` decides what happens when the service
+does not answer:
+
+| Value | Service answers | Service does not answer |
+|---|---|---|
+| `auto` (when unset) | Isolated | The playbook runs inside the Plexus server, as before, with a warning on Compose installs |
+| `required` (new bootstrap and offline installs) | Isolated | The job fails and says the playbook was not started |
+
+The limits are the host's, in `state/runner-status/broker.conf` (owned by
+root; one `name = value` per line, then
+`sudo systemctl restart plexus-runner-broker`): `default_time_seconds`,
+`max_time_seconds`, `default_memory_mb`, `max_memory_mb`, `tmpfs_mb`, `pids`,
+`cpus`, `max_output_mb` and `max_runs` (8 runs at once).
+
+Not yet part of this: an isolated run can still open connections to any
+address the Docker host can reach except other runs and the Plexus network.
+Updating from a registry image alone does not install the run image and service.
+
 ## Ansible collections in the image
 
-An Ansible task runs on the Plexus host with the Ansible installed in the
-Plexus image. Ansible itself carries only its built-in modules
+The Built-in environment and the Plexus image use the same collection
+versions. Ansible itself carries only its built-in modules
 (`ansible.builtin`); the modules and connection plugins for network devices
 come in collections. The image holds the collections below at fixed versions,
 readable by the user Plexus runs as, so a job starts with no download, also
@@ -997,8 +1159,10 @@ days** or **Last 30 days**.
 - **After a live job.** When a live job ends as `success` or `partial`, Plexus waits 15 seconds and
   re-polls the inventory hosts by SNMP if SNMP discovery is on for their
   group.
-- **Server restart.** A job that was running when the server stopped is
-  marked `failed` at the next start. It is not run again.
+- **Server restart.** Starting a server leaves a [scheduled job](#schedules)
+  or scheduled workflow step running while its server still reports in.
+  Plexus marks other running local jobs **Failed** at startup. It never
+  retries an interrupted job automatically.
 - **List size.** The list shows the 100 newest jobs. **Load older jobs**
   adds 100 more, up to 200. Search and filters cover only the loaded jobs.
 - **Other users' jobs.** Everyone with the `jobs` feature sees all jobs in
@@ -1030,8 +1194,7 @@ days** or **Last 30 days**.
 | Create a schedule | `jobs` Modify (`jobs.write`), a credential of your own, and everything a launch of that saved job needs |
 | Edit, resume or run a schedule now | `jobs` Modify (`jobs.write`), and being the person who made it |
 | Pause or delete a schedule | `jobs` Modify (`jobs.write`), and being the person who made it, or an admin |
-| Edit, share or delete a saved job | `jobs` Modify (`jobs.write`), and being its owner, or an admin |
-| Choose the access groups a saved job is shared with | Admin |
+| Edit, share (including choosing access groups) or delete a saved job | `jobs` Modify (`jobs.write`), and being its owner, or an admin |
 | Launch, retry or run live an Ansible task | Admin (a queued Ansible job whose launcher is not an admin fails when it starts) |
 | Set a task's run and commit permissions, and whether it requires approval | Admin |
 | Approve or deny jobs (not your own) | `jobs.approve` (admins always); `jobs.write` is not needed |
@@ -1058,6 +1221,8 @@ GET    /api/jobs/queue
 GET    /api/jobs/{id}
 GET    /api/jobs/{id}/events          (limit up to 100000)
 POST   /api/jobs/launch               (inputs, commit)
+POST   /api/jobs/remote/preview       (launch fields and run_from)
+POST   /api/jobs/remote/launch        (launch, confirmation, inspected)
 POST   /api/jobs/{id}/cancel
 POST   /api/jobs/{id}/retry
 POST   /api/jobs/{id}/rerun           (same job, live)
@@ -1073,10 +1238,12 @@ WS     /ws/jobs/{id}
 
 ```
 GET    /api/saved-jobs
+GET    /api/saved-jobs/sharing-groups     (jobs.write; access group ids and names)
 GET    /api/saved-jobs/{id}
 POST   /api/saved-jobs                    (fields of a launch, or from_job_id)
 PUT    /api/saved-jobs/{id}               (owner or admin; sends version)
 DELETE /api/saved-jobs/{id}               (owner or admin)
+POST   /api/saved-jobs/{id}/preview       (same fields as launch)
 POST   /api/saved-jobs/{id}/launch        (version; commit, credential_id, and the fields it opens)
 PUT    /api/saved-jobs/{id}/credential    (your own credential for it)
 ```
@@ -1084,6 +1251,14 @@ PUT    /api/saved-jobs/{id}/credential    (your own credential for it)
 A saved job never holds a credential: everyone who launches it uses a
 credential of their own, and passes the same checks as with
 `POST /api/jobs/launch`.
+
+Use `run_from: "auto"`, `"central"` or `"assigned"` on a saved job, a
+launch or a workflow job step. For routed launches, review first. Send the
+returned `confirmation` with the same saved job launch or workflow start
+fields (`POST /api/workflows/{id}/preview` then `POST /api/workflows/{id}/start`).
+For a direct job, put the reviewed fields in `launch` beside `confirmation`.
+The confirmation is valid once for two minutes. The ordinary
+`POST /api/jobs/launch` stays central.
 
 Schedules for a saved job (reading needs `jobs`, the rest `jobs.write`):
 
@@ -1135,8 +1310,18 @@ check is made again for that start, as the creator is then.
 - **Busy.** While the job of the last run awaits approval, is queued or
   runs, the next start is **Skipped**. So is a start that fell before that
   job ended. Nothing is caught up later.
+- **Interrupted runs.** The server running a local scheduled job reports
+  every 15 seconds. After 90 seconds without a report, Plexus marks the job
+  **Failed** at startup or on the next schedule check. The run closes, the
+  chosen channels get a failure notice and the next scheduled start can run.
+  An interrupted workflow step puts the workflow on hold for review.
+  Check the devices before repeating a change: it may have partly finished.
 - **Approval.** A task that needs approval gets a job that waits in
   **Approvals**, one for each start. An approval covers that job only.
+- **While waiting.** Before the job leaves the queue, Plexus checks that
+  the schedule's creator still has **Modify** on `jobs`, can run the saved
+  job and can write to every target. If a check fails or the device list
+  has changed, the job fails before it starts. Its log explains why.
 - **Start deadline.** A scheduled job must start within one hour of its
   scheduled time. A job still waiting for approval or in the queue then is
   cancelled with **Start deadline passed**, and cannot be approved after.
@@ -1144,12 +1329,15 @@ check is made again for that start, as the creator is then.
   **Skipped** when a [maintenance window](maintenance-windows.md) blocks
   changes to any of its inventory groups at that moment. It is checked
   again when the job leaves the queue. A dry run is not held back.
-- **Needs your attention.** The schedule is paused, and the start gets no
-  job, when the creator's account is disabled or deleted, when they lost
-  the right to launch the job, when the saved job, its task or its
-  instruction text changed after the schedule was reviewed, or when the
-  credential was deleted. The creator reviews and resumes it. Enabling
-  the account again resumes nothing.
+- **Account changes.** Disabling the creator's account immediately pauses
+  their enabled schedules. After the account is enabled again, the creator
+  must review and resume them. Deleting the account permanently archives
+  its schedules, including paused ones. Both changes clear the next start
+  and keep the run history.
+- **Needs your attention.** Plexus pauses the schedule and creates no job
+  if the creator loses the right to launch it, the saved job, its task or
+  its instruction text changes after review, or the credential is deleted.
+  The creator reviews and resumes the schedule.
 
 `GET /api/job-schedules/{id}/runs` lists each start that came due, also the
 ones without a job, with the scheduled time, the outcome (`started`,
@@ -1176,7 +1364,7 @@ with no channel sends nothing.
 
 The notice names the schedule and its saved job, the scheduled time, the
 result, the devices that failed (the first 20 by name, the rest as a
-number) and a link to the Jobs page with the job's number. Set the
+number) and a link that opens the job's output in **Delegator > Assignments**. Set the
 [public base URL](alert-notification-channels.md#public-base-url) to get a
 full link. For a start that made no job, the link goes to the saved jobs.
 
@@ -1185,9 +1373,10 @@ full link. For a start that made no job, the link goes to the saved jobs.
   error text, and each name is masked like a log line.
 - **Once, and retried.** The notice is stored for each channel when the run
   is over, in one step with the mark that it was stored. Two servers, or a
-  restart in the middle, store it once. The channel then sends it with its
-  own retries, as it does an alert. It can take up to 15 seconds after the
-  job ends.
+  restart in the middle, store it once. Plexus checks up to 50 runs every
+  15 seconds. If it cannot store some notices, it works through the other
+  waiting runs before retrying them. The channel then sends each stored
+  notice with its own retries, as it does an alert.
 - **The channels as they are when the run ends.** A changed choice applies
   to the runs that end after it. A run that was over before a channel was
   chosen is not told later. An edit that leaves `notify_channel_ids` or
@@ -1206,11 +1395,6 @@ full link. For a start that made no job, the link goes to the saved jobs.
   [Workflows: notices](workflows.md#notices).
   A PagerDuty, ServiceNow, Jira or Opsgenie channel opens an event or
   ticket for each notice and does not close it.
-
-Not in this version: a job that was running when its server stopped is
-marked failed at the next start of any server, as every job is. A paused,
-edited or deleted schedule does not cancel a job it already made. Cancel
-that job yourself.
 
 Task inputs and permissions (under the `playbooks` feature):
 

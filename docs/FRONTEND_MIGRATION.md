@@ -13,7 +13,7 @@ Migrate Plexus's vanilla JS SPA (~33K lines across 18 modules) to a modern React
 
 1. **Maintainability for a solo developer** - code that one person + AI can keep healthy long-term.
 2. **Enterprise reliability** - fewer bug classes (XSS, stale-state, type errors), real test coverage, predictable upgrades.
-3. **Future-proofing** - alignment with the React + PatternFly stack used by AWX (the canonical Ansible-style automation platform).
+3. **Future-proofing** - follow the React + PatternFly precedent in the Ansible UI project (see Appendix C).
 4. **Zero regression during migration** - the app must keep shipping features and stay deployable at every step.
 
 ## Non-Goals
@@ -28,12 +28,12 @@ Migrate Plexus's vanilla JS SPA (~33K lines across 18 modules) to a modern React
 
 | Layer | Choice | Why |
 |---|---|---|
-| Framework | **React 18** | Already used by the developer (budgeting app); largest ecosystem; aligns with AWX |
+| Framework | **React 18** | Already used by the developer (budgeting app); largest ecosystem; matches the Ansible UI stack |
 | Language | **TypeScript (strict)** | Compile-time error detection; non-negotiable for solo + AI workflow |
 | Build tool | **Vite** | Fast dev server, simple config, correct choice for SPA-backed-by-API |
 | Server state | **TanStack Query (React Query)** | Replaces the manual `_groupCache` / fingerprint pattern in [app.js](netcontrol/static/js/app.js). Single biggest framework win. |
 | Client state | **Zustand** | ~2KB, minimal API. Avoid Redux/MobX. |
-| Component library | **PatternFly** | Red Hat's open-source design system used by AWX. Tables, wizards, job log viewers, forms, topology - all built and battle-tested. |
+| Component library | **PatternFly** | Red Hat's open-source design system provides tables, wizards, job log viewers, forms and topology components for operations consoles. |
 | Charts | **ECharts** (existing) | Already in use, no need to change. |
 | Topology graph | **vis-network** (existing) | Already in use; React wrapper available. |
 | Code editor | **CodeMirror** (existing) | Already in use. |
@@ -322,7 +322,7 @@ This section grows as decisions are made during the migration.
 
 ### 2026-05-01 - Initial plan
 - React over Vue: developer has prior React experience (budgeting app)
-- PatternFly chosen over Material UI / Chakra: AWX precedent, ops/automation UI fit
+- PatternFly chosen over Material UI / Chakra: Ansible UI precedent and fit for operations and automation
 - Vite over Next.js: SPA backed by FastAPI, no SSR needed
 - Migration order biased toward small/forms-heavy first, real-time/complex last
 
@@ -428,7 +428,7 @@ Tracked here so nothing gets forgotten:
 
 ## Appendix C - References
 
-- AWX UI repo: github.com/ansible/ansible-ui (reference for React + PatternFly in an automation platform)
+- [Ansible UI](https://github.com/ansible/ansible-ui) (reference for React + PatternFly in an automation console)
 - PatternFly catalog: patternfly.org
 - TanStack Query docs: tanstack.com/query
 - Vite docs: vitejs.dev

@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+- Fixed: Isolated Ansible tasks that use a local connection no longer stop as unreachable because their temporary folder is read-only. Rebuild the run image, or install the matching offline bundle, to get the fix.
+- Fixed: Importing a signed [Ansible environment](deploy/DEPLOYMENT.md) now works again on hosts whose install folder gives new files open default permissions. Before, the first import succeeded but the runner service ignored its approval. If that happened to you, remove the digest file under `state/runner-status/imports` as root and import again.
+- Fixed: A channel chosen for both a [workflow and its schedule](docs/workflows.md#notices) now gets one notice instead of two when a scheduled run fails or is cancelled.
+- Jobs: Choose **Notification channels** in the [workflow editor](docs/workflows.md#notices) for failed or cancelled runs and steps waiting for approval. Before, only the API could set them.
+- Fixed: Escape now cancels **Pick in Drawing** from anywhere in the [workflow editor](docs/jobs.md#the-workflow-editor). Before, pressing it in **Workflow name** could close the editor or ask you to discard changes.
+- Fixed: [Workflow steps](docs/workflows.md) that target failed devices now skip a successful device even when it shares a hostname with one that failed in the same Ansible job.
+- Jobs: [Approvals](docs/jobs.md#approvals) now lists waiting workflow steps alongside jobs. Review the note, deadline and what follows each choice, then approve or deny the step without opening the run.
+- Fixed: The [workflow run list](docs/workflows.md) now counts only runs you can see toward its limit. Before, newer runs you could not see could leave the list short or empty.
+- Fixed: Simultaneous [workflow starts](docs/workflows.md) now respect the limits of five unfinished runs per workflow and 50 in total. Before, two starts could both take the last slot.
+- Security: [Workflow runs](docs/workflows.md#who-can-do-what) now show a saved job's name and ID only to people who can use it. Before, anyone who could read the run could see both.
+- Upgrade guidance: This applies to existing runs as soon as you refresh the page. Steps stay visible even when the saved job is no longer shared with you.
+- Performance: Plexus now limits how many combinations of [workflow links](docs/jobs.md#the-workflow-editor) it checks and flags overly complex conditions. Before, checking a workflow on save or when opening the list could delay other requests.
+- Fixed: If the server running a [scheduled job](docs/jobs.md#schedules) stops reporting for 90 seconds, Plexus marks the job **Failed**, notifies the chosen channels and frees the schedule without retrying the job. Before, a crash could leave the schedule busy indefinitely.
+- Fixed: After you close a job opened from a [scheduled run notice](docs/jobs.md#notices-of-a-scheduled-run), reloading **Assignments** no longer reopens the job window.
+- Fixed: Opening a [scheduled run notice](docs/jobs.md#notices-of-a-scheduled-run) now shows the linked job's output even when **Assignments** is already open.
+- Fixed: If Plexus repeatedly fails to store 50 [scheduled run notices](docs/jobs.md#notices-of-a-scheduled-run), it now stores notices for later runs before retrying the earlier ones.
+- Security: A queued [scheduled job](docs/jobs.md#schedules) now fails before starting if its creator loses permission to launch it, access to the saved job or write access to any target. Before, Plexus checked those rights only when it queued the job.
+- Upgrade guidance: If a scheduled job fails before starting, check its log and review the creator's access and the target list before running it again.
+- Fixed: Starting another server no longer marks jobs in an active [schedule run](docs/jobs.md#schedules) as failed, including steps of a scheduled workflow. Before, the next scheduled job could start while the first was still changing devices.
+- Fixed: Pausing, editing or deleting a [job schedule](docs/jobs.md#schedules) now cancels jobs it created that are queued or waiting for approval. Before, they could still start within the hour.
+- Fixed: Disabling an account now pauses its [job schedules](docs/jobs.md#schedules) immediately. Deleting the account archives them. Before, schedules could stay enabled until the next start.
+- Fixed: Previewing or saving a [one-time job schedule](docs/jobs.md#schedules) dated January 1, 0001 now asks for a future date. Before, some time zones caused a server error.
+- Jobs: Owners with **Jobs Modify** can now choose access groups when saving a past job, creating a [saved job](docs/jobs.md#saved-jobs) or editing who can use it. Before, only admins could choose groups in Jobs.
+- Fixed: [Saving a job](docs/jobs.md#saved-jobs) from its window now keeps **Low** priority instead of switching to **Normal** for launches from **Jobs** or chat.
+- Jobs: If a chosen host disappears, [Saved Jobs](docs/jobs.md#saved-jobs) asks you to update the selection before saving or launching. Before, Plexus could silently use only the remaining hosts.
+- Security: Typed [ChatOps confirmations](docs/chatops.md#job-presets) now match the original preset and saved job version. Before, a replacement preset or a name with different spacing could run a different job.
+- Upgrade guidance: For an older chat prompt, type `/plexus run <name>` again and copy the full command, including the `confirm:` code.
+- Security: A [ChatOps](docs/chatops.md#job-presets) **Run with commit** button now confirms only the original preset. Before, it could run a replacement with the same name.
+- Upgrade guidance: For a **Run with commit** button sent before the upgrade, type `/plexus run <name>` again to get a new button.
+- Fixed: If a [saved job](docs/jobs.md#saved-jobs) is deleted or no longer shared with you, the launch dialog now explains why and removes both Run buttons.
+- Performance: Opening [saved jobs](docs/jobs.md#saved-jobs) now skips the database update unless a missing task has returned.
+- Fixed: A [saved job](docs/jobs.md#saved-jobs) now reports a deleted task instead of switching to a different task that uses the same file.
+- Jobs: **Run from** can select each device's available poller or Central automatically. Review the sites for a job, saved job or workflow step and see each device's outcome in one [job result](docs/jobs.md#where-each-device-runs).
+- Jobs: admins can [run single-device Ansible plays on assigned pollers](docs/remote-pollers.md#ansible-at-a-site). Every site checks the selected environment before any device starts. If a site cannot run that version, the job shows why.
+- Jobs: [Jobs on remote pollers](docs/remote-pollers.md#running-a-job-at-a-site) show live output with secrets masked. After a brief outage, missing lines arrive in order and the poller receives any cancellation.
+- Jobs: [Template Configurator can run from assigned pollers](docs/remote-pollers.md#running-a-job-at-a-site) after an administrator enables jobs and you confirm the destinations. If a site drops out, the job shows which devices to check before retrying.
+- Jobs: [Offline installs](deploy/DEPLOYMENT.md#offline-ansible-environments) include the Built-in Ansible environment and runner. Host administrators can import other environments from signed files. Plexus refuses unsigned or changed files.
+- Jobs: admins can [choose an Ansible environment](docs/jobs.md#choosing-an-ansible-environment) for a task and override it on a saved job. Job history shows the environment and version. Existing tasks keep using **Built-in**.
+- Settings: administrators can [add, copy and edit Ansible environments](docs/ansible-environments.md), check the installed Ansible version and collections against their pins, and see which tasks prevent deletion.
+- Jobs: [Isolated Ansible runs](docs/jobs.md#isolated-ansible-runs) keep playbooks away from Plexus keys, settings and other jobs’ files. Each run has its own container, a one-hour time limit and 1 GiB of memory by default. **Cancel** stops the container, and the runner removes leftover containers after a crash. On existing servers, [install the runner](deploy/DEPLOYMENT.md#isolated-ansible-runs) and set `APP_ANSIBLE_ISOLATION=required` to prevent fallback to running inside Plexus.
 - Docs: the [Cisco ACI guide](docs/cisco-aci.md) explains which APIC permissions to check, how to interpret faults and path traces, and what still needs verification on a live fabric.
 - Topology: **Sources > Config history** lets you search and compare [Cisco ACI settings](docs/cisco-aci.md#configuration-history) with secrets masked. Changes show the tenant, object and user when APIC records one.
 - Monitoring: **Alerts > Source > Cisco ACI** shows [APIC faults](docs/cisco-aci.md#apic-faults), their severity and how long they have been open. A fault stays open until APIC clears it. Plexus skips a second notification for an outage it already reported.

@@ -56,6 +56,7 @@ from netcontrol import (
     syslog_tls,
 )
 from netcontrol.account_rules import API_TOKEN_USER
+from netcontrol.ansible_environments import builtin_pins
 from netcontrol.bounded_map import prune_expired
 from netcontrol.capacity_alerts import LOOP_NAME as capacity_alert_loop_name, capacity_alert_loop
 from netcontrol.db_errors import client_error_for
@@ -66,6 +67,7 @@ from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
 from netcontrol.ipam_snapshots import LOOP_NAME as ipam_snapshot_loop_name, ipam_snapshot_loop
 from netcontrol.job_schedule_dispatch import job_schedule_loop
+from netcontrol.job_worker import JOB_PATH
 from netcontrol.key_widening import key_widening_loop
 from netcontrol.mcp.server import build_mcp_app
 from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes, unpolled_dashboard_rows
@@ -112,6 +114,7 @@ from netcontrol.routes.admin_updates import (
     router as admin_updates_router,
 )
 from netcontrol.routes.alert_inbound import WEBHOOK_PATHS as ALERT_INBOUND_PATHS, router as alert_inbound_router
+from netcontrol.routes.ansible_environments import router as ansible_environments_router
 from netcontrol.routes.ansible_inventory import (
     router as ansible_inventory_router,
 )
@@ -1094,7 +1097,7 @@ SAML_ACS_PATH = "/api/auth/saml/acs"
 WEBHOOK_PATHS = frozenset({MERAKI_WEBHOOK_PATH}) | CHATOPS_WEBHOOK_PATHS
 # The remote poller API (netcontrol/routes/remote_pollers.py) is handled the
 # same way: each route authenticates a poller token itself, never a session.
-WEBHOOK_PATHS |= REMOTE_POLLER_PATHS | {SERVER_AGENT_REPORT_PATH}
+WEBHOOK_PATHS |= REMOTE_POLLER_PATHS | {SERVER_AGENT_REPORT_PATH, JOB_PATH}
 # PagerDuty, ServiceNow and Jira acknowledge / resolve alerts: each message is
 # signed with a notification channel's inbound secret.
 WEBHOOK_PATHS |= ALERT_INBOUND_PATHS
@@ -2120,6 +2123,7 @@ async def lifespan(app: FastAPI):
     # Config templates (Delegator > Instructions) that ship with the app.
     # Each is inserted once per install; user edits and deletions stick.
     await db.seed_builtin_templates()
+    await db.sync_builtin_ansible_environment(await asyncio.to_thread(builtin_pins))
     # Diagnosis runbooks that ship with the app: added or brought up to date.
     await db.seed_built_in_diagnosis_runbooks(diagnosis_builtins.built_in_runbooks())
     await db.get_or_create_builtin_ipam_source()
@@ -2592,6 +2596,7 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("playbooks"))],
 )
 app.include_router(playbooks_admin_router, dependencies=[Depends(require_admin)])
+app.include_router(ansible_environments_router, dependencies=[Depends(require_admin)])
 
 app.add_middleware(
     CORSMiddleware,

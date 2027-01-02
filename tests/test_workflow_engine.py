@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -32,8 +33,10 @@ from netcontrol.routes import jobs as jobs_module, notification_channels as nc
 from routes.crypto import encrypt
 from routes.database import rows_to_list
 from routes.runner import BasePlaybook, LogEvent, register_playbook
+from starlette.testclient import TestClient
 
 from mcp_helpers import admin_client, user_client
+from pg_raw import connect as pg_connect
 from routes import runner
 
 API = "/api/workflows"
@@ -726,6 +729,49 @@ def test_a_start_is_refused_whole_and_stores_nothing(env):
     assert len(_run(db.list_workflow_runs())) == 1 and len(_jobs()) == 1
 
 
+@pytest.mark.parametrize("limit", ["workflow", "total"])
+def test_two_simultaneous_starts_only_store_one_run_in_the_last_slot(env, limit):
+    wid = _workflow(env, [_job(env, "check")], [], exclusive=False)
+    for _ in range(4):
+        assert _start(env, wid).status_code == 201
+    other = wid
+    if limit == "total":
+        other = _workflow(env, [_job(env, "check")], [], name="Other", exclusive=False)
+        # Held runs still count after their workflows have been deleted.
+        _run(_write("INSERT INTO workflow_runs (state) SELECT 'held' FROM generate_series(1, 45)"))
+    before = {row["id"] for row in _workflow_runs() if row["state"] in db.WORKFLOW_RUN_OPEN_STATES}
+    assert len(before) == (4 if limit == "workflow" else 49)
+
+    async def race():
+        gate = await pg_connect()
+        try:
+            async with gate.transaction():
+                # Allow counts but hold back inserts until both requests are
+                # waiting. Without the fix both have already counted by then.
+                await gate.execute("LOCK TABLE workflow_runs IN SHARE MODE")
+                starts = asyncio.gather(asyncio.to_thread(_start, env, wid), asyncio.to_thread(_start, env, other))
+                async with asyncio.timeout(10):
+                    while True:
+                        waits = await gate.fetch(
+                            "SELECT pid, pg_blocking_pids(pid) AS blockers FROM pg_locks WHERE NOT granted"
+                        )
+                        direct = {r["pid"] for r in waits if gate.get_server_pid() in r["blockers"]}
+                        # Either both wait on the gate, or the second waits on the first.
+                        if len(direct) == 2 or any(direct.intersection(r["blockers"]) for r in waits):
+                            break
+                        await asyncio.sleep(0.01)
+            return await starts
+        finally:
+            await gate.close()
+
+    created, refused = sorted(_run(race()), key=lambda response: response.status_code)
+    assert (created.status_code, refused.status_code) == (201, 409), (created.text, refused.text)
+    expected = "5 runs of this workflow" if limit == "workflow" else "50 workflow runs"
+    assert expected in refused.json()["error"]["message"]
+    assert created.json()["id"] not in before
+    assert {row["id"] for row in _workflow_runs()} == before | {created.json()["id"]}
+
+
 def test_an_approval_step_waits_and_fails_at_its_deadline(env, monkeypatch):
     """The engine's side of an approval step, on a run stored without the
     start route: it waits, and its failure link fires when nobody answers."""
@@ -784,6 +830,79 @@ def test_only_the_starter_or_an_admin_acts_on_a_run_and_others_see_it_by_the_wor
     r = env["admin"].post(f"{RUNS}/{hidden}/cancel", json={"state_rev": _stored(hidden)["state_rev"]})
     assert r.status_code == 200 and r.json()["state"] == "cancelled"
     assert _stored(run_id)["state"] == "running"
+
+
+def test_run_limit_counts_only_runs_the_caller_can_see(env):
+    edge_host = _run(db.add_host(env["g2"], "we-edge1", "192.0.2.73", address_confirmed=True))
+    shared = _workflow(env, [_job(env, "first")], [], visibility="everyone", exclusive=False)
+    private = _workflow(env, [_job(env, "first")], [], name="Private")
+
+    def run_for(workflow_id, *hosts):
+        return _run(
+            db.create_workflow_run(
+                workflow_id,
+                started_by_id=env["owner_id"],
+                started_by=OWNER,
+                steps=[{"step_key": "first", "kind": "job", "host_ids": hosts}],
+            )
+        )
+
+    visible = run_for(shared, edge_host)
+    mixed = run_for(shared, edge_host, env["h1"])
+    hidden = run_for(private, edge_host)
+    # Two newer runs exceed the limit: one has an unreadable host, one is private.
+    response = env["edge_only"].get(f"{RUNS}?limit=1")
+    assert response.status_code == 200, response.text
+    assert [run["id"] for run in response.json()] == [visible]
+    assert [run["id"] for run in env["mate"].get(f"{RUNS}?workflow_id={shared}&limit=1").json()] == [mixed]
+    assert [run["id"] for run in env["owner"].get(f"{RUNS}?limit=1").json()] == [hidden]
+
+
+def test_a_shared_run_shows_only_saved_jobs_the_viewer_can_still_use(env):
+    run_id = _started(
+        env,
+        [_job(env, "first"), _job(env, "second", "change")],
+        [_link("first", "second")],
+        visibility="everyone",
+    )
+    url = f"{RUNS}/{run_id}"
+    mate, owner = env["mate"], env["owner"]
+    assert _shown(mate.get(url).json(), "second")["saved_job_name"] == "Add VLAN"
+
+    # The run keeps its original copy, but the owner stops sharing one job.
+    saved = f"{SAVED}/{env['change']}"
+    edit = {
+        "version": 1,
+        "name": "Private change",
+        "playbook_id": env["echo"],
+        "inventory_group_id": env["g1"],
+        "inputs": {"vlan": 10},
+        "commit": True,
+        "visibility": "private",
+    }
+    updated = owner.put(saved, json=edit)
+    assert updated.status_code == 200, updated.text
+    assert mate.get(saved).status_code == 404
+    response = mate.get(url)
+    assert response.status_code == 200, response.text
+    view = response.json()
+    assert _shown(view, "second")["state"] == "waiting"
+    assert _shown(view, "second")["saved_job_name"] == ""
+    assert _shown(view, "second").get("saved_job_id") is None
+    assert "Add VLAN" not in response.text and "Private change" not in response.text
+    assert _shown(view["graph"], "second")["saved_job_id"] is None
+    assert _shown(view, "first")["saved_job_name"] == "Check VLAN"
+    assert _shown(view["graph"], "first")["saved_job_id"] == env["check"]
+    workflow = mate.get(f"{API}/{view['workflow_id']}").json()
+    assert _shown(workflow["graph"], "second")["saved_job_id"] is None
+
+    own = owner.get(url).json()
+    assert _shown(own, "second")["saved_job_name"] == "Add VLAN"
+    assert _shown(own["graph"], "second")["saved_job_id"] == env["change"]
+    assert owner.delete(saved).status_code == 200
+    after = owner.get(url).json()
+    assert _shown(after, "second")["saved_job_name"] == ""
+    assert _shown(after["graph"], "second")["saved_job_id"] is None
 
 
 def test_a_job_no_run_made_ends_as_before_and_is_not_held_to_a_run(env):
@@ -1004,6 +1123,21 @@ def test_the_person_who_started_the_run_cannot_decide_its_approval_step(env):
     # A second person decides it; the job behind it still runs as the starter.
     assert _answer(_approver(env), run_id).status_code == 200
     assert _job_row(_job_id(run_id, "change"))["launched_by"] == BOSS
+
+
+def test_server_api_token_cannot_list_or_approve_waiting_steps(env, monkeypatch):
+    import netcontrol.app as app_module
+
+    run_id = _waiting(env)
+    monkeypatch.setattr(app_module, "APP_API_TOKEN", "workflow-test-token")
+    with closing(TestClient(app_module.app, headers={"X-API-Token": app_module.APP_API_TOKEN})) as token:
+        listed = token.get(f"{RUNS}/approvals")
+        assert listed.status_code == 403 and "server API token" in listed.json()["error"]["message"], listed.text
+        answer = _answer(token, run_id)
+        assert answer.status_code == 403 and "server API token" in answer.json()["error"]["message"], answer.text
+
+    step = _steps(run_id)["approve"]
+    assert step["state"] == "awaiting_approval" and step["decided_by"] == "" and _jobs() == []
 
 
 def test_only_the_steps_access_groups_and_writers_of_every_host_decide_it(env):
@@ -1436,10 +1570,24 @@ def test_a_task_hands_on_its_declared_values_and_names_the_devices_it_finished_a
     assert all(type(e) is LogEvent for e in events)
     assert result.ok_hosts == ["we-sw1"] and result.failed_hosts == ["we-sw2"]
 
-    outputs, dropped = jobs_module.job_outputs(result, hosts, {CRED_PASSWORD})
+    outputs, dropped = jobs_module.job_outputs(result, hosts, {CRED_PASSWORD}, python_playbook=True)
     # The device that reported nothing is in neither list.
     assert outputs == {"values": {"new_vlan": 300, "saved": True}, "devices_ok": [11], "devices_failed": [12]}
     assert dropped == ["leaked"]
+
+
+def test_job_outputs_keep_ansible_devices_with_the_same_hostname_separate():
+    hosts = [
+        {"id": 11, "hostname": "we-sw", "ip_address": "192.0.2.71"},
+        {"id": 12, "hostname": "we-sw", "ip_address": "192.0.2.72"},
+    ]
+    result = runner.PlaybookResult(
+        status="failed", hosts_ok=1, hosts_failed=1, ok_hosts=["we-sw_192.0.2.72"], failed_hosts=["we-sw"]
+    )
+
+    outputs, _ = jobs_module.job_outputs(result, hosts, None)
+    assert outputs["devices_ok"] == [12]
+    assert outputs["devices_failed"] == [11]
 
 
 def test_a_task_that_declares_too_much_or_a_built_in_name_has_no_outputs():
@@ -1638,10 +1786,19 @@ def test_a_failed_run_runs_again_from_its_failed_step_and_keeps_the_earlier_resu
     assert run["state"] == "success" and run["finished_at"] is not None and len(_jobs()) == 5
 
 
-def test_a_run_that_fails_again_can_be_run_again_once_more(env):
-    run_id = _failed_change(env)
+@pytest.mark.parametrize("legacy", [False, True])
+def test_a_run_that_fails_again_can_be_run_again_once_more(env, monkeypatch, legacy):
+    run_id = _failed_change(env, max_run_minutes=45)
+    original = _stored(run_id)
+    started = datetime.fromisoformat(original["started_at"])
+    if not legacy:
+        # The run keeps its own limit even if its workflow is gone.
+        assert _run(db.delete_workflow(original["workflow_id"], expected_version=original["workflow_version"]))
+    first = started + timedelta(days=1)
+    _at(monkeypatch, first.isoformat())
     r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": _stored(run_id)["state_rev"]})
     assert r.status_code == 200, r.text
+    assert datetime.fromisoformat(_stored(run_id)["deadline_utc"]) == first + timedelta(minutes=45)
     _end(_job_id(run_id, "change"), "failed", hosts_failed=2)
     _pass()
     assert _states(run_id)["rollback"] == "queued"
@@ -1649,9 +1806,17 @@ def test_a_run_that_fails_again_can_be_run_again_once_more(env):
     _pass()
     assert _stored(run_id)["state"] == "failed"
     assert _offered(env["owner"], run_id)["change"] is True
+    if legacy:
+        # Simulate an upgrade after the first rerun already moved the deadline.
+        _run(_write("UPDATE workflow_runs SET max_run_minutes = NULL WHERE id = ?", (run_id,)))
+    second = first + timedelta(days=1)
+    _at(monkeypatch, second.isoformat())
     r = env["owner"].post(f"{RUNS}/{run_id}/steps/change/rerun", json={"state_rev": _stored(run_id)["state_rev"]})
     assert r.status_code == 200, r.text
-    assert _steps(run_id)["change"]["attempt"] == 3 and _stored(run_id)["state"] == "running"
+    run = _stored(run_id)
+    assert _steps(run_id)["change"]["attempt"] == 3 and run["state"] == "running"
+    assert run["started_at"] == original["started_at"]
+    assert datetime.fromisoformat(run["deadline_utc"]) == second + timedelta(minutes=45)
 
 
 def test_only_the_starter_or_an_admin_runs_a_failed_run_again(env):
@@ -1914,11 +2079,14 @@ def test_a_due_schedule_starts_one_workflow_run_as_its_creator_and_waits_for_the
     assert _states(run_id) == {"first": "queued", "second": "waiting"}
     first = _job_row(_job_id(run_id, "first"))
     assert first["launched_by"] == OWNER and first["credential_id"] == env["cred"] and first["dry_run"] == 1
-    # A restart after the commit starts nothing twice.
+    # Startup on another server must also spare a job linked through the workflow.
+    assert _run(db.start_job(first["id"]))
+    _run(jobs_module.reap_and_resume_jobs())
+    assert _job_row(first["id"])["status"] == "running"
     assert _dispatch() == [] and len(_workflow_runs()) == 1
 
     # The first step's job ends, but the run has not: the next start is passed over.
-    _end(int(first["id"]), "success", hosts_ok=2)
+    _end(int(first["id"]), "success", started=False, hosts_ok=2)
     _pass()
     _at(monkeypatch, "2027-03-01T10:00:10")
     (skipped,) = _dispatch()

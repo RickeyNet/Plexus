@@ -11,10 +11,12 @@ Tables:
     hosts             - individual devices linked to a group
     device_definitions - administrator SNMP definitions, separate from shipped files
     playbooks         - registered automation scripts
+    ansible_environments, ansible_environment_versions - named environments and their pinned content
     templates         - reusable config snippets
     credentials       - encrypted SSH credentials per inventory group
     jobs              - execution history
     job_events        - per-host log lines for each job
+    job_attempts      - single-release device outcomes, with job_dispatcher, job_ssh_pins and job_release_audit
     saved_jobs        - a job launch kept under a name, with saved_job_access_groups (who it is shared
                         with) and saved_job_credentials (each user's own credential for it; migration 0261)
     job_schedules     - a saved job run once or on a calendar as its creator (migration 0265)
@@ -535,11 +537,30 @@ CREATE TABLE IF NOT EXISTS host_ip_aliases (
 );
 CREATE INDEX IF NOT EXISTS idx_host_ip_aliases_ip ON host_ip_aliases(ip_address);
 
+CREATE TABLE IF NOT EXISTS ansible_environments (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    version     INTEGER NOT NULL DEFAULT 0,
+    revision    INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS ansible_environment_versions (
+    environment_id INTEGER NOT NULL REFERENCES ansible_environments(id) ON DELETE CASCADE,
+    version        INTEGER NOT NULL,
+    pins           TEXT NOT NULL,
+    check_token    TEXT,
+    checked_at     TEXT,
+    check_result   TEXT,
+    PRIMARY KEY (environment_id, version)
+);
+
 CREATE TABLE IF NOT EXISTS playbooks (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT    NOT NULL UNIQUE,
     filename    TEXT    NOT NULL,
     type        TEXT    NOT NULL DEFAULT 'python',
+    ansible_environment_id INTEGER REFERENCES ansible_environments(id),
     description TEXT    DEFAULT '',
     tags        TEXT    DEFAULT '[]',
     content     TEXT    DEFAULT '',
@@ -581,7 +602,12 @@ CREATE TABLE IF NOT EXISTS secret_variables (
 
 CREATE TABLE IF NOT EXISTS jobs (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    remote_plan     TEXT,
+    remote_nonce    TEXT,
     playbook_id     INTEGER NOT NULL REFERENCES playbooks(id),
+    ansible_environment_id INTEGER,
+    ansible_environment_name TEXT,
+    ansible_environment_version INTEGER,
     inventory_group_id INTEGER REFERENCES inventory_groups(id),
     credential_id   INTEGER REFERENCES credentials(id),
     template_id     INTEGER REFERENCES templates(id),
@@ -591,6 +617,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     depends_on      TEXT    NOT NULL DEFAULT '[]',
     queued_at       TEXT,
     started_at      TEXT,
+    runner_heartbeat_at TIMESTAMPTZ,
     finished_at     TEXT,
     cancelled_at    TEXT,
     cancelled_by    TEXT    DEFAULT '',
@@ -636,6 +663,9 @@ CREATE TABLE IF NOT EXISTS saved_jobs (
     playbook_id         INTEGER REFERENCES playbooks(id) ON DELETE SET NULL,
     playbook_name       TEXT    NOT NULL DEFAULT '',
     playbook_filename   TEXT    NOT NULL DEFAULT '',
+    run_from            TEXT    NOT NULL DEFAULT 'central',
+    -- NULL follows the task. Keep a deleted override distinguishable from NULL.
+    ansible_environment_id INTEGER,
     inventory_group_id  INTEGER REFERENCES inventory_groups(id) ON DELETE SET NULL,
     -- Its foreign key (ON DELETE SET NULL) comes from migration 0261:
     -- dynamic_groups is created by migration 0097, after this schema.
@@ -815,6 +845,8 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     workflow_id      INTEGER REFERENCES workflows(id) ON DELETE SET NULL,
     workflow_name    TEXT    NOT NULL DEFAULT '',
     workflow_version INTEGER NOT NULL DEFAULT 0,
+    -- The original limit survives a new deadline on every rerun. NULL on older runs.
+    max_run_minutes  INTEGER,
     exclusive        INTEGER NOT NULL DEFAULT 1,
     graph_json       TEXT    NOT NULL DEFAULT '{}',
     inputs_json      TEXT    NOT NULL DEFAULT '{}',
@@ -831,8 +863,11 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     finished_at      TEXT,
     cancelled_by     TEXT    NOT NULL DEFAULT '',
     notified_at      TEXT,
+    -- Channels already queued for this scheduled run's end, by either notice pass.
+    notified_channel_ids TEXT,
     -- How it was started: '' by hand, 'schedule' or 'chat' (migration 0281).
-    started_via      TEXT    NOT NULL DEFAULT ''
+    started_via      TEXT    NOT NULL DEFAULT '',
+    destination_nonce TEXT
 );
 -- One run at a time of a workflow that asks for it.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_runs_exclusive
@@ -2921,6 +2956,12 @@ CREATE INDEX IF NOT EXISTS idx_os_cve_definitions_set ON os_cve_definitions (fee
 -- its group's poller.
 CREATE TABLE IF NOT EXISTS remote_pollers (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_peer          TEXT NOT NULL DEFAULT '',
+    job_generation    INTEGER NOT NULL DEFAULT 0,
+    job_groups        TEXT NOT NULL DEFAULT '[]',
+    job_secrets       TEXT NOT NULL DEFAULT '[]',
+    job_seen          TIMESTAMPTZ,
+    job_contract      TEXT NOT NULL DEFAULT '',
     name              TEXT    NOT NULL,
     description       TEXT    NOT NULL DEFAULT '',
     token_hash        TEXT    NOT NULL,
@@ -2938,6 +2979,27 @@ CREATE TABLE IF NOT EXISTS remote_pollers (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_pollers_name ON remote_pollers (LOWER(name));
 CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_pollers_token ON remote_pollers (token_hash);
+
+CREATE TABLE IF NOT EXISTS job_ssh_pins (
+    host_id INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    address TEXT NOT NULL, port INTEGER NOT NULL, fingerprint TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_dispatcher (
+    id INTEGER PRIMARY KEY, epoch BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS job_attempts (
+    attempt TEXT PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    host_id INTEGER NOT NULL, poller_id INTEGER NOT NULL, generation INTEGER NOT NULL,
+    epoch BIGINT, state TEXT NOT NULL DEFAULT 'waiting', deadline BIGINT,
+    device_key TEXT NOT NULL, last_sequence INTEGER NOT NULL DEFAULT 0,
+    issued_at BIGINT, receipt TEXT, UNIQUE(job_id, host_id), UNIQUE(job_id, device_key)
+);
+CREATE TABLE IF NOT EXISTS job_release_audit (
+    job_id INTEGER NOT NULL, host_id INTEGER NOT NULL, poller_id INTEGER NOT NULL,
+    generation INTEGER NOT NULL, launcher TEXT NOT NULL, approver TEXT,
+    credential_id INTEGER NOT NULL, secret_ids TEXT NOT NULL,
+    released_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(job_id, host_id)
+);
 
 CREATE TABLE IF NOT EXISTS group_poller_assignments (
     group_id   INTEGER PRIMARY KEY REFERENCES inventory_groups(id) ON DELETE CASCADE,
@@ -5678,6 +5740,7 @@ def rows_to_list(rows) -> list[dict]:
 # __all__, so only its own public names land here.
 from routes.db.alert_changes import *  # noqa: E402,F403
 from routes.db.alert_tickets import *  # noqa: E402,F403
+from routes.db.ansible_environments import *  # noqa: E402,F403
 from routes.db.audit import *  # noqa: E402,F403
 from routes.db.baselines import *  # noqa: E402,F403
 from routes.db.billing import *  # noqa: E402,F403
@@ -5747,6 +5810,7 @@ from routes.db.poll_intervals import *  # noqa: E402,F403
 from routes.db.poller_health import *  # noqa: E402,F403
 from routes.db.port_links import *  # noqa: E402,F403
 from routes.db.qos import *  # noqa: E402,F403
+from routes.db.remote_jobs import *  # noqa: E402,F403
 from routes.db.remote_pollers import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403
 from routes.db.route_history import *  # noqa: E402,F403

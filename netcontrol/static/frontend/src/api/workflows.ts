@@ -1,12 +1,12 @@
 /**
  * Workflows API: saved jobs and approvals run as steps, joined by links that
  * say what follows a success, a failure or either (`/api/workflows`, feature
- * `jobs`; `jobs.write` for everything but reading).
+ * `jobs`; `jobs.write` for changes, `jobs.approve` for approval decisions).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { detailRequest } from './customData';
-import type { JobInputField } from './jobs';
+import type { JobInputField, RemotePlan, RunFrom } from './jobs';
 import type { SavedJobVisibility } from './savedJobs';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -26,6 +26,7 @@ interface WorkflowStepBase {
 }
 
 export interface WorkflowJobStep extends WorkflowStepBase {
+  run_from?: RunFrom;
   kind: 'job';
   saved_job_id: number | null;
   inputs?: Record<string, WorkflowBinding>;
@@ -64,6 +65,7 @@ export interface WorkflowFinding {
 
 /** What the signed-in user may see of a job step's saved job. */
 export interface WorkflowSavedJob {
+  run_from?: RunFrom;
   id: number;
   name: string;
   playbook_name: string;
@@ -121,6 +123,8 @@ export interface WorkflowFields extends WorkflowCheckBody {
   description: string;
   exclusive: boolean;
   max_run_minutes: number;
+  /** Omit to keep or inherit the current channels; send [] to clear them. */
+  notify_channel_ids?: string[];
   visibility: SavedJobVisibility;
   access_group_ids: number[];
 }
@@ -210,6 +214,17 @@ export interface WorkflowRunDetail extends WorkflowRun {
   steps: WorkflowRunStep[];
 }
 
+/** One waiting step the signed-in approver may decide, including its outgoing links. */
+export interface WorkflowApproval extends Pick<WorkflowRun, 'workflow_name' | 'started_by' | 'state_rev' | 'deadline_utc'> {
+  run_id: number;
+  step: string;
+  step_name: string;
+  note: string;
+  waiting_since: string | null;
+  host_count: number;
+  follows: { step: string; name: string; on: WorkflowLinkOn }[];
+}
+
 export type WorkflowRunAction =
   | { kind: 'cancel' }
   | { kind: 'resolve'; step: string; choice: WorkflowStepChoice }
@@ -232,6 +247,7 @@ const KEYS = {
   all: ['workflows'] as const,
   detail: (id: number | null) => ['workflows', id] as const,
   runs: ['workflow-runs'] as const,
+  approvals: ['workflow-runs', 'approvals'] as const,
   run: (id: number | null) => ['workflow-runs', id] as const,
 };
 
@@ -294,6 +310,7 @@ export function useDeleteWorkflow() {
 // ── Runs ───────────────────────────────────────────────────────────────────
 
 export interface WorkflowStartBody {
+  confirmation?: string;
   /** The version the starter was shown: a 409 says it changed since. */
   version: number;
   inputs?: Record<string, unknown>;
@@ -301,6 +318,12 @@ export interface WorkflowStartBody {
   commit_confirmed?: boolean;
   /** For every step; left out, each step uses the one its saved job remembers for the starter. */
   credential_id?: number;
+}
+
+export function previewWorkflow(id: number, body: WorkflowStartBody) {
+  return detailRequest<{ plans: Record<string, RemotePlan>; confirmation: string }>(
+    `/workflows/${id}/preview`, { method: 'POST', body },
+  );
 }
 
 /** Start a run by hand, as the signed-in user. A refusal stores nothing. */
@@ -323,6 +346,17 @@ export function useWorkflowRuns() {
     queryKey: KEYS.runs,
     queryFn: ({ signal }) => detailRequest<WorkflowRun[]>('/workflow-runs', { signal }),
     refetchInterval: (query) => ((query.state.data ?? []).some(runHasNotEnded) ? RUN_LIST_REFETCH_MS : false),
+  });
+}
+
+/** Nearest deadline first. A new request can arrive even when the list is empty. */
+export function useWorkflowApprovals() {
+  return useQuery({
+    queryKey: KEYS.approvals,
+    queryFn: ({ signal }) => detailRequest<WorkflowApproval[]>('/workflow-runs/approvals', { signal }),
+    refetchInterval: RUN_LIST_REFETCH_MS,
+    staleTime: 0,
+    gcTime: 0,
   });
 }
 
@@ -368,10 +402,17 @@ export function useWorkflowRunAction(runId: number) {
       const { path, body } = runActionRequest(runId, stateRev, action);
       return detailRequest<WorkflowRunDetail>(path, { method: 'POST', body });
     },
-    onSuccess: (run) => qc.setQueryData(KEYS.run(runId), run),
+    onSuccess: (run, { action }) => {
+      qc.setQueryData(KEYS.run(runId), run);
+      if (action.kind === 'approve' || action.kind === 'deny') {
+        // The next step may itself queue a job that needs approval.
+        void qc.invalidateQueries({ queryKey: ['job-approvals'] });
+      }
+    },
     onSettled: () => {
-      void qc.invalidateQueries({ queryKey: KEYS.runs });
       void qc.invalidateQueries({ queryKey: ['jobs'] });
+      // Keep the decision busy until the list reflects this answer or a competing one.
+      return qc.invalidateQueries({ queryKey: KEYS.runs });
     },
   });
 }

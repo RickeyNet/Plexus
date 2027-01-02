@@ -6,6 +6,7 @@ Pure: no database. Every refusal names the step it is about.
 from __future__ import annotations
 
 from functools import lru_cache
+from itertools import product
 
 import pytest
 from netcontrol import workflow_graph as wg
@@ -159,26 +160,31 @@ def test_multiple_alternatives_cannot_satisfy_a_contradictory_join():
     assert _codes(wg.check_graph(graph)[1]) == {("end", "unreachable")}
 
 
-@pytest.mark.parametrize("sources", [("F", "C"), ("C", "F"), ("F",)])
-def test_independent_joins_do_not_multiply_the_gate_search(monkeypatch, sources):
-    # Count distinct search work as it happens, so a regression stops well
-    # before trying all 2**22 combinations. Keep the real cache in place.
+def _count_search_states(monkeypatch, limit):
+    # Stop a regression during the search. Count visits including cache hits.
     states = 0
 
     def bounded_cache(**kwargs):
         def decorate(search):
-            @lru_cache(**kwargs)
+            cached = lru_cache(**kwargs)(search)
+
             def counted(*args):
                 nonlocal states
                 states += 1
-                assert states <= 2 * wg.MAX_STEPS
-                return search(*args)
+                assert states <= limit
+                return cached(*args)
 
             return counted
 
         return decorate
 
     monkeypatch.setattr(wg, "lru_cache", bounded_cache)
+    return lambda: states
+
+
+@pytest.mark.parametrize("sources", [("F", "C"), ("C", "F"), ("F",)])
+def test_independent_joins_do_not_multiply_the_gate_search(monkeypatch, sources):
+    states = _count_search_states(monkeypatch, 2 * wg.MAX_STEPS)
     steps = [_approval("gate"), _job("S"), _job("F"), _job("C"), _job("K"), _job("end", needs="all")]
     links = [
         _link("gate", "S"),
@@ -194,12 +200,43 @@ def test_independent_joins_do_not_multiply_the_gate_search(monkeypatch, sources)
 
     assert len(steps) == 50
     _, errors = wg.check_graph(_graph(steps, links))
-    assert states > 0
+    assert states() > 0
     if "C" in sources:
         assert errors == []
     else:
         assert _codes(errors) == {("end", "unreachable")}
         assert "'end'" in errors[0]["message"]
+
+
+def test_crossed_gate_conditions_have_one_bounded_search(monkeypatch):
+    states = _count_search_states(monkeypatch, 4096)
+    steps = [_approval(f"gate{i}") for i in range(12)]
+    links = []
+
+    def join(*conditions):
+        key = f"join{len(steps)}"
+        steps.append(_job(key, needs="any"))
+        links.extend(_link(f"gate{i}", key, on) for i, on in conditions)
+        links.append(_link(key, "end", "always"))
+
+    # For each of nine gates the first two joins can require success,
+    # failure or neither. Later joins keep all 3**9 choices relevant.
+    for i in range(9):
+        for on in ("success", "failure"):
+            join((i, on), (9, "success"), (10, "failure"))
+    for i in range(11):
+        join((i, "success"), ((i + 1) % 12, "failure"), ((i + 2) % 12, "success"))
+
+    # Every result of the last three gates leaves one of these eight
+    # joins without a firing link, so the final step can never run.
+    for outcomes in product(("success", "failure"), repeat=3):
+        join(*enumerate(outcomes, start=9))
+    steps.append(_job("end", needs="all"))
+    assert len(steps) == 50
+    _, errors = wg.check_graph(_graph(steps, links))
+    assert states() == 4096
+    assert _codes(errors) == {("end", "too_complex")}
+    assert "conditions are too complex" in errors[0]["message"]
 
 
 def test_a_graph_where_no_step_can_start():

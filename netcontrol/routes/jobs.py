@@ -21,12 +21,12 @@ import ipaddress
 import json
 import os
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from routes.runner import (
     STATUS_PARTIAL,
     STATUS_SUCCESS,
@@ -46,8 +46,9 @@ from routes.secret_resolver import (
 )
 
 import netcontrol.routes.state as state
-from netcontrol import job_inputs, job_schedule_guard
+from netcontrol import job_inputs, job_schedule_guard, remote_jobs
 from netcontrol.account_rules import API_TOKEN_USER
+from netcontrol.ansible_device_types import inventory_hosts_by_key
 from netcontrol.approvals import ApprovalDecision, decision_audit_detail, require_different_approver
 from netcontrol.dynamic_groups import resolve_group, scope_for_launcher
 from netcontrol.managed_targets import (
@@ -68,13 +69,19 @@ from netcontrol.object_scope import (
     request_scope,
     require_group,
     require_host_ids,
+    scope_for_user,
     scoped,
     ws_scope,
 )
 from netcontrol.routes.auth import _get_user_features
 from netcontrol.routes.config_visibility import RAW_CONFIG_FEATURE, has_raw_config_feature
 from netcontrol.routes.host_identity import host_ip_problem
-from netcontrol.routes.playbooks import effective_input_schema, playbook_permissions, playbook_supports_dry_run
+from netcontrol.routes.playbooks import (
+    checked_environment_id,
+    effective_input_schema,
+    playbook_permissions,
+    playbook_supports_dry_run,
+)
 from netcontrol.routes.shared import (
     LIVE_STREAMS,
     _audit,
@@ -467,6 +474,14 @@ class _JobOutputScrubber:
             timestamp=event.timestamp,
         )
 
+    def scrub_complete(self, message: str) -> str:
+        """Remote lines have already passed a streaming scrubber per attempt.
+
+        Check against all the parent's values without joining unrelated hosts'
+        tails or moving a fragment to another host.
+        """
+        return self._scrubber.scrub(message) if self._scrubber else message
+
     async def flush(self, event_writer: _JobEventWriter) -> None:
         if self._scrubber is None:
             return
@@ -482,24 +497,30 @@ class _JobOutputScrubber:
         await _broadcast_to_job_sockets(self.job_id, event.to_dict())
 
 
-def _device_ids(names: list[str] | None, hosts: list[dict]) -> set[int] | None:
-    """The inventory ids of the hosts a run named: by hostname, by address,
-    or by the ``hostname_address`` key an Ansible inventory gives a repeated
-    hostname. ``None`` when the run did not name its devices."""
-    if names is None:
-        return None
+def _device_ids_by_name(hosts: list[dict], *, python_playbook: bool) -> dict[str, set[int]]:
+    """Python events can share a hostname. An Ansible key names just one host."""
     by_name: dict[str, set[int]] = {}
     for host in hosts:
         if host.get("id") is None:
             continue
-        hostname, address = str(host.get("hostname") or ""), str(host.get("ip_address") or "")
-        for name in (hostname, address, f"{hostname}_{address}"):
-            if name:
-                by_name.setdefault(name, set()).add(int(host["id"]))
-    return {host_id for name in names for host_id in by_name.get(name, ())}
+        address = str(host.get("ip_address") or "")
+        host_id = int(host["id"])
+        if address:
+            by_name.setdefault(address, set()).add(host_id)
+        if python_playbook and (hostname := host.get("hostname")):
+            by_name.setdefault(hostname, set()).add(host_id)
+            by_name.setdefault(f"{hostname}_{address}", set()).add(host_id)
+    if not python_playbook:
+        # Inventory keys take precedence over address aliases.
+        for key, host in inventory_hosts_by_key(hosts).items():
+            if key:
+                by_name[key] = {int(host["id"])} if host.get("id") is not None else set()
+    return by_name
 
 
-def job_outputs(result: PlaybookResult, hosts: list[dict], secret_values: set[str] | None) -> tuple[dict, list[str]]:
+def job_outputs(
+    result: PlaybookResult, hosts: list[dict], secret_values: set[str] | None, *, python_playbook: bool = False
+) -> tuple[dict, list[str]]:
     """What a finished job hands to a workflow (``jobs.outputs_json``) and
     the names of the values left out.
 
@@ -508,8 +529,8 @@ def job_outputs(result: PlaybookResult, hosts: list[dict], secret_values: set[st
     any form the log scrubber knows, is left out whole: a secret is not
     stored, shown or passed on, masked or not. ``devices_ok`` and
     ``devices_failed``: the ids of the devices that finished and that
-    failed, present only when the run named its devices. A name both
-    lists would hold (two hosts share it) counts as failed."""
+    failed, present only when the run named its devices. A device in
+    both lists counts as failed."""
     scrubber = SecretScrubber(secret_values) if secret_values else None
     values: dict = {}
     dropped: list[str] = []
@@ -520,30 +541,39 @@ def job_outputs(result: PlaybookResult, hosts: list[dict], secret_values: set[st
             continue
         values[str(name)] = value
     outputs: dict = {"values": values}
-    ok, failed = _device_ids(result.ok_hosts, hosts), _device_ids(result.failed_hosts, hosts)
-    if ok is not None and failed is not None:
+    if result.ok_hosts is not None and result.failed_hosts is not None:
+        by_name = _device_ids_by_name(hosts, python_playbook=python_playbook)
+        ok = {host_id for name in result.ok_hosts for host_id in by_name.get(name, ())}
+        failed = {host_id for name in result.failed_hosts for host_id in by_name.get(name, ())}
         outputs["devices_ok"] = sorted(ok - failed)
         outputs["devices_failed"] = sorted(failed)
     return outputs, dropped
 
 
 async def _finish_with_outputs(
-    job_id: int, result: PlaybookResult, hosts: list[dict], secret_values: set[str] | None
-) -> None:
-    """Store how a job ended together with what it hands to a workflow."""
-    outputs, dropped = job_outputs(result, hosts, secret_values)
+    job_id: int,
+    result: PlaybookResult,
+    hosts: list[dict],
+    secret_values: set[str] | None,
+    *,
+    python_playbook: bool = False,
+) -> str:
+    """Store the result and workflow outputs. A recovered job stays failed."""
+    outputs, dropped = job_outputs(result, hosts, secret_values, python_playbook=python_playbook)
     for name in dropped:
         await db.add_job_event(
             job_id, "warning", f"Output '{name}' was dropped: its value holds a secret, which is never passed on."
         )
-    await db.finish_job(
+    recorded = await db.finish_job(
         job_id,
         status=result.status,
         hosts_ok=result.hosts_ok,
         hosts_failed=result.hosts_failed,
         hosts_skipped=result.hosts_skipped,
         outputs=outputs,
+        **({"end_reason": result.end_reason} if result.end_reason else {}),
     )
+    return "failed" if recorded is False else result.status
 
 
 # ── Pydantic Models ──────────────────────────────────────────────────────────
@@ -551,10 +581,12 @@ async def _finish_with_outputs(
 
 class JobLaunch(BaseModel):
     playbook_id: int
+    run_from: remote_jobs.RunFrom | None = None
+    ansible_environment_id: int | None = Field(default=None, ge=0, le=2147483647, strict=True)
     inventory_group_id: int | None = None  # Optional for backward compatibility
     host_ids: list[int] | None = None  # List of specific host IDs to target
-    # A dynamic group (saved host filter): its hosts are resolved when the
-    # queue starts the job, within the launcher's object scope.
+    # Ordinary jobs resolve a dynamic group at queue start. A signed
+    # destination review freezes the IDs and the queue rechecks access.
     dynamic_group_id: int | None = None
     ad_hoc_ips: list[str] | None = None  # Free-form IP addresses not in inventory
     credential_id: int | None = None
@@ -816,6 +848,7 @@ def job_clone_spec(job: dict) -> dict:
     Used by retry, rerun and the ChatOps job presets."""
     return {
         "playbook_id": job["playbook_id"],
+        "ansible_environment_id": job.get("ansible_environment_id"),
         "inventory_group_id": job.get("inventory_group_id"),
         "credential_id": job.get("credential_id"),
         "template_id": job.get("template_id"),
@@ -857,6 +890,7 @@ async def queue_job_from_spec(
         host_ids=spec.get("host_ids"),
         ad_hoc_ips=spec.get("ad_hoc_ips"),
         parameters=spec.get("parameters"),
+        ansible_environment_id=spec.get("ansible_environment_id"),
         dynamic_group_id=spec.get("dynamic_group_id"),
         approval_required=approval_required,
     )
@@ -1040,14 +1074,12 @@ async def _resolve_job_hosts(job: dict) -> list[dict]:
     stored host selection, else its dynamic group (resolved now, within the
     object scope of the user who launched it), else its inventory group.
     Ad-hoc addresses are added by the caller."""
-    stored_host_ids = None
-    if job.get("host_ids"):
-        try:
-            stored_host_ids = json.loads(job["host_ids"])
-        except (json.JSONDecodeError, TypeError) as exc:
-            LOGGER.warning("job %s: failed to parse stored host_ids: %s", job.get("id"), exc)
+    stored_host_ids = _stored_list(job, "host_ids")
     if stored_host_ids:
         return await db.get_hosts_by_ids(stored_host_ids)
+    if job.get("remote_nonce") or job.get("workflow_run_id"):
+        # A reviewed group's id is a label, never permission to expand its list.
+        return []
     if job.get("dynamic_group_id"):
         scope = await scope_for_launcher(job.get("launched_by"))
         hosts = await resolve_group(int(job["dynamic_group_id"]), scope) or []
@@ -1059,6 +1091,24 @@ async def _resolve_job_hosts(job: dict) -> list[dict]:
     if job.get("inventory_group_id"):
         return await db.get_hosts_for_group(job["inventory_group_id"])
     return []
+
+
+async def _reviewed_targets_allowed(job: dict, hosts: list[dict]) -> bool:
+    """A signed review fixes the targets, not the launcher's write access."""
+    ids = set(_stored_list(job, "host_ids") or [])
+    if ids != {host["id"] for host in hosts}:
+        return False
+    user = await db.get_user_by_username(job["launched_by"])
+    if not user or unattended_refusal(user) or not {"jobs", "jobs.write"}.issubset(await _get_user_features(user)):
+        return False
+    scope = await scope_for_user(user)
+    if scope.restricted and _stored_list(job, "ad_hoc_ips"):
+        return False
+    try:
+        await require_host_ids(scope, ids, write=True)
+    except HTTPException:
+        return False
+    return True
 
 
 async def _process_job_queue():
@@ -1075,25 +1125,19 @@ async def _process_job_queue():
         LOGGER.exception("Queue processor error: %s", exc)
 
 
-async def reap_and_resume_jobs() -> None:
-    """Boot-time job-queue reconciliation. Call once from the app lifespan.
-
-    1. Fail any job orphaned in 'running' by a prior crash - otherwise it
-       counts against the concurrency gate forever and wedges the queue.
-    2. Prime the queue so 'queued' jobs left from before the restart drain
-       (the processor is otherwise only kicked reactively by API actions).
-    """
+async def reap_interrupted_jobs(*, scheduled_only: bool) -> bool:
+    """Report each interruption once, on the server that freed its queue slot."""
     try:
-        orphaned = await db.reap_orphaned_running_jobs()
+        orphaned = await db.reap_orphaned_running_jobs(scheduled_only=scheduled_only)
     except Exception as exc:
-        LOGGER.warning("job reaper: failed to reset orphaned running jobs: %s", exc)
-        orphaned = []
+        LOGGER.warning("job reaper: failed to reset orphaned running jobs: %s", type(exc).__name__)
+        return False
     for job_id in orphaned:
         try:
             await db.add_job_event(
                 job_id,
                 "error",
-                "Job was interrupted by a server restart and marked failed. Re-run it if the change did not complete.",
+                "Job interrupted: the server stopped reporting. Check the devices before running it again.",
             )
         except Exception as exc:
             LOGGER.debug("job reaper: could not add event to job %s: %s", job_id, exc)
@@ -1103,6 +1147,16 @@ async def reap_and_resume_jobs() -> None:
             len(orphaned),
             orphaned,
         )
+    return bool(orphaned)
+
+
+async def reap_and_resume_jobs() -> None:
+    """Reconcile remote jobs, fail interrupted local jobs and drain the queue
+    at boot. Another server may still be running an open schedule's job."""
+    global _shutting_down
+    _shutting_down = False
+    await remote_jobs.takeover()
+    await reap_interrupted_jobs(scheduled_only=False)
     await _process_job_queue()
 
 
@@ -1111,9 +1165,8 @@ async def drain_running_jobs(grace_seconds: float | None = None) -> None:
 
     Gives a firmware push / config deploy a brief grace window to complete
     rather than being severed mid-device-write when the event loop tears
-    down. Jobs still running after the window are left as-is; the next-boot
-    reaper (reap_and_resume_jobs) reconciles them. We do NOT cancel them -
-    cancelling mid-write is worse than a clean process exit + restart reap.
+    down. Leave unfinished local jobs as-is rather than cancel mid-write.
+    A scheduled job keeps its hold until its runner finishes or stops reporting.
     """
     global _shutting_down
     _shutting_down = True  # stop the done-callback from launching new jobs
@@ -1130,6 +1183,9 @@ async def drain_running_jobs(grace_seconds: float | None = None) -> None:
     )
     _, pending = await asyncio.wait(tasks, timeout=grace_seconds)
     if pending:
+        for jid, task in list(_running_job_tasks.items()):
+            if task in pending:
+                await remote_jobs.fence(jid)
         LOGGER.warning(
             "shutdown: %d job(s) still running after the grace window; "
             "they will be reconciled by the reaper on next boot",
@@ -1148,14 +1204,22 @@ async def kick_job_queue() -> None:
     await _process_job_queue()
 
 
+async def announce_schedule_cancellation(job_id: int, message: str) -> None:
+    """Tell viewers after the schedule transaction has cancelled a waiting job."""
+    try:
+        await _emit_job_event(job_id, "warning", message)
+    except Exception:
+        LOGGER.exception("Could not log the schedule cancellation for job %s", job_id)
+    await _complete_job_stream(job_id, "cancelled")
+
+
 async def cancel_late_scheduled_jobs(*, job_id: int | None = None) -> list[int]:
     """Cancel the jobs schedules made that did not start before their
     deadline and still await approval or are queued (``job_id``: only that
     one), and tell their viewers why. Returns the cancelled job ids."""
     cancelled = await db.expire_job_schedule_runs(await db.database_utc_now(), job_id=job_id)
     for late_id in cancelled:
-        await _emit_job_event(late_id, "warning", job_schedule_guard.START_DEADLINE_LINE)
-        await _complete_job_stream(late_id, "cancelled")
+        await announce_schedule_cancellation(late_id, job_schedule_guard.START_DEADLINE_LINE)
     return cancelled
 
 
@@ -1217,6 +1281,10 @@ async def _process_job_queue_inner() -> bool:
     for queued in await db.get_queued_jobs():
         waits, ended = await _dependencies_of(queued)
         if ended:
+            if queued.get("remote_plan"):
+                await remote_jobs.fence(queued["id"])
+                await _complete_job_stream(queued["id"], "failed")
+                return True
             listed = ", ".join(f"#{dep} ({status})" for dep, status in sorted(ended.items()))
             await _fail_queued_job(queued["id"], f"Not started, because a job it depends on did not succeed: {listed}")
             return True
@@ -1231,7 +1299,8 @@ async def _prepare_and_start(next_job: dict) -> bool:
     what this returns."""
     job_id = next_job["id"]
     try:
-        await _open_job_backlog(job_id)
+        if not next_job.get("remote_plan"):
+            await _open_job_backlog(job_id)
         return await _start_queued_job(next_job)
     except Exception as exc:
         LOGGER.exception("Queue: job %d could not be started", job_id)
@@ -1263,12 +1332,12 @@ async def _release_unstarted_job_stream(job_id: int) -> None:
         await _end_job_stream(job_id)
 
 
-async def _mark_job_started(job_id: int) -> bool:
-    """Move a prepared job from queued to running and tell its viewers.
+async def _announce_job_start(job_id: int, started: bool) -> bool:
+    """Tell viewers about a successful queued-to-running transition.
 
     False when the job was no longer queued (a cancel, or a concurrent kick):
     someone else owns it now, so no second runner is launched."""
-    if not await db.start_job(job_id):
+    if not started:
         LOGGER.warning("Queue: job %d was no longer queued at start; skipping launch", job_id)
         await _release_unstarted_job_stream(job_id)
         return False
@@ -1280,6 +1349,8 @@ async def _start_queued_job(next_job: dict) -> bool:
     """Prepare and launch a picked job; True when it left 'queued' (started
     or failed), False when it was no longer queued at start."""
     job_id = next_job["id"]
+    if next_job.get("remote_plan") is not None:
+        return await remote_jobs.start(next_job)
     LOGGER.info(
         "Queue: processing job %d (playbook_id=%s, group_id=%s, host_ids=%s, ad_hoc_ips=%s)",
         job_id,
@@ -1297,6 +1368,9 @@ async def _start_queued_job(next_job: dict) -> bool:
     if not await _launcher_may_run(playbook, next_job.get("launched_by")):
         await _fail_queued_job(job_id, f"{_ANSIBLE_ADMIN_ONLY}; the job's launcher is not an admin")
         return True
+    if next_job.get("ansible_environment_id") is not None and playbook.get("type") != "ansible":
+        await _fail_queued_job(job_id, "The task is no longer an Ansible task. Review it before launching again.")
+        return True
 
     hosts = await _resolve_job_hosts(next_job)
 
@@ -1306,6 +1380,10 @@ async def _start_queued_job(next_job: dict) -> bool:
     if refusal:
         await _fail_queued_job(job_id, refusal)
         return True
+    if next_job.get("remote_nonce") or next_job.get("workflow_run_id"):
+        if not await _reviewed_targets_allowed(next_job, hosts):
+            await _fail_queued_job(job_id, "A reviewed device is missing or the launcher no longer has write access.")
+            return True
 
     # Reconstruct ad-hoc host dicts from stored IPs
     if next_job.get("ad_hoc_ips"):
@@ -1491,41 +1569,49 @@ async def _start_queued_job(next_job: dict) -> bool:
             return True
         group = await db.get_group(next_job["inventory_group_id"])
         group_name = group["name"] if group else "plexus_targets"
-        if not await _mark_job_started(job_id):
-            return False
-        task = asyncio.create_task(
-            _run_ansible_job(
-                job_id,
-                playbook["content"],
-                hosts,
-                credentials,
-                group_name,
-                dry_run,
-                extra_vars=job_parameters,
-                secret_redact_values=_secret_redact_values,
-            )
-        )
-    else:
-        # ── Python playbook path ──
-        pb_class = get_playbook_class(playbook["filename"])
-        if not pb_class:
-            await _fail_queued_job(job_id, f"No runner for '{playbook['filename']}'")
+        try:
+            environment = await db.start_ansible_job(job_id)
+        except LookupError:
+            await _fail_queued_job(job_id, "The selected Ansible environment is no longer available.")
             return True
-        if not await _mark_job_started(job_id):
+        if not await _announce_job_start(job_id, environment is not None):
             return False
-        task = asyncio.create_task(
-            _run_job(
-                job_id,
-                pb_class,
-                hosts,
-                credentials,
-                template_commands,
-                dry_run,
-                _secret_redact_values,
-                job_parameters,
-                template_by_device_type,
-            )
+        return await _start_local_runner(
+            job_id,
+            _run_ansible_job,
+            playbook["content"],
+            hosts,
+            credentials,
+            group_name,
+            dry_run,
+            extra_vars=job_parameters,
+            environment=environment,
+            secret_redact_values=_secret_redact_values,
         )
+
+    # ── Python playbook path ──
+    pb_class = get_playbook_class(playbook["filename"])
+    if not pb_class:
+        await _fail_queued_job(job_id, f"No runner for '{playbook['filename']}'")
+        return True
+    if not await _announce_job_start(job_id, await db.start_job(job_id)):
+        return False
+    return await _start_local_runner(
+        job_id,
+        _run_job,
+        pb_class,
+        hosts,
+        credentials,
+        template_commands,
+        dry_run,
+        _secret_redact_values,
+        job_parameters,
+        template_by_device_type,
+    )
+
+
+async def track_job(job_id: int, task: asyncio.Task) -> bool:
+    """One queue slot per running parent, released when its runner exits."""
     async with _running_tasks_lock:
         _running_job_tasks[job_id] = task
 
@@ -1544,6 +1630,57 @@ async def _start_queued_job(next_job: dict) -> bool:
 # ── Job runners ──────────────────────────────────────────────────────────────
 
 
+_JOB_HEARTBEAT_SECONDS = 15
+
+
+async def _job_heartbeat_loop(job_id: int) -> None:
+    while True:
+        await asyncio.sleep(_JOB_HEARTBEAT_SECONDS)
+        try:
+            if not await db.renew_job_runner(job_id):
+                return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.warning("Could not renew job %s heartbeat: %s", job_id, type(exc).__name__)
+
+
+async def _start_local_runner(job_id: int, runner: Callable[..., Awaitable[None]], *args, **kwargs) -> bool:
+    """Check the claim inside the task, after change recording and announcement.
+
+    Start renewal with the runner itself: the boot queue can already be
+    changing devices long before the app starts its background loops.
+    """
+    ready = asyncio.Event()
+
+    async def _run():
+        scheduled = await db.renew_job_runner(job_id)
+        if scheduled is None:
+            await _release_unstarted_job_stream(job_id)
+            return
+        ready.set()
+        if not scheduled:
+            await runner(job_id, *args, **kwargs)
+            return
+
+        heartbeat = asyncio.create_task(_job_heartbeat_loop(job_id), name=f"job {job_id} heartbeat")
+        try:
+            await runner(job_id, *args, **kwargs)
+        finally:
+            heartbeat.cancel()
+            await asyncio.gather(heartbeat, return_exceptions=True)
+
+    task = asyncio.create_task(_run())
+    await track_job(job_id, task)
+    # The queue waits for the claim check, not for device work. Also wake
+    # it on cancellation or a failed check, including before the first await.
+    task.add_done_callback(lambda _: ready.set())
+    await ready.wait()
+    if task.done() and not task.cancelled():
+        task.result()
+    return True
+
+
 async def _run_ansible_job(
     job_id: int,
     playbook_content: str,
@@ -1553,6 +1690,7 @@ async def _run_ansible_job(
     dry_run: bool,
     extra_vars: dict | None = None,
     secret_redact_values: set[str] | None = None,
+    environment: dict | None = None,
 ):
     """Background task: execute Ansible playbook, store events, broadcast via WebSocket."""
     event_writer = _JobEventWriter(job_id)
@@ -1574,12 +1712,13 @@ async def _run_ansible_job(
             dry_run=dry_run,
             extra_vars=extra_vars or None,
             event_callback=on_event,
+            job_id=job_id,
+            selected_environment=environment,
         )
         await output.flush(event_writer)
         await event_writer.close()
-        await _finish_with_outputs(job_id, result, hosts, secret_redact_values)
-        final_status = result.status
-        job_succeeded = result.status == "success"
+        final_status = await _finish_with_outputs(job_id, result, hosts, secret_redact_values)
+        job_succeeded = final_status == "success"
     except asyncio.CancelledError:
         final_status = "cancelled"
         try:
@@ -1659,10 +1798,9 @@ async def _run_job(
         await event_writer.close()
         # The device results (counts, status) are the runner's: it reads
         # them from the same events this job stored.
-        await _finish_with_outputs(job_id, result, hosts, secret_redact_values)
-        final_status = result.status
+        final_status = await _finish_with_outputs(job_id, result, hosts, secret_redact_values, python_playbook=True)
         # A partial job changed the devices that finished.
-        devices_changed = result.status in (STATUS_SUCCESS, STATUS_PARTIAL)
+        devices_changed = final_status in (STATUS_SUCCESS, STATUS_PARTIAL)
     except asyncio.CancelledError:
         final_status = "cancelled"
         try:
@@ -1749,7 +1887,15 @@ async def list_job_approvals(request: Request, limit: int = Query(200, ge=1, le=
     user = await _require_approver(request)
     scope = await request_scope(request)
     scope_filter = {} if scope.unrestricted else {"group_ids": scope.write_groups, "launched_by": user}
-    return await db.get_jobs_pending_approval(exclude_launched_by=user or API_TOKEN_USER, limit=limit, **scope_filter)
+    pending = await db.get_jobs_pending_approval(exclude_launched_by=user or API_TOKEN_USER, limit=limit, **scope_filter)
+    return [_review_job(job) for job in pending]
+
+
+def _review_job(job: dict) -> dict:
+    job.pop("remote_nonce", None)
+    if job.get("remote_plan"):
+        job["remote_plan"] = json.dumps(remote_jobs.review_plan(json.loads(job["remote_plan"])))
+    return job
 
 
 async def _decide_job(job_id: int, body: ApprovalDecision, request: Request, *, approve: bool) -> dict:
@@ -1762,6 +1908,8 @@ async def _decide_job(job_id: int, body: ApprovalDecision, request: Request, *, 
         verb = "approve" if approve else "deny"
         raise HTTPException(400, f"Cannot {verb} job with status '{job['status']}'")
     require_different_approver(user, job.get("launched_by"), requester_label="requester")
+    if approve and job.get("remote_plan"):
+        await remote_jobs.revalidate(job)
     if approve and await cancel_late_scheduled_jobs(job_id=job_id):
         # An approval never revives a start that is over.
         raise HTTPException(409, f"{job_schedule_guard.START_DEADLINE_LINE} The job was cancelled.")
@@ -1807,7 +1955,9 @@ async def deny_job(job_id: int, body: ApprovalDecision, request: Request):
 async def get_job(job_id: int, request: Request):
     job = await _require_job(request, job_id)
     await require_owner_or_admin(request, job.get("launched_by"))
-    return job
+    if job.get("remote_plan"):
+        job["attempts"] = await db.remote_job_results(job_id)
+    return _review_job(job)
 
 
 @router.get("/api/jobs/{job_id}/events")
@@ -1828,6 +1978,7 @@ class LaunchPlan:
     (``plan_launch``): what ``create_job`` stores."""
 
     playbook: dict
+    ansible_environment_id: int | None
     dry_run: bool
     host_count: int
     inventory_group_id: int | None
@@ -1876,6 +2027,11 @@ async def plan_launch(
 
     await _require_playbook_launch(request, playbook)
 
+    selected = body.ansible_environment_id
+    if selected is None:
+        selected = playbook.get("ansible_environment_id")
+    env_id = await checked_environment_id(playbook.get("type", "python"), selected)
+
     # ``commit`` wins over the legacy ``dry_run`` flag; a dry run is the default.
     dry_run = (not body.commit) if body.commit is not None else body.dry_run
     if dry_run and not playbook_supports_dry_run(playbook):
@@ -1893,13 +2049,15 @@ async def plan_launch(
     ad_hoc_hosts = []
     inventory_group_id = None
 
-    if body.host_ids and len(body.host_ids) > 0:
+    if body.host_ids:
         await require_host_ids(request, body.host_ids, write=True)
         hosts = await db.get_hosts_by_ids(body.host_ids)
-        if not hosts:
-            raise HTTPException(400, "No valid hosts selected")
-        if hosts:
-            inventory_group_id = hosts[0].get("group_id")
+        # Unrestricted callers pass the scope check even for deleted hosts.
+        # Check the exact rows used by the plan before adding ad-hoc targets.
+        if {h["id"] for h in hosts} != set(body.host_ids):
+            message = "One or more selected hosts no longer exist. Choose the hosts again."
+            raise HTTPException(422, detail={"message": message, "fields": {"targets": message}})
+        inventory_group_id = hosts[0].get("group_id")
     elif body.inventory_group_id:
         await require_group(request, body.inventory_group_id, write=True, not_found="Inventory group not found")
         hosts = await db.get_hosts_for_group(body.inventory_group_id)
@@ -2020,6 +2178,7 @@ async def plan_launch(
     stored_ad_hoc = [ip.strip() for ip in body.ad_hoc_ips if ip.strip()] if body.ad_hoc_ips else None
     return LaunchPlan(
         playbook=playbook,
+        ansible_environment_id=env_id,
         dry_run=dry_run,
         host_count=len(hosts),
         inventory_group_id=inventory_group_id,
@@ -2041,6 +2200,8 @@ async def launch_from_request(
     the job and kick the queue: ``{"job_id", "status"}``. ``saved_job``: the
     saved job (``id``, ``name``) the request was built from, kept on the job
     and in the audit line."""
+    if body.run_from in ("assigned", "auto"):
+        raise HTTPException(409, "Review the device destinations with the job preview before launching.")
     plan = await plan_launch(body, request)
     session = _get_session(request)
     playbook, dry_run, priority = plan.playbook, plan.dry_run, plan.priority
@@ -2058,6 +2219,7 @@ async def launch_from_request(
         host_ids=plan.host_ids,
         ad_hoc_ips=plan.ad_hoc_ips,
         parameters=plan.parameters,
+        ansible_environment_id=plan.ansible_environment_id,
         dynamic_group_id=plan.dynamic_group_id,
         approval_required=needs_approval,
         saved_job_id=saved_job["id"] if saved_job else None,
@@ -2085,6 +2247,25 @@ async def launch_from_request(
     return {"job_id": job_id, "status": launch_status(needs_approval)}
 
 
+@router.post("/api/jobs/remote/preview")
+@scoped("hosts")
+async def preview_remote_job(body: JobLaunch, request: Request):
+    return await remote_jobs.launch(body, request)
+
+
+class ConfirmRemoteJob(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    launch: JobLaunch
+    confirmation: str = Field(min_length=1, max_length=1024)
+    inspected: bool = Field(default=False, strict=True)
+
+
+@router.post("/api/jobs/remote/launch", status_code=201)
+@scoped("hosts")
+async def launch_remote_job(body: ConfirmRemoteJob, request: Request):
+    return await remote_jobs.launch(body.launch, request, body.confirmation, body.inspected)
+
+
 @router.post("/api/jobs/launch", status_code=201)
 @scoped("hosts")
 async def launch_job(body: JobLaunch, request: Request):
@@ -2105,6 +2286,16 @@ async def _cancel_job(job_id: int, user: str) -> bool:
     itself, so the cancel waits for it (``_CANCEL_WIND_DOWN_SECONDS``; a
     runner that takes longer still stores the line). A job without a runner
     (awaiting approval, queued, being prepared) gets the line here."""
+    job = await db.get_job(job_id)
+    if job and job.get("remote_plan"):
+        # A workflow cancellation must leave the watcher alive until every
+        # issued device acknowledges the stop or its lease expires.
+        if job["cancelled_at"] or job["status"] not in _CANCELLABLE_JOB_STATUSES:
+            return False
+        status = await remote_jobs.cancel(job_id, user)
+        if status == "cancelled" and job["status"] != "running":
+            await _complete_job_stream(job_id, status)
+        return status in ("cancelled", "cancelling")
     async with _running_tasks_lock:
         task = _running_job_tasks.pop(job_id, None)
     if task and not task.done():
@@ -2128,6 +2319,17 @@ async def _cancel_job(job_id: int, user: str) -> bool:
 async def cancel_job_endpoint(job_id: int, request: Request):
     """Cancel a job that is awaiting approval, queued or running."""
     job = await _require_job(request, job_id, write=True)
+    if job.get("remote_plan"):
+        await require_owner_or_admin(request, job.get("launched_by"))
+        user = _caller_name(request) or API_TOKEN_USER
+        status = await remote_jobs.cancel(job_id, user)
+        if not status:
+            raise HTTPException(409, "The job dispatcher is unavailable.")
+        if job["status"] in ("queued", db.JOB_PENDING_APPROVAL) and status == "cancelled":
+            await _complete_job_stream(job_id, status)
+            supervise_task(asyncio.ensure_future(_process_job_queue()), "job queue")
+        await _audit("jobs", "job.cancel", user=user, detail=f"job {job_id}: {status}", correlation_id=_corr_id(request))
+        return {"ok": True, "status": status}
     if job["status"] not in _CANCELLABLE_JOB_STATUSES:
         raise HTTPException(400, f"Cannot cancel job with status '{job['status']}'")
 
@@ -2152,6 +2354,8 @@ async def retry_job_endpoint(job_id: int, request: Request):
     with the same parameters and targets (awaiting approval again when its
     playbook needs it)."""
     job = await _require_job(request, job_id, write=True)
+    if job.get("remote_plan"):
+        raise HTTPException(409, "Check device outcomes and confirm a new assigned-poller plan.")
     if job["status"] not in ("failed", STATUS_PARTIAL, "cancelled", db.JOB_DENIED):
         raise HTTPException(
             400, f"Can only retry failed, partial, cancelled or denied jobs, current status: '{job['status']}'"
@@ -2191,6 +2395,8 @@ async def rerun_job_endpoint(job_id: int, request: Request):
     original parameters but forces ``dry_run=False``.
     """
     job = await _require_job(request, job_id, write=True)
+    if job.get("remote_plan"):
+        raise HTTPException(409, "Check device outcomes and confirm a new assigned-poller plan.")
     if job["status"] in _CANCELLABLE_JOB_STATUSES:
         raise HTTPException(400, f"Job is still {job['status']} - wait for it to finish first")
 
@@ -2249,6 +2455,77 @@ async def update_job_priority_endpoint(job_id: int, body: dict, request: Request
 # ── WebSocket for live job streaming ─────────────────────────────────────────
 
 
+async def _socket_access(ws: WebSocket, job_id: int) -> tuple[dict, bool] | None:
+    """Authorize before accepting and again for each page of a remote stream."""
+    session = await verify_ws_session(ws.cookies.get("session"), ws)
+    if not session:
+        return None
+    user = await db.get_user_by_id(session["user_id"])
+    if not user:
+        return None
+    features = await _get_user_features(user)
+    admin = user.get("role") == "admin"
+    if not admin and "jobs" not in features:
+        return None
+    job = await db.get_job(job_id)
+    if not job or (not admin and job.get("launched_by") != session.get("user")):
+        return None
+    scope = await ws_scope(session)
+    if not await job_visible(scope, job, session.get("user")):
+        return None
+    return job, await _reads_raw_output(admin or RAW_CONFIG_FEATURE in features, scope, job, session.get("user"))
+
+
+async def _remote_stream(ws: WebSocket, job_id: int, job: dict, raw: bool) -> None:
+    """Tail committed events independently of the lease sweeper and other viewers.
+
+    All remote writers hold the parent row lock, so event ids are in commit
+    order for this job. Read status *before* events to drain a terminal job.
+    """
+    cursor = None
+    status = None
+    masker = StreamRedactor()
+    try:
+        while True:
+            limit = _WS_HISTORY_REPLAY_LIMIT if cursor is None else 128
+            rows = await db.get_job_events(job_id, limit, after_id=cursor)
+            replay = cursor is None
+            cursor = cursor or 0
+            async with asyncio.timeout(10):
+                for event in rows:
+                    cursor = event["id"]
+                    host, message = event["host"], event["message"]
+                    if raw:
+                        masker.advance(host, message)
+                    else:
+                        message = masker.mask(host, message)
+                    await ws.send_json({"level": event["level"], "message": message, "host": host,
+                                        "timestamp": event["timestamp"]})
+                caught_up = replay or len(rows) < limit
+                if job["status"] not in _LIVE_JOB_STATUSES:
+                    if caught_up:
+                        await ws.send_json({"type": "job_complete", "job_id": job_id, "status": job["status"]})
+                        await ws.close()
+                        return
+                elif job["status"] != status:
+                    status = job["status"]
+                    await ws.send_json({"type": "job_status", "job_id": job_id, "status": status})
+            if caught_up:
+                try:
+                    await asyncio.wait_for(ws.receive_text(), 1)
+                except TimeoutError:
+                    pass
+            access = await _socket_access(ws, job_id)
+            if access is None:
+                await ws.close(code=1008)
+                return
+            job, raw = access
+    except WebSocketDisconnect:
+        return
+    except TimeoutError:
+        await ws.close(code=1013)
+
+
 @ws_router.websocket("/ws/jobs/{job_id}")
 @scoped("job")
 @limit_websocket(LIVE_STREAMS)
@@ -2263,40 +2540,11 @@ async def websocket_job(websocket: WebSocket, job_id: int):
        ``job_status`` when it starts running
     4. Server sends {"type": "job_complete"} when done
     """
-    token = websocket.cookies.get("session")
-    session = await verify_ws_session(token, websocket)
-    if not session:
+    access = await _socket_access(websocket, job_id)
+    if access is None:
         await websocket.close(code=1008)
         return
-
-    user = await db.get_user_by_id(session["user_id"])
-    if not user:
-        await websocket.close(code=1008)
-        return
-
-    features = await _get_user_features(user)
-    if user.get("role") != "admin" and "jobs" not in features:
-        await websocket.close(code=1008)
-        return
-
-    # Object-level authorization: only the job's owner (or an admin) may
-    # stream its output, which routinely contains device configs/output.
-    job = await db.get_job(job_id)
-    if not job:
-        await websocket.close(code=1008)
-        return
-    # Object-level permissions: a job with a target the caller may not read
-    # answers like an unknown job.
-    scope = await ws_scope(session)
-    if not await job_visible(scope, job, session.get("user")):
-        await websocket.close(code=1008)
-        return
-    if user.get("role") != "admin" and job.get("launched_by") != session.get("user"):
-        await websocket.close(code=1008)
-        return
-    raw = await _reads_raw_output(
-        user.get("role") == "admin" or RAW_CONFIG_FEATURE in features, scope, job, session.get("user")
-    )
+    job, raw = access
     websocket.state.raw_job_output = raw
 
     def history(rows: list[dict]) -> list[dict]:
@@ -2315,7 +2563,11 @@ async def websocket_job(websocket: WebSocket, job_id: int):
                 )
             )
 
+    # rules: allow ws-accept-before-auth -- _socket_access above calls verify_ws_session first
     await websocket.accept()
+    if job.get("remote_plan"):
+        await _remote_stream(websocket, job_id, job, raw)
+        return
 
     # Replay is capped to the most recent lines - a verbose multi-host job
     # can log tens of thousands, and replaying them one frame at a time

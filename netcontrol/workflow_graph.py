@@ -31,6 +31,7 @@ from netcontrol.device_model import MAX_ID
 from netcontrol.job_inputs import FIELD_NAME_RE
 
 __all__ = [
+    "ConditionsTooComplex",
     "DEVICE_LISTS",
     "FORMAT",
     "JOB_STEP_OUTPUTS",
@@ -141,6 +142,11 @@ def _step(raw: object, index: int, seen: set[str], errors: list[dict]) -> dict |
             errors.append(_error(key, "saved_job_missing", f"Step '{key}': choose a saved job."))
             saved_job_id = None
         step["saved_job_id"] = saved_job_id
+        if "run_from" in raw:
+            if raw["run_from"] not in ("central", "auto", "assigned"):
+                errors.append(_error(key, "run_from", f"Step '{key}': select a valid job destination."))
+            else:
+                step["run_from"] = raw["run_from"]
         inputs = raw.get("inputs") or {}
         bindings: dict = {}
         if not isinstance(inputs, dict):
@@ -260,6 +266,11 @@ def ancestors(graph: dict) -> dict[str, set[str]]:
 # A conjunction of (source, success/failure) results and (join, any)
 # references to alternatives. An empty set needs no contested result.
 _Requirements = frozenset[tuple[str, str]]
+_MAX_CONDITION_STATES = 4096
+
+
+class ConditionsTooComplex(Exception):
+    """The link search ran out of work before it could give an exact answer."""
 
 
 def _can_run_together(graph: dict, before: dict[str, set[str]]) -> Callable[[frozenset[str]], bool]:
@@ -279,8 +290,9 @@ def _can_run_together(graph: dict, before: dict[str, set[str]]) -> Callable[[fro
         # One assignment fires every link in this graph.
         return lambda keys: True
     needs_all = {s["key"] for s in graph["steps"] if s["needs"] == "all"}
-    # A descendant always has more ancestors, regardless of input order.
-    rank = {key: len(parents) for key, parents in before.items()}
+    # A descendant always has more ancestors. Break ties in step order so
+    # the same graph hits the same limit regardless of the server's hash seed.
+    rank = {key: (len(parents), -i) for i, (key, parents) in enumerate(before.items())}
     required: dict[str, _Requirements] = {}
     alternatives: dict[str, list[_Requirements]] = {}
     for key in sorted(before, key=rank.__getitem__):
@@ -304,8 +316,19 @@ def _can_run_together(graph: dict, before: dict[str, set[str]]) -> Callable[[fro
             alternatives[key] = [option - common for option in options]
             required[key] = common | {(key, "any")}
 
-    @lru_cache(maxsize=4096)
+    # Share one budget across all steps (or pairs) in this check. Count
+    # even cache hits: limiting the size of the cache alone can't bound work.
+    remaining = _MAX_CONDITION_STATES
+
     def possible(demands: _Requirements) -> bool:
+        nonlocal remaining
+        if not remaining:
+            raise ConditionsTooComplex
+        remaining -= 1
+        return search(demands)
+
+    @lru_cache(maxsize=_MAX_CONDITION_STATES)
+    def search(demands: _Requirements) -> bool:
         if any((key, "failure") in demands for key, on in demands if on == "success"):
             return False
         pending = {key for key, on in demands if on == "any"}
@@ -323,7 +346,8 @@ def _can_run_together(graph: dict, before: dict[str, set[str]]) -> Callable[[fro
 
 def unordered_pairs(graph: dict, keys: list[str]) -> list[tuple[str, str]]:
     """Unordered pairs that can actually run together, excluding mutually
-    exclusive branches."""
+    exclusive branches. Raises ConditionsTooComplex if the search runs out
+    of budget."""
     before = ancestors(graph)
     possible = _can_run_together(graph, before)
     return [
@@ -552,7 +576,14 @@ def check_graph(
         if any(step["needs"] == "all" for step in steps):
             possible = _can_run_together(graph, before)
             for key in order:
-                if not possible(frozenset((key,))):
+                try:
+                    reachable = possible(frozenset((key,)))
+                except ConditionsTooComplex:
+                    errors.append(
+                        _error(key, "too_complex", f"Step '{key}': its link conditions are too complex to check.")
+                    )
+                    break
+                if not reachable:
                     errors.append(
                         _error(key, "unreachable", f"Step '{key}' can never run: its link conditions conflict.")
                     )

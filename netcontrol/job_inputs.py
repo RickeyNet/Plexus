@@ -573,7 +573,7 @@ async def unknown_access_groups(group_ids: list[int] | set[int]) -> list[int]:
         return []
     import routes.database as db
 
-    known = {int(g["id"]) for g in await db.get_all_access_groups()}
+    known = {int(g["id"]) for g in await db.get_access_group_names()}
     return sorted(set(group_ids) - known)
 
 

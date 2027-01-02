@@ -56,6 +56,14 @@ def test_once_runs_one_time_at_its_local_minute():
     assert _runs(rule, NEW_YORK, "2027-04-05T13:15:00", 5) == []
 
 
+@pytest.mark.parametrize("zone", ["Pacific/Kiritimati", "Etc/GMT-14"])
+def test_first_calendar_day_is_refused_as_past(zone):
+    # Kiritimati's offset has changed; fixed UTC+14 puts midnight before year 1 in UTC.
+    compiled = compile_rule({"kind": "once", "date": "0001-01-01", "time": "00:00"})
+    refusal = once_refusal(compiled, zoneinfo.ZoneInfo(zone), _at("2027-01-01T00:00:00"))
+    assert refusal == {"date": "Choose a date and time in the future."}
+
+
 def test_hourly_runs_at_its_minute_strictly_after_the_start():
     rule = {"kind": "hourly", "minute": 15}
     assert _utc(rule, "UTC", "2027-01-01T00:14:59", 2) == ["2027-01-01T00:15:00Z", "2027-01-01T01:15:00Z"]

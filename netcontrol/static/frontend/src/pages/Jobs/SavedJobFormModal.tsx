@@ -4,7 +4,7 @@ import { useAuthStatus } from '@/api/auth';
 import { CustomDataError } from '@/api/customData';
 import { useDynamicGroups } from '@/api/dynamicGroups';
 import { useInventoryGroupsFull } from '@/api/inventory';
-import { usePlaybooks, useSecretVariables, useTemplates, type JobInputField } from '@/api/jobs';
+import { usePlaybooks, useSecretVariables, useTemplates, type JobInputField, type RunFrom } from '@/api/jobs';
 import {
   useCreateSavedJob,
   useSavedJob,
@@ -12,9 +12,7 @@ import {
   type SavedJobDetail,
   type SavedJobFields,
   type SavedJobPrompt,
-  type SavedJobVisibility,
 } from '@/api/savedJobs';
-import { useAccessGroups } from '@/api/settings';
 import { Callout } from '@/components/Callout';
 import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
@@ -23,9 +21,11 @@ import { ModalActions } from '@/components/ModalActions';
 import { ModalForm } from '@/components/ModalForm';
 import { QueryError } from '@/components/QueryError';
 
+import { AnsibleEnvironmentField } from './AnsibleEnvironmentField';
 import { JobInputsForm } from './JobInputsForm';
 import { seedInputValues, validateInputs, validateInputValue, buildInputsPayload, type InputValue, type InputValues } from './jobInputs';
 import { RunCredentialField } from './RunCredentialField';
+import { RunFromField } from './RunFromField';
 import { SavedJobPromptField, SavedJobSharingField, SavedJobTargetsField } from './SavedJobFields';
 import {
   copyName,
@@ -38,6 +38,7 @@ import {
   targetsError,
   targetsPayload,
   targetsStateOf,
+  useSavedJobSharing,
   type TargetsState,
 } from './savedJobs';
 
@@ -81,7 +82,7 @@ export function SavedJobFormModal({ mode, savedJobId, onClose }: Props) {
 
 function SavedJobForm({
   mode,
-  source,
+  source: initialSource,
   onClose,
   onReload,
 }: {
@@ -91,14 +92,14 @@ function SavedJobForm({
   onReload: () => void;
 }) {
   const formId = useId();
+  // A background refresh must not pair this draft's sharing with a newer version.
+  const [source] = useState(initialSource);
   const auth = useAuthStatus();
   const isAdmin = auth.data?.role === 'admin';
   const playbooksQuery = usePlaybooks();
   const groupsQuery = useInventoryGroupsFull(true);
   const dynamicGroupsQ = useDynamicGroups(true);
   const tplQuery = useTemplates();
-  // The access group list is admin only.
-  const accessGroupsQ = useAccessGroups(isAdmin);
   const createMut = useCreateSavedJob();
   const updateMut = useUpdateSavedJob();
   const saving = createMut.isPending || updateMut.isPending;
@@ -106,6 +107,8 @@ function SavedJobForm({
   const [name, setName] = useState(source ? (mode === 'copy' ? copyName(source.name) : source.name) : '');
   const [description, setDescription] = useState(source?.description ?? '');
   const [playbookId, setPlaybookId] = useState(source?.playbook_id != null ? String(source.playbook_id) : '');
+  const [environmentId, setEnvironmentId] = useState(source?.ansible_environment_id ?? null);
+  const [runFrom, setRunFrom] = useState<RunFrom>(source?.run_from ?? 'auto');
   const [targets, setTargets] = useState<TargetsState>(() => targetsStateOf(source));
   const [templateId, setTemplateId] = useState(source?.template_id != null ? String(source.template_id) : '');
   const [priority, setPriority] = useState(String(source?.priority ?? 2));
@@ -114,14 +117,10 @@ function SavedJobForm({
     source ? inputValuesOf(source.input_schema, source.parameters) : {},
   );
   const [prompt, setPrompt] = useState<SavedJobPrompt>(() => (source ? promptOf(source) : NO_PROMPT));
-  // A copy is the copier's own and starts private.
-  const [visibility, setVisibility] = useState<SavedJobVisibility>(mode === 'edit' && source ? source.visibility : 'private');
-  const [accessGroupIds, setAccessGroupIds] = useState<Set<number>>(
-    () => new Set(mode === 'edit' ? source?.access_group_ids ?? [] : []),
-  );
   const [credentialId, setCredentialId] = useState('');
   const [inputErrors, setInputErrors] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const sharing = useSavedJobSharing(mode === 'edit' ? source : null, () => clearError('access_group_ids'));
   const [saveError, setSaveError] = useState<string | null>(null);
   // Someone else saved it since this form was opened.
   const [stale, setStale] = useState(false);
@@ -133,6 +132,8 @@ function SavedJobForm({
     selectedPb?.parameters_schema ??
     (source && String(source.playbook_id) === playbookId ? source.input_schema : []);
   const isAnsible = selectedPb?.type === 'ansible';
+  const supportsSites = isAnsible || selectedPb?.filename === 'template_configurator.py'
+    || (source?.supports_sites && String(source.playbook_id) === playbookId);
   const supportsDryRun = selectedPb?.supports_dry_run !== false;
   const wantsSecrets = isAdmin && inputSchema.some((f) => f.type === 'secret');
   const secretsQuery = useSecretVariables(wantsSecrets);
@@ -149,6 +150,8 @@ function SavedJobForm({
 
   function changePlaybook(next: string) {
     setPlaybookId(next);
+    setEnvironmentId(null);
+    setRunFrom('auto');
     clearError('playbook_id');
     // Another task has other inputs: start from its defaults, and ask for none of them.
     const pb = playbooksQuery.data?.find((p) => String(p.id) === next);
@@ -187,7 +190,7 @@ function SavedJobForm({
     if (!playbookId) found.playbook_id = 'Select a task';
     const tgtErr = targetsError(targets);
     if (tgtErr) found.targets = tgtErr;
-    if (visibility === 'groups' && isAdmin && accessGroupIds.size === 0) found.access_group_ids = 'Tick at least one access group';
+    if (sharing.error) found.access_group_ids = sharing.error;
     const inErrs = validateInputs(inputSchema, inputValues);
     setErrors(found);
     setInputErrors(inErrs);
@@ -198,6 +201,8 @@ function SavedJobForm({
       name: name.trim(),
       description: description.trim(),
       playbook_id: Number(playbookId),
+      ansible_environment_id: isAdmin && isAnsible ? environmentId : undefined,
+      run_from: supportsSites ? runFrom : undefined,
       ...targetsPayload(targets),
       template_id: !isAnsible && templateId ? Number(templateId) : null,
       inputs: buildInputsPayload(inputSchema, inputValues),
@@ -208,8 +213,7 @@ function SavedJobForm({
         template: prompt.template && !isAnsible,
         inputs: prompt.inputs.filter((n) => known.has(n)),
       },
-      visibility,
-      access_group_ids: visibility === 'groups' ? Array.from(accessGroupIds) : [],
+      ...sharing.payload,
     };
     const handlers = {
       onSuccess: () => onClose(),
@@ -323,6 +327,17 @@ function SavedJobForm({
           <FieldError>{errors.playbook_id}</FieldError>
         </div>
 
+        {supportsSites && <>
+          <RunFromField value={runFrom} onChange={setRunFrom} />
+          {runFrom !== 'central' && <small className="text-muted">For schedules or chat, choose Central.</small>}
+        </>}
+        {isAdmin && isAnsible && (
+          <AnsibleEnvironmentField
+            value={environmentId}
+            taskDefault={selectedPb.ansible_environment_id ?? 0}
+            onChange={setEnvironmentId}
+          />
+        )}
         <SavedJobTargetsField
           id={`${formId}-targets`}
           value={targets}
@@ -418,11 +433,8 @@ function SavedJobForm({
 
         <SavedJobSharingField
           id={formId}
-          visibility={visibility}
-          onVisibility={(next) => { setVisibility(next); clearError('access_group_ids'); }}
-          accessGroupIds={accessGroupIds}
-          onAccessGroupIds={(next) => { setAccessGroupIds(next); clearError('access_group_ids'); }}
-          accessGroups={isAdmin ? accessGroupsQ.data ?? [] : undefined}
+          {...sharing.field}
+          accessGroups="saved-job"
           error={errors.access_group_ids}
         />
 

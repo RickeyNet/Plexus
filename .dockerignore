@@ -20,6 +20,8 @@ htmlcov/
 .env
 *.key
 *.pem
+# Signed Ansible exports contain a complete runner image.
+**/*.plexus
 certs/
 
 # Databases

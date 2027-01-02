@@ -9,8 +9,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RUN_REFETCH_MS, type WorkflowRun, type WorkflowRunDetail, type WorkflowRunStep } from '@/api/workflows';
+import { RUN_REFETCH_MS, type WorkflowApproval, type WorkflowRun, type WorkflowRunDetail, type WorkflowRunStep } from '@/api/workflows';
+import { formatBackendDateTime } from '@/lib/datetime';
 
+import { Jobs } from './Jobs';
 import { WorkflowRunList, WorkflowRunPage } from './WorkflowRun';
 import { WorkflowsTab } from './WorkflowsTab';
 import { workflowRunIdFromPath, workflowRunPath } from './workflows';
@@ -18,6 +20,7 @@ import { workflowRunIdFromPath, workflowRunPath } from './workflows';
 const state = vi.hoisted(() => ({
   auth: {} as Record<string, unknown>,
   confirm: vi.fn(),
+  alert: vi.fn(),
 }));
 
 vi.mock('@/api/auth', () => ({
@@ -25,7 +28,7 @@ vi.mock('@/api/auth', () => ({
   useIsAdmin: () => state.auth.role === 'admin',
 }));
 vi.mock('@/components/DialogProvider-context', () => ({
-  useDialogs: () => ({ confirm: state.confirm, alert: async () => {} }),
+  useDialogs: () => ({ confirm: state.confirm, alert: state.alert }),
 }));
 
 const WRITER = { role: 'user', feature_access: ['jobs', 'jobs.write'] };
@@ -125,6 +128,8 @@ let client: QueryClient;
 /** What `GET /api/workflow-runs/7` answers now. */
 let stored: WorkflowRunDetail;
 let listed: WorkflowRun[];
+let approvals: WorkflowApproval[];
+let jobApprovals: { id: number; playbook_name: string; launched_by: string }[];
 /** What the next action answers: a run, or a refusal. */
 let answer: (sent: Sent) => { status: number; body: unknown };
 let sent: Sent[];
@@ -201,8 +206,11 @@ beforeEach(() => {
   vi.useFakeTimers();
   state.auth = WRITER;
   state.confirm.mockReset().mockResolvedValue(true);
+  state.alert.mockReset();
   stored = CHANGE_RUNS;
   listed = [];
+  approvals = [];
+  jobApprovals = [];
   sent = [];
   answer = () => ({ status: 200, body: stored });
   vi.stubGlobal(
@@ -217,6 +225,8 @@ beforeEach(() => {
         return json(status, body);
       }
       if (path === '/api/workflow-runs/7') return json(200, stored);
+      if (path === '/api/workflow-runs/approvals') return json(200, approvals);
+      if (path === '/api/jobs/approvals') return json(200, jobApprovals);
       if (path === '/api/workflow-runs') return json(200, listed);
       if (path === '/api/workflows') return json(200, []);
       return json(404, { detail: 'Not found' });
@@ -237,6 +247,49 @@ afterEach(async () => {
 });
 
 describe('the page of a run', () => {
+  it('shows the values a job handed on beside its counts when the job finishes', async () => {
+    await show(<WorkflowRunPage runId={7} />);
+    expect(stepRow('change').textContent).not.toContain('Passed on:');
+    stored = run({
+      state_rev: 5,
+      steps: [
+        CHANGE_RUNS.steps[0],
+        step('change', 'Change', {
+          ...PASSED, job_id: 42, commit: true,
+          outputs: {
+            status: 'success', job_id: 42, hosts_ok: 2, hosts_failed: 0, hosts_skipped: 0,
+            devices_ok: [10, 11], devices_failed: [], uplink_count: 0, changed: false, site: 'Branch',
+          },
+        }),
+        step('verify', 'Post-check', { state: 'queued', job_id: 43 }),
+        step('rollback', 'Rollback', { state: 'skipped' }),
+      ],
+    });
+    await settle(RUN_REFETCH_MS);
+    const row = stepRow('change').textContent;
+    expect(row).toContain('2 finished, 0 failed, 0 skipped');
+    expect(row).toContain('Passed on: changed = no, site = Branch, uplink_count = 0');
+    expect(stepRow('verify').textContent).not.toContain('Passed on:');
+  });
+
+  it('distinguishes an empty device list from a job that did not identify its devices', async () => {
+    const empty = "None of this step's devices is in the list it takes from an earlier step, so it did not run.";
+    const unknown = "This step runs only on devices an earlier step finished or failed on, and that step's job did not say which devices those were.";
+    stored = run({
+      state: 'held',
+      steps: [
+        step('check', 'Pre-check', { ...PASSED, job_id: 41, outputs: { devices_ok: [10, 11], devices_failed: [] } }),
+        step('change', 'Change', { ...PASSED, job_id: 42 }),
+        step('verify', 'Post-check', { state: 'skipped', reason: 'no_devices', reason_text: empty }),
+        step('rollback', 'Rollback', { state: 'blocked', reason: 'devices_unknown', reason_text: unknown }),
+      ],
+    });
+    await show(<WorkflowRunPage runId={7} />);
+    expect(shown()).toMatchObject({ verify: 'Skipped', rollback: 'Held' });
+    expect(stepRow('verify').textContent).toContain(empty);
+    expect(stepRow('rollback').textContent).toContain(unknown);
+  });
+
   it('shows each step as it moves on, without a reload, and stops asking once the run has ended', async () => {
     await show(<WorkflowRunPage runId={7} />);
     expect(shown()).toEqual({ check: 'Passed', change: 'Running', verify: 'Waiting', rollback: 'Waiting' });
@@ -436,6 +489,75 @@ describe('the page of a run', () => {
     expect(host.querySelector('li[data-step]')).toBeNull();
     expect(host.textContent).toContain('this run');
     expect(buttons()).not.toContain('Cancel Run');
+  });
+});
+
+describe('workflow steps on the Approvals page', () => {
+  const waiting: WorkflowApproval = {
+    run_id: 7, state_rev: 12, workflow_name: 'Branch change', started_by: 'operator-a',
+    step: 'review', step_name: 'Change board', note: 'Check the pre-check output first.',
+    waiting_since: '2026-12-30T11:00:00+00:00', deadline_utc: '2026-12-30T12:00:00+00:00', host_count: 2,
+    follows: [
+      { step: 'apply', name: 'Apply change', on: 'success' },
+      { step: 'undo', name: 'Rollback', on: 'failure' },
+      { step: 'report', name: 'Report', on: 'always' },
+    ],
+  };
+
+  async function openApprovals() {
+    state.auth = { ...APPROVER, username: 'approver-b' };
+    approvals = [waiting];
+    await show(<Jobs />, '/approvals');
+    // The real tab is loaded on demand.
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await settle();
+  }
+
+  it.each(['Approve', 'Deny'])('lets a second user choose %s without Jobs Modify', async (choice) => {
+    if (choice === 'Approve') jobApprovals = [{ id: 42, playbook_name: 'Backup', launched_by: 'operator-a' }];
+    await openApprovals();
+    const link = host.querySelector(`a[href="${workflowRunPath(7)}"]`)!;
+    expect(link.textContent).toContain('Branch change');
+    const card = link.closest('.card')!;
+    expect(card.textContent).toContain('Change board');
+    expect(card.textContent).toContain('operator-a');
+    expect(card.textContent).toContain(waiting.note);
+    expect(card.textContent).toContain(`Deadline: ${formatBackendDateTime(waiting.deadline_utc)}`);
+    expect(card.textContent).toContain('If approved: Apply change');
+    expect(card.textContent).toContain('If denied or timed out: Rollback');
+    expect(card.textContent).toContain('Either way: Report');
+    if (jobApprovals.length) expect(host.textContent).toContain('#42 Backup');
+
+    const input = card.querySelector<HTMLInputElement>('input')!;
+    await setValue(input, 'Reviewed the output');
+    const action = Array.from(card.querySelectorAll('button')).find((b) => b.textContent?.trim() === choice)!;
+    state.confirm.mockResolvedValueOnce(false);
+    await click(action);
+    expect(posts()).toEqual([]);
+    expect(input.value).toBe('Reviewed the output');
+    answer = () => {
+      approvals = [];
+      return { status: 200, body: run({ state_rev: 13 }) };
+    };
+    await click(action);
+    expect(posts()).toEqual([{
+      method: 'POST', path: `/api/workflow-runs/7/steps/review/${choice.toLowerCase()}`,
+      body: { state_rev: 12, comment: 'Reviewed the output' },
+    }]);
+    expect(host.textContent).not.toContain(waiting.note);
+    expect(host.textContent).toContain(jobApprovals.length ? '#42 Backup' : 'No jobs or workflow steps');
+  });
+
+  it('reports a competing decision and removes the step without retrying', async () => {
+    await openApprovals();
+    answer = () => {
+      approvals = [];
+      return { status: 409, body: { detail: { message: 'This run has moved on.' } } };
+    };
+    await click(button('Deny'));
+    expect(posts()).toHaveLength(1);
+    expect(state.alert).toHaveBeenCalledWith({ message: 'This run has moved on.', variant: 'error' });
+    expect(host.textContent).toContain('No jobs or workflow steps');
   });
 });
 

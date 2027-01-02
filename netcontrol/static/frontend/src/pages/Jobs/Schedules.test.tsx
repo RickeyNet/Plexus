@@ -334,6 +334,23 @@ describe('creating a weekly schedule', () => {
     await submit();
     expect(state.create.mock.calls[0][0]).toMatchObject({ confirm_commit: true });
   });
+
+  it('clears commit confirmation and uses the credential remembered for the newly selected saved job', async () => {
+    state.savedJobs = [
+      { ...SAVED, commit: true, my_credential: null },
+      { ...SAVED, id: 9, name: 'Lab config push', commit: true, my_credential: { id: 5, name: 'lab-ssh' } },
+    ];
+    await openForm();
+    const commitLabel = 'This schedule may commit changes to devices';
+    await choose(byLabel<HTMLSelectElement>('Credential')!, '3');
+    await click(tickBox(commitLabel));
+    expect(byLabel<HTMLSelectElement>('Credential')!.value).toBe('3');
+    expect(tickBox(commitLabel).checked).toBe(true);
+
+    await choose(byLabel<HTMLSelectElement>('Saved job or workflow')!, '9');
+    expect(tickBox(commitLabel).checked).toBe(false);
+    expect(byLabel<HTMLSelectElement>('Credential')!.value).toBe('5');
+  });
 });
 
 describe('a schedule of a workflow', () => {

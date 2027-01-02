@@ -23,8 +23,9 @@ many steps failed, whoever started it and however (by hand, a schedule,
 chat). It says how the run ended, why when the time limit ended it, how
 many steps failed, and links to the run. A run that succeeded, one whose
 workflow names no channel or was deleted, and one that ended more than a
-day ago are only marked. A run that is run again from a step owes a new
-notice when it ends again.
+day ago are only marked. A schedule and its workflow share the channels
+already queued for this result. A run that is run again from a step owes
+a new notice when it ends again.
 """
 
 from __future__ import annotations
@@ -216,12 +217,13 @@ async def _settle_run(run: dict, base_url: str) -> int:
     run_id = int(run["id"])
     channels = run.get("notify_channel_ids") or []
     notice = None if run.get("stale") or not channels else build_run_notice(run, base_url)
-    if notice is None:
-        await db.settle_workflow_run_notice(run_id)
-        return 0
 
-    async def _store(entries: list[tuple[str, int, int]], payload: str) -> list[dict] | None:
-        return await db.settle_workflow_run_notice(run_id, entries, payload)
+    async def _store(entries: list[tuple[str, int, int]] | None = None, payload: str = "") -> list[dict] | None:
+        return await db.settle_workflow_run_notice(run_id, entries, payload, state_rev=run["state_rev"])
+
+    if notice is None:
+        await _store()
+        return 0
 
     queued = await notification_channels.queue_chosen(channels, notice, _store)
     if queued:

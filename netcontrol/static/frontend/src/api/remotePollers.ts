@@ -19,6 +19,11 @@ export interface FailoverInfo {
 }
 
 export interface RemotePoller {
+  job_peer?: string;
+  job_groups?: number[];
+  job_secrets?: number[];
+  job_generation?: number;
+  jobs_ready?: boolean;
   id: number;
   name: string;
   description: string;
@@ -120,6 +125,39 @@ export function useCreateRemotePoller() {
     onSuccess: invalidate,
     // The answer holds the token: drop it from the cache once the dialog is gone.
     gcTime: 0,
+  });
+}
+
+export interface JobDevice {
+  central: boolean;
+  id: number;
+  hostname: string;
+  address: string;
+  pin: { address: string; port: number; fingerprint: string } | null;
+}
+
+export function useJobDevices(id: number) {
+  return useQuery<JobDevice[]>({
+    queryKey: [...remotePollerKeys.list, id, 'job-devices'],
+    queryFn: ({ signal }) => apiRequest(`/admin/remote-pollers/${id}/job-devices`, { signal }),
+  });
+}
+
+export function useJobPin() {
+  const invalidate = useInvalidatePollers();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: number; address: string; port: number; fingerprint: string }) =>
+      apiRequest(`/admin/hosts/${id}/job-key`, { method: 'PUT', body }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useJobPolicy(id: number) {
+  const invalidate = useInvalidatePollers();
+  return useMutation({
+    mutationFn: (body: { generation: number; peer: string; groups: number[]; secrets: number[] }) =>
+      apiRequest(`/admin/remote-pollers/${id}/jobs`, { method: 'PUT', body }),
+    onSuccess: invalidate,
   });
 }
 

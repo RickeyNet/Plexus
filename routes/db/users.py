@@ -61,6 +61,7 @@ __all__ = [
     "USERNAME_OWNER_COLUMNS",
     "get_user_group_ids",
     "set_user_groups",
+    "get_access_group_names",
     "get_all_access_groups",
     "get_access_group",
     "create_access_group",
@@ -445,6 +446,15 @@ async def update_user_admin(
         if guarded and (cursor.rowcount or 0) < 1:
             await db.rollback()
             return False
+        if disabled:
+            # Invalidate any pending dispatch decision without replacing a
+            # previous pause reason. Re-enabling never resumes a schedule.
+            await db.execute(
+                "UPDATE job_schedules SET state = 'paused', reason = 'owner_disabled', next_due_utc = NULL, "
+                "revision = revision + 1, updated_at = ?, updated_by = 'Plexus' "
+                "WHERE creator_id = ? AND state = 'enabled'",
+                (datetime.now(UTC).isoformat(), user_id),
+            )
         if old_username is not None and username != old_username:
             # First what an earlier holder of the new name left behind, so
             # it is not mixed with this account's objects.
@@ -474,18 +484,32 @@ async def get_all_users() -> list[dict]:
         await db.close()
 
 
+async def _prepare_user_deletion(db, user_id: int) -> str | None:
+    """Lock out schedule creation and resume, then archive before the
+    foreign key clears creator_id. A refused delete rolls this back too."""
+    cursor = await db.execute("SELECT username FROM users WHERE id = ? FOR NO KEY UPDATE", (user_id,))
+    username = await fetch_scalar(cursor)
+    if username is not None:
+        await db.execute(
+            "UPDATE job_schedules SET state = 'archived', reason = 'owner_deleted', next_due_utc = NULL, "
+            "revision = revision + 1, updated_at = ?, updated_by = 'Plexus' "
+            "WHERE creator_id = ? AND state <> 'archived'",
+            (datetime.now(UTC).isoformat(), user_id),
+        )
+        await clear_finished_job_credentials(db, owner_id=user_id)
+        await db.execute("DELETE FROM credentials WHERE owner_id = ?", (user_id,))
+    return username
+
+
 @invalidates
 async def delete_user(user_id: int):
     db = await _dbcore.get_db()
     try:
         await _lock_enabled_admins(db)
-        cursor = await db.execute("SELECT username FROM users WHERE id = ?", (user_id,))
-        row = await cursor.fetchone()
-        await clear_finished_job_credentials(db, owner_id=user_id)
-        await db.execute("DELETE FROM credentials WHERE owner_id = ?", (user_id,))
-        await db.execute("DELETE FROM users WHERE id = ?", (user_id,))
-        if row is not None:
-            await _retire_owner_name(db, row[0], user_id)
+        username = await _prepare_user_deletion(db, user_id)
+        if username is not None:
+            await db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            await _retire_owner_name(db, username, user_id)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -513,13 +537,10 @@ async def delete_user_guarded(user_id: int) -> str:
     db = await _dbcore.get_db()
     try:
         await _lock_enabled_admins(db)
-        cur = await db.execute("SELECT username FROM users WHERE id = ?", (user_id,))
-        row = await cur.fetchone()
-        if row is None:
+        username = await _prepare_user_deletion(db, user_id)
+        if username is None:
             await db.rollback()
             return "not_found"
-        await clear_finished_job_credentials(db, owner_id=user_id)
-        await db.execute("DELETE FROM credentials WHERE owner_id = ?", (user_id,))
         cur2 = await db.execute(
             """DELETE FROM users
                WHERE id = ?
@@ -528,10 +549,10 @@ async def delete_user_guarded(user_id: int) -> str:
             (user_id, user_id),
         )
         if (cur2.rowcount or 0) < 1:
-            # Blocked as the last admin — undo the credentials delete too.
+            # Undo the schedule and credential changes too.
             await db.rollback()
             return "last_admin"
-        await _retire_owner_name(db, row[0], user_id)
+        await _retire_owner_name(db, username, user_id)
         await db.commit()
         return "deleted"
     except Exception:
@@ -619,6 +640,16 @@ def _access_group_write_error(e: Exception) -> ValueError | None:
     if _is_foreign_key_violation(e):
         return ValueError("One or more selected inventory groups do not exist")
     return None
+
+
+async def get_access_group_names() -> list[dict]:
+    """Sharing choices without membership, permission or inventory details."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT id, name FROM access_groups ORDER BY name")
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
 
 
 async def get_all_access_groups() -> list[dict]:

@@ -144,6 +144,7 @@ def step_spec(saved_job: dict, *, dry_run: bool, priority: int, template_sha256:
         "saved_job_id": int(saved_job["id"]),
         "saved_job_name": str(saved_job.get("name") or ""),
         "playbook_id": int(saved_job["playbook_id"]),
+        "ansible_environment_id": saved_job.get("ansible_environment_id"),
         "commit": not dry_run,
         "template_id": saved_job.get("template_id"),
         "template_sha256": template_sha256,
@@ -419,6 +420,7 @@ async def _prepare(run: dict, row: dict, values: dict, now: datetime) -> tuple[s
     try:
         launch = jobs.JobLaunch(
             playbook_id=int(spec["playbook_id"]),
+            ansible_environment_id=spec.get("ansible_environment_id"),
             host_ids=host_ids,
             credential_id=int(credential_id),
             template_id=spec.get("template_id"),
@@ -445,8 +447,23 @@ async def _prepare(run: dict, row: dict, values: dict, now: datetime) -> tuple[s
     if saved_job_id is not None and await db.get_saved_job(int(saved_job_id)) is None:
         # Deleted since the start: the job runs from the run's copy and names none.
         saved_job_id = None
+    destinations = spec.get("destinations")
+    if destinations and not destinations.get("central_only"):
+        # Keep the reviewed sites, environment and keys. The queue verifies
+        # the reduced plan again before admission and on every release.
+        selected = set(host_ids)
+        targets = [h for h in destinations["targets"] if h["id"] in selected]
+        if {h["id"] for h in targets} != selected:
+            return "hosts_missing", None
+        job = {**destinations["job"], "host_ids": sorted(selected), "parameters": plan.parameters}
+        if (job["credential_id"] != credential_id or job["launched_by"] != user["username"]
+                or job["template_sha256"] != spec.get("template_sha256")):
+            return "launch_check_failed", None
+        return "", {**job, "saved_job_id": saved_job_id,
+                    "remote_plan": {**destinations, "targets": targets, "job": job}}
     return "", {
         "playbook_id": int(spec["playbook_id"]),
+        "ansible_environment_id": plan.ansible_environment_id,
         "inventory_group_id": plan.inventory_group_id,
         "credential_id": int(credential_id),
         "template_id": spec.get("template_id"),

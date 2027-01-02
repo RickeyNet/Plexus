@@ -22,7 +22,13 @@ if _project_root not in sys.path:
 # uses ``@register_playbook`` at import time, which is what makes it
 # show up in the UI's playbook picker.
 _dir = os.path.dirname(__file__)
+# The disposable site worker has exactly one audited entry point. In
+# particular, importing its session helpers must not execute uploaded files.
+_main = getattr(sys.modules.get("__main__"), "__spec__", None)
+_site_worker = getattr(_main, "name", "") == "netcontrol.job_worker"
 for filename in os.listdir(_dir):
+    if _site_worker and filename != "template_configurator.py":
+        continue
     # Skip non-Python files, this __init__, and any underscore-prefixed
     # helper modules (e.g. ``_common.py``) that are not playbooks.
     if not filename.endswith(".py"):

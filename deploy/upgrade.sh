@@ -328,7 +328,17 @@ do_rollback() {
         if [[ "${PREV_MODE:-}" == "bundle" ]]; then
             restore_image "${PREV_POSTGRES_IMAGE:-}" "${PREV_POSTGRES_IMAGE_ID:-}" || true
             restore_image "${PREV_NGINX_IMAGE:-}" "${PREV_NGINX_IMAGE_ID:-}" || true
+            restore_image plexus-environment/builtin:local "${PREV_RUNNER_ID:-}" || true
+            restore_image plexus-environment/base:local "${PREV_RUNNER_BASE_ID:-}" || true
             restore_bundle_files
+            if [[ "${PREV_BROKER:-}" == installed ]] && ! $DRY_RUN; then
+                install_bundle_runner
+            elif [[ "${PREV_BROKER:-}" == absent ]] && ! $DRY_RUN && \
+                grep -Fxq "WorkingDirectory=$PROJECT_ROOT" /etc/systemd/system/plexus-runner-broker.service 2>/dev/null; then
+                systemctl disable --now plexus-runner-broker.service
+                rm -f /etc/systemd/system/plexus-runner-broker.service
+                systemctl daemon-reload
+            fi
         else
             restore_host_files
         fi
@@ -562,6 +572,22 @@ EOF
 # another image by now) and a copy of each file the bundle replaces.
 record_bundle_rollback() {
     local service image id
+    if [[ -n "$(bundle_info RUNNER_IMAGE)" ]]; then
+        for service in builtin base; do
+            id="$(docker image inspect --format '{{.Id}}' "plexus-environment/${service}:local" 2>/dev/null || true)"
+            [[ "${id}" =~ ^sha256:[0-9a-f]{64}$ ]] || continue
+            if [[ "$service" == builtin ]]; then
+                echo "PREV_RUNNER_ID=$id" >> "${ROLLBACK_FILE}"
+            else
+                echo "PREV_RUNNER_BASE_ID=$id" >> "${ROLLBACK_FILE}"
+            fi
+        done
+        if [[ -f /etc/systemd/system/plexus-runner-broker.service && -f deploy/plexus-runner-broker.py && -f deploy/systemd/plexus-runner-broker.service ]]; then
+            echo PREV_BROKER=installed >> "${ROLLBACK_FILE}"
+        elif [[ ! -f /etc/systemd/system/plexus-runner-broker.service ]]; then
+            echo PREV_BROKER=absent >> "${ROLLBACK_FILE}"
+        fi
+    fi
     for service in postgres nginx; do
         image="$(docker inspect --format='{{.Config.Image}}' "plexus-${service}" 2>/dev/null || true)"
         id="$(docker inspect --format='{{.Image}}' "plexus-${service}" 2>/dev/null || true)"
@@ -638,6 +664,12 @@ apply_git() {
     stage build
     log "Building plexus image"
     run "compose build plexus"
+    # An existing runner image may still be tagged if this build fails.
+    log "Building the Ansible run image"
+    run "compose --profile environment build runner-environment" || warn "The Ansible run image did not build"
+    if [[ ! -S state/runner/broker.sock ]]; then
+        warn "For isolated Ansible runs, run sudo bash deploy/bootstrap.sh on the host to install the runner service"
+    fi
 }
 
 apply_image() {
@@ -769,6 +801,23 @@ preflight_bundle() {
         (cd "${BUNDLE}" && sha256sum --quiet -c SHA256SUMS) \
             || die "files of ${BUNDLE} are damaged or were changed (SHA256SUMS) - copy the archive again"
     fi
+    # Older bundles predate isolated runs. A new bundle must include both
+    # the image archive and the host tools in the verified file list.
+    if [[ -n "$(bundle_info RUNNER_IMAGE)" ]]; then
+        local file
+        for file in images/runner.tar repo/deploy/plexus-runner-broker.py \
+            repo/deploy/systemd/plexus-runner-broker.service repo/deploy/plexus-environment.{py,sh}; do
+            [[ -f "$BUNDLE/$file" ]] && awk -v path="$file" '$2 == path {found=1} END {exit !found}' "$BUNDLE/SHA256SUMS" \
+                || die "Missing Ansible runner file or checksum: $file"
+        done
+        [[ "$PROJECT_ROOT" =~ ^/[a-zA-Z0-9_./-]+$ ]] || die "Unsupported install path for the runner service"
+        if [[ -f /etc/systemd/system/plexus-runner-broker.service ]] && \
+            ! grep -Fxq "WorkingDirectory=$PROJECT_ROOT" /etc/systemd/system/plexus-runner-broker.service; then
+            die "The runner service belongs to another installation"
+        fi
+    elif [[ -e "$BUNDLE/images/runner.tar" ]]; then
+        die "The bundle does not identify its Ansible runner image"
+    fi
     # The tag bundle.sh saved the app image under.
     IMAGE="$(bundle_info PLEXUS_IMAGE)"
     IMAGE="${IMAGE:-plexus:airgap}"
@@ -784,6 +833,34 @@ preflight_bundle() {
             die "${root} has $((free / 1024)) MiB free, the bundle's images need about $((need / 1024)) MiB - free space (docker image prune) and run again"
         fi
     fi
+}
+
+install_bundle_runner() {
+    local unit=plexus-runner-broker.service target stamp fingerprint
+    target="/etc/systemd/system/$unit"
+    stamp=state/runner-status/installed.sha256
+    install -d -m 0755 -o root -g root state/runner state/runner-status
+    sed "s|@INSTALL_DIR@|${PROJECT_ROOT}|g" "deploy/systemd/$unit" > "$target.tmp"
+    chmod 0644 "$target.tmp"
+    fingerprint="$(sha256sum deploy/plexus-runner-broker.py "$target.tmp")"
+    # A repeated install must not interrupt jobs already in progress.
+    if cmp -s "$target.tmp" "$target" && [[ -f "$stamp" && "$(<"$stamp")" == "$fingerprint" ]] \
+        && systemctl is-active --quiet "$unit" && [[ -S state/runner/broker.sock ]]; then
+        rm -f "$target.tmp"
+        return
+    fi
+    mv -f "$target.tmp" "$target"
+    systemctl daemon-reload
+    systemctl enable "$unit"
+    systemctl restart "$unit"
+    for _ in {1..60}; do
+        if [[ -S state/runner/broker.sock ]] && systemctl is-active --quiet "$unit"; then
+            echo "$fingerprint" > "$stamp"
+            return
+        fi
+        sleep 1
+    done
+    die "Ansible runner did not start; see journalctl -u $unit"
 }
 
 apply_bundle() {
@@ -814,8 +891,13 @@ apply_bundle() {
     if $FIRST_INSTALL; then
         # .env (random database password) and the self-signed certificate,
         # each only when it does not exist yet.
+        local new_env=false
+        if [[ ! -f .env ]]; then new_env=true; fi
         log "Running deploy/setup.sh"
         run "bash deploy/setup.sh"
+        if $new_env && ! $DRY_RUN && [[ -n "$(bundle_info RUNNER_IMAGE)" ]]; then
+            env_set APP_ANSIBLE_ISOLATION required
+        fi
     fi
     if $DRY_RUN; then
         echo "  DRY-RUN: set PLEXUS_IMAGE=${IMAGE}, COMPOSE_FILE and PLEXUS_UPDATE_CHANNEL in .env"
@@ -1081,6 +1163,10 @@ esac
 cutover
 wait_healthy
 verify_proxy
+if [[ "$MODE" == bundle && -n "$(bundle_info RUNNER_IMAGE)" ]] && ! $DRY_RUN; then
+    docker image inspect plexus-environment/builtin:local plexus-environment/base:local >/dev/null
+    install_bundle_runner
+fi
 prune_app_images
 
 echo ""

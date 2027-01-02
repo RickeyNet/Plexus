@@ -4,8 +4,8 @@ import { useAuthStatus } from '@/api/auth';
 import { CustomDataError } from '@/api/customData';
 import { useDynamicGroups } from '@/api/dynamicGroups';
 import { useInventoryGroupsFull } from '@/api/inventory';
-import { useJobCredentials, usePlaybooks, useSecretVariables, useTemplates } from '@/api/jobs';
-import { useLaunchSavedJob, useSavedJob, type SavedJobDetail, type SavedJobLaunchBody } from '@/api/savedJobs';
+import { confirmJobDestinations, useJobCredentials, usePlaybooks, useSecretVariables, useTemplates, type RunFrom } from '@/api/jobs';
+import { previewSavedJob, useLaunchSavedJob, useSavedJob, type SavedJobDetail, type SavedJobLaunchBody } from '@/api/savedJobs';
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -20,6 +20,7 @@ import { priorityLabel } from './helpers';
 import { JobInputsForm } from './JobInputsForm';
 import { validateInputs, validateInputValue, type InputValue, type InputValues } from './jobInputs';
 import { SavedJobTargetsField } from './SavedJobFields';
+import { RunFromField } from './RunFromField';
 import {
   inputValuesOf,
   openInputsPayload,
@@ -40,6 +41,10 @@ interface Props {
   onLaunched: (jobId: number) => void;
 }
 
+function isSavedJobMissing(error: unknown) {
+  return error instanceof CustomDataError && error.status === 404;
+}
+
 /**
  * Launch a saved job: the fields it leaves open are asked for, filled in
  * with the saved values; the rest is shown and cannot be changed. The
@@ -51,12 +56,21 @@ export function SavedJobLaunchModal({ savedJobId, initialError, onClose, onLaunc
   // A refusal that sends the launcher back to review the saved job as it is now.
   const [notice, setNotice] = useState<string | null>(initialError ?? null);
   const [reloads, setReloads] = useState(0);
+  // A failed refetch can leave the old job in the cache.
+  const [missingAtLaunch, setMissingAtLaunch] = useState(false);
+  const missing = missingAtLaunch || isSavedJobMissing(query.error);
 
-  if (!query.data) {
+  if (missing || !query.data) {
     return (
       <Modal isOpen onClose={onClose} title="Launch Saved Job" footer={<button type="button" className="btn btn-secondary" onClick={onClose}>Close</button>}>
-        {notice && <Callout tone="danger">{notice}</Callout>}
-        {query.error ? <QueryError what="saved job" query={query} /> : <LoadingState />}
+        {missing ? (
+          <Callout tone="danger">This saved job was deleted or is no longer shared with you.</Callout>
+        ) : (
+          <>
+            {notice && <Callout tone="danger">{notice}</Callout>}
+            {query.error ? <QueryError what="saved job" query={query} /> : <LoadingState />}
+          </>
+        )}
       </Modal>
     );
   }
@@ -67,6 +81,7 @@ export function SavedJobLaunchModal({ savedJobId, initialError, onClose, onLaunc
       notice={notice}
       onClose={onClose}
       onLaunched={onLaunched}
+      onMissing={() => setMissingAtLaunch(true)}
       onChanged={(message) => {
         setNotice(message);
         // Changed, or something it points to is gone: show it as it is now, with fresh values.
@@ -90,12 +105,14 @@ function LaunchForm({
   notice,
   onClose,
   onLaunched,
+  onMissing,
   onChanged,
 }: {
   job: SavedJobDetail;
   notice: string | null;
   onClose: () => void;
   onLaunched: (jobId: number) => void;
+  onMissing: () => void;
   onChanged: (message: string) => void;
 }) {
   const formId = useId();
@@ -122,20 +139,23 @@ function LaunchForm({
   const canRun = playbook?.can_run !== false;
   const canCommit = playbook?.can_commit !== false;
 
-  // Hosts that no longer exist cannot be unticked in the picker: an open host list with some gone starts empty.
-  const [targets, setTargets] = useState<TargetsState>(() => {
-    const stored = targetsStateOf(job);
-    return job.problems.some((p) => p.field === 'targets') ? { ...stored, hostIds: new Set<number>() } : stored;
-  });
+  // Keep missing IDs until the user clears the selection, even when ad-hoc IPs could run alone.
+  const [targets, setTargets] = useState<TargetsState>(() => targetsStateOf(job));
   const [templateId, setTemplateId] = useState(job.template_id != null ? String(job.template_id) : '');
   const [priority, setPriority] = useState(String(job.priority ?? 2));
   const [inputValues, setInputValues] = useState<InputValues>(() => inputValuesOf(openSchema, job.parameters));
   const [credentialId, setCredentialId] = useState('');
   const [inputErrors, setInputErrors] = useState<Record<string, string>>({});
-  const [targetsErr, setTargetsErr] = useState<string | null>(null);
+  const [targetsErr, setTargetsErr] = useState<string | null>(() =>
+    targets.hostIds.size && job.problems.some((p) => p.field === 'targets')
+      ? 'Some saved hosts no longer exist. Clear the selection and choose the hosts again.'
+      : null,
+  );
   const [credentialErr, setCredentialErr] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [pendingCommit, setPendingCommit] = useState<boolean | null>(null);
+  const [runFrom, setRunFrom] = useState<RunFrom>(job.run_from ?? 'central');
+  const [reviewing, setReviewing] = useState(false);
 
   // What is gone and cannot be replaced here stops the launch; an editor repairs it.
   const replaceable = new Set([...(prompt.targets ? ['targets'] : []), ...(prompt.template ? ['template_id'] : []), ...prompt.inputs]);
@@ -173,7 +193,7 @@ function LaunchForm({
     setInputErrors(inErrs);
     if (tgtErr || Object.keys(inErrs).length > 0) return;
 
-    if (commit) {
+    if (commit && !job.supports_sites) {
       const ok = await confirm({
         title: 'Run and commit job',
         message:
@@ -193,6 +213,21 @@ function LaunchForm({
     if (prompt.template) body.template_id = templateId ? Number(templateId) : null;
     if (prompt.priority) body.priority = Number(priority);
     if (openSchema.length > 0) body.inputs = openInputsPayload(openSchema, inputValues);
+    if (job.supports_sites) {
+      body.run_from = runFrom;
+      setReviewing(true);
+      try {
+        const review = await confirmJobDestinations(await previewSavedJob(job.id, body), commit, confirm);
+        if (!review) return;
+        Object.assign(body, review);
+      } catch (error) {
+        if (isSavedJobMissing(error)) onMissing();
+        else setLaunchError((error as Error).message);
+        return;
+      } finally {
+        setReviewing(false);
+      }
+    }
 
     setPendingCommit(commit);
     launchMut.mutate(
@@ -203,8 +238,10 @@ function LaunchForm({
           onLaunched(r.job_id);
         },
         onError: (err) => {
-          if (err instanceof CustomDataError && (err.status === 409 || err.status === 404)) {
-            onChanged(err.status === 404 ? 'This saved job was deleted or is no longer shared with you.' : err.message);
+          if (isSavedJobMissing(err)) {
+            onMissing();
+          } else if (err instanceof CustomDataError && err.status === 409) {
+            onChanged(err.message);
           } else if (err instanceof CustomDataError && Object.keys(err.fields).length > 0) {
             const known = new Set(openSchema.map((f) => f.name));
             const entries = Object.entries(err.fields);
@@ -224,17 +261,17 @@ function LaunchForm({
     );
   }
 
-  const blocked = launchMut.isPending || blocking.length > 0 || !canRun;
+  const blocked = reviewing || launchMut.isPending || blocking.length > 0 || !canRun;
   const anyOpen = prompt.targets || prompt.template || prompt.priority || openSchema.length > 0;
 
   return (
     <Modal
       isOpen
-      onClose={onClose}
+      onClose={() => { if (!reviewing) onClose(); }}
       title={`Launch ${job.name}`}
       footer={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-secondary" disabled={reviewing} onClick={onClose}>Cancel</button>
           {supportsDryRun && (
             <BusyButton
               type="submit"
@@ -291,6 +328,7 @@ function LaunchForm({
           <Fixed label="Saved mode">{job.commit ? 'Commit' : 'Dry run'}</Fixed>
         </dl>
 
+        {job.supports_sites && <RunFromField value={runFrom} onChange={setRunFrom} />}
         {anyOpen && <h3 style={{ marginBottom: '0.5rem' }}>Asked at launch</h3>}
 
         {prompt.targets && (

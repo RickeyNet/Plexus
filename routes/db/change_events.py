@@ -126,7 +126,7 @@ CHANGE_ACTIONS: tuple[str, ...] = ("create", "update", "delete")
 _DROP_COLUMNS: dict[str, frozenset[str]] = {
     "credential": frozenset({"password", "secret"}),
     "config_backup": frozenset({"config_text", "config_text_full", "config_text_enc", "config_text_digest"}),
-    "job": frozenset({"parameters"}),
+    "job": frozenset({"parameters", "remote_plan", "remote_nonce"}),
 }
 # JSON stored as text, decoded so subscribers (and the redaction walk) see
 # structure rather than a string.

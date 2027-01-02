@@ -1,4 +1,6 @@
 /** Saved jobs: the values the form and the launch dialog hold, and how they are sent. */
+import { useState } from 'react';
+
 import type { InventoryGroupFull } from '@/api/inventory';
 import type { JobInputField } from '@/api/jobs';
 import type { SavedJob, SavedJobPrompt, SavedJobTargets, SavedJobVisibility } from '@/api/savedJobs';
@@ -13,6 +15,23 @@ export const VISIBILITY_LABELS: Record<SavedJobVisibility, string> = {
   groups: 'Access groups',
   everyone: 'Everyone',
 };
+
+/** Only an edit starts with a share. Keep the ticks while switching visibility
+ * in the dialog, but clear the stored groups when saving another choice. */
+export function useSavedJobSharing(source: SavedJob | null, clearError: () => void) {
+  const [visibility, setVisibility] = useState<SavedJobVisibility>(source?.visibility ?? 'private');
+  const [accessGroupIds, setAccessGroupIds] = useState(() => new Set(source?.access_group_ids ?? []));
+  return {
+    field: {
+      visibility,
+      accessGroupIds,
+      onVisibility: (next: SavedJobVisibility) => { setVisibility(next); clearError(); },
+      onAccessGroupIds: (next: Set<number>) => { setAccessGroupIds(next); clearError(); },
+    },
+    error: visibility === 'groups' && !accessGroupIds.size ? 'Tick at least one access group or choose Nobody' : null,
+    payload: { visibility, access_group_ids: visibility === 'groups' ? Array.from(accessGroupIds) : [] },
+  };
+}
 
 // ── Targets ────────────────────────────────────────────────────────────────
 
@@ -142,7 +161,8 @@ export function openFieldCount(job: Pick<SavedJob, 'prompt'>): number {
  * for it is known, nothing it points to is gone, and it is a dry run.
  */
 export function launchesInOneStep(job: SavedJob): boolean {
-  return openFieldCount(job) === 0 && job.my_credential != null && job.problems.length === 0 && !job.commit;
+  return !job.supports_sites && (!job.run_from || job.run_from === 'central')
+    && openFieldCount(job) === 0 && job.my_credential != null && job.problems.length === 0 && !job.commit;
 }
 
 /** The name a copy starts with, cut to the longest name allowed. */

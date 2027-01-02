@@ -25,6 +25,7 @@ import { ModalActions } from '@/components/ModalActions';
 import { ModalForm } from '@/components/ModalForm';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { PollerJobsModal } from './PollerJobsModal';
 import {
   POLLER_NAME_MAX,
   STATE_LABEL,
@@ -268,6 +269,7 @@ export function RemotePollersSection() {
   const remove = useDeleteRemotePoller();
   const pending = usePendingKeys<string>();
   const [creating, setCreating] = useState(false);
+  const [pairing, setPairing] = useState<RemotePoller | null>(null);
   const [shown, setShown] = useState<RemotePollerWithToken | null>(null);
 
   const addButton = (
@@ -320,6 +322,11 @@ export function RemotePollersSection() {
                 <tr key={poller.id}>
                   <td>
                     {poller.name}
+                    <div>
+                      <button type="button" className="btn btn-sm btn-secondary" onClick={() => setPairing(poller)}>
+                        Jobs: {poller.job_peer ? (poller.jobs_ready ? 'Ready' : 'Unavailable') : 'Off'}
+                      </button>
+                    </div>
                     <div className="form-help" style={{ margin: 0 }}>
                       {poller.description ? `${poller.description} · ` : ''}
                       <code>{poller.token_prefix}…</code>
@@ -453,6 +460,7 @@ export function RemotePollersSection() {
           </Callout>
         )}
       </div>
+      {pairing && <PollerJobsModal poller={pairing} onClose={() => setPairing(null)} />}
       {creating && (
         <CreatePollerModal
           pollers={rows}

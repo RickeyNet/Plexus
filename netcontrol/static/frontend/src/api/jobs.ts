@@ -6,6 +6,7 @@
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import type { DialogApi } from '@/components/DialogProvider-context';
 import type { ExternalReferenceBody, ReferencedRow } from '@/lib/secretsProviders';
 import type { Tone } from '@/lib/severity';
 
@@ -60,6 +61,7 @@ export interface JobPermissions {
 }
 
 export interface Playbook extends GitOwnership {
+  ansible_environment_id?: number | null;
   id: number;
   name: string;
   filename: string;
@@ -84,6 +86,7 @@ export interface Playbook extends GitOwnership {
 }
 
 export interface PlaybookCreate {
+  ansible_environment_id?: number;
   name: string;
   filename: string;
   description?: string;
@@ -98,6 +101,7 @@ export interface PlaybookCreate {
 }
 
 export interface PlaybookUpdate {
+  ansible_environment_id?: number;
   name?: string;
   filename?: string;
   description?: string;
@@ -127,6 +131,17 @@ export type JobStatus =
 export type JobApprovalStatus = 'not_required' | 'pending' | 'approved' | 'denied';
 
 export interface Job {
+  host_ids?: string | null;
+  ad_hoc_ips?: string | null;
+  assigned_pollers?: boolean;
+  credential_id?: number;
+  template_id?: number;
+  remote_plan?: string | null;
+  cancelled_at?: string | null;
+  attempts?: { host_id: number; state: string; issued_at?: number | null }[];
+  ansible_environment_id?: number | null;
+  ansible_environment_name?: string | null;
+  ansible_environment_version?: number | null;
   id: number;
   playbook_id?: number;
   playbook_name?: string;
@@ -157,8 +172,12 @@ export interface Job {
   saved_job_id?: number | null;
 }
 
+export type RunFrom = 'auto' | 'central' | 'assigned';
+
 export interface JobLaunchBody {
+  run_from?: RunFrom;
   playbook_id: number;
+  ansible_environment_id?: number;
   inventory_group_id?: number;
   credential_id?: number;
   template_id?: number;
@@ -357,12 +376,60 @@ export function useJobQueue() {
   });
 }
 
+export interface RemotePlan {
+  run_from?: RunFrom;
+  commit?: boolean;
+  task: string;
+  template: string | null;
+  environment?: { id: number; name: string; version: number };
+  credential: string;
+  targets: { id: number; hostname: string; ip_address: string; port: number | null; site: string; unknown_job?: number }[];
+}
+
+export function describeRemotePlan(plan: RemotePlan) {
+  const selection = plan.environment
+    ? `Ansible environment: ${plan.environment.name} · version ${plan.environment.version}`
+    : plan.template;
+  return `${plan.task}${selection ? ` · ${selection}` : ''} · Sign in with ${plan.credential}\n` +
+    plan.targets.map((h) => `${h.site}: ` + (h.id == null ? h.ip_address :
+      `#${h.id} ${h.hostname} (${h.ip_address}${h.port == null ? '' : `, port ${h.port}`})`) +
+      (h.unknown_job ? ` — outcome unknown for job #${h.unknown_job}` : '')).join('\n');
+}
+
+export function previewRemoteJob(body: JobLaunchBody) {
+  return detailRequest<{ confirmation: string; plan: RemotePlan }>('/jobs/remote/preview', { method: 'POST', body });
+}
+
+export async function reviewRemoteJob(body: JobLaunchBody, confirm: DialogApi['confirm'], uncertain = false) {
+  return confirmJobDestinations(await previewRemoteJob(body), body.commit ?? body.dry_run === false, confirm, uncertain);
+}
+
+export async function confirmJobDestinations(
+  { plan, confirmation }: { plan: RemotePlan; confirmation: string }, commit: boolean,
+  confirm: DialogApi['confirm'], uncertain = false,
+) {
+  const inspected = uncertain || plan.targets.some((h) => h.unknown_job);
+  if (inspected && !await confirm({
+    title: 'Check the devices before retrying',
+    message: `A previous job may already have made changes. Have you inspected the affected devices?\n${describeRemotePlan(plan)}`,
+    confirmLabel: 'I checked the devices',
+  })) return null;
+  const ok = await confirm({
+    title: commit ? 'Commit changes on these devices?' : 'Dry run on these devices?',
+    message: `Each site below receives your SSH login, even in a dry run.\n${describeRemotePlan(plan)}`,
+    confirmLabel: commit ? 'Send login and commit' : 'Send login and dry run',
+  });
+  return ok ? { confirmation, inspected } : null;
+}
+
 export function useLaunchJob() {
   const qc = useQueryClient();
   return useMutation({
     // detailRequest: invalid inputs answer 422 with per-field messages.
-    mutationFn: (body: JobLaunchBody) =>
-      detailRequest<JobLaunchResult>('/jobs/launch', { method: 'POST', body }),
+    mutationFn: ({ confirmation, inspected, ...body }: JobLaunchBody & { confirmation?: string; inspected?: boolean }) =>
+      confirmation
+        ? detailRequest<JobLaunchResult>('/jobs/remote/launch', { method: 'POST', body: { launch: body, confirmation, inspected } })
+        : detailRequest<JobLaunchResult>('/jobs/launch', { method: 'POST', body }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['jobs'] });
       qc.invalidateQueries({ queryKey: ['job-queue'] });

@@ -78,7 +78,6 @@ from netcontrol.routes.saved_jobs import _caller, _require_saved_job
 from netcontrol.routes.shared import (
     MappedUserRequest,
     _audit,
-    caller_features,
     credential_session,
     require_credential_access,
 )
@@ -95,7 +94,6 @@ PASS_SECONDS = 15.0
 LATE_AFTER = timedelta(minutes=5)
 # How many due schedules one pass decides; the rest wait for the next.
 BATCH = 50
-_WRITE_FEATURE = "jobs.write"
 
 
 def _iso(instant: datetime) -> str:
@@ -110,11 +108,8 @@ async def _prepare(row: dict, now: datetime) -> tuple[str, str, dict | None]:
     code, user = await job_schedule_guard.owner_refusal(row.get("creator_id"))
     if code or user is None:
         return "refused", code or "owner_deleted", None
-    # The creator by id, as an in-process identity: never "no session",
-    # which the launch checks read as the server API token.
-    request = MappedUserRequest(user)
-    features = await caller_features(request)
-    if features is not None and _WRITE_FEATURE not in features:
+    request = await job_schedule_guard.launch_request(user)
+    if request is None:
         return "refused", "right_lost", None
     if row.get("target_kind") == "workflow":
         return await _prepare_workflow(row, request, now)
@@ -156,6 +151,7 @@ async def _prepare(row: dict, now: datetime) -> tuple[str, str, dict | None]:
         return "skipped", "maintenance_window", None
     job = {
         "playbook_id": int(fields["playbook_id"]),
+        "ansible_environment_id": plan.ansible_environment_id,
         "inventory_group_id": plan.inventory_group_id,
         "credential_id": int(row["credential_id"]),
         "template_id": saved.get("template_id"),
@@ -345,6 +341,9 @@ async def dispatch_pass() -> list[dict]:
     the notices of the runs that are over. Returns the decisions stored. A
     schedule that fails is logged and left for the next pass; the others
     are still decided."""
+    # A runner may disappear while this server stays up, or just before
+    # startup while its last heartbeat is still fresh.
+    freed_slot = await jobs.reap_interrupted_jobs(scheduled_only=True)
     await jobs.cancel_late_scheduled_jobs()
     await db.release_finished_job_schedule_runs()
     decided: list[dict] = []
@@ -362,7 +361,7 @@ async def dispatch_pass() -> list[dict]:
     # Not only after a new job: a scheduled job that is queued because its
     # kick was lost with a server, or that was approved on another, is found
     # here.
-    if await db.has_queued_scheduled_job():
+    if freed_slot or await db.has_queued_scheduled_job():
         await jobs.kick_job_queue()
     try:
         await job_schedule_notices.notify_pass()

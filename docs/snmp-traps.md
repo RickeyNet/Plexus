@@ -590,12 +590,14 @@ named object is named whatever trap carries it.
   `boxsPowSupplyStateChange`, `boxsTemperatureChange`,
   `boxsTemperatureStateChange`, `boxsThermalShutdown`.
 
-**Sources.** The MIB texts were read from the LibreNMS MIB collection
-(which carries the vendors' MIB files: `mibs/`, `mibs/cisco`,
-`mibs/juniper`, `mibs/arista`, `mibs/fortinet`, `mibs/paloaltonetworks`,
-`mibs/arubaos-cx`, `mibs/hp`, `mibs/netgear`) and compiled with pysmi;
-PAN-TRAPS, which does not compile, was read as text, its OIDs from
-PAN-COMMON-MIB (`panCommonEventEventsV2` is
+**Sources.** The vendor MIBs came from the community-maintained collection
+in the open-source network monitor that provides the `lnms` command.
+To find the same files, look up the module names above in its source tree
+(`mibs/`, `mibs/cisco`, `mibs/juniper`, `mibs/arista`, `mibs/fortinet`,
+`mibs/paloaltonetworks`,
+`mibs/arubaos-cx`, `mibs/hp`, `mibs/netgear`). The files were compiled
+with pysmi except for PAN-TRAPS, which was read as text because it does
+not compile. Its OIDs came from PAN-COMMON-MIB (`panCommonEventEventsV2` is
 `1.3.6.1.4.1.25461.2.1.3.2.0`) and PAN-GLOBAL-REG. The VRRP-MIB file of
 that collection is a later draft; the `vrrpOperMasterIpAddr` object of RFC
 2787 is named from the same file. The MIBs of the event rule packs

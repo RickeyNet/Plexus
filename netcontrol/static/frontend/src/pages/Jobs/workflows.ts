@@ -1,6 +1,7 @@
 // The workflow editor's model: the steps and links as the editor holds them,
 // the checks it can make without the server, and where each step is drawn.
 // The server checks every save again (netcontrol/workflow_graph.py).
+import type { RunFrom } from '@/api/jobs';
 import type {
   WorkflowBinding,
   WorkflowFinding,
@@ -57,6 +58,7 @@ export interface StepDraft {
   needs: WorkflowNeeds;
   // Job steps.
   savedJobId: string;
+  runFrom?: RunFrom;
   inputs: Record<string, DraftBinding>;
   partialOk: boolean;
   devices: { step: string; list: 'ok' | 'failed' } | null;
@@ -115,6 +117,7 @@ export function draftFromGraph(graph: Partial<WorkflowGraph> | null | undefined)
       return step;
     }
     step.savedJobId = s.saved_job_id != null ? String(s.saved_job_id) : '';
+    step.runFrom = s.run_from;
     step.partialOk = Boolean(s.partial_ok);
     for (const [name, b] of Object.entries(s.inputs ?? {})) {
       if (b.from === 'input') step.inputs[name] = { from: 'input', name: b.name };
@@ -153,6 +156,7 @@ export function graphFromDraft(draft: GraphDraft): WorkflowGraph {
       ...base,
       kind: 'job',
       saved_job_id: s.savedJobId ? Number(s.savedJobId) : null,
+      ...(s.runFrom && { run_from: s.runFrom }),
       inputs,
       partial_ok: s.partialOk,
       ...(s.devices && keyOf.has(s.devices.step)

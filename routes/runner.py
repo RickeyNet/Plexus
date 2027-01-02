@@ -189,6 +189,9 @@ class PlaybookResult:
     # named them. ``None``: the run did not say which devices they were.
     ok_hosts: list[str] | None = None
     failed_hosts: list[str] | None = None
+    # Set when the run did not end by itself: ``not_started`` (nothing was
+    # sent to a device) or ``interrupted`` (how far it got is not known).
+    end_reason: str | None = None
 
 
 def _first_line(message: str) -> str:
@@ -274,6 +277,15 @@ class HostOutcomes:
 
 
 # ── Base class ───────────────────────────────────────────────────────────────
+
+
+def host_concurrency_limit(configured: int | None = None) -> int:
+    if configured is None:
+        try:
+            configured = int(os.getenv("APP_PLAYBOOK_HOST_CONCURRENCY", "5"))
+        except ValueError:
+            configured = 5
+    return max(1, configured)
 
 
 class BasePlaybook:
@@ -394,13 +406,7 @@ class BasePlaybook:
         if not hosts:
             return
 
-        configured = self.host_concurrency
-        if configured is None:
-            try:
-                configured = int(os.getenv("APP_PLAYBOOK_HOST_CONCURRENCY", "5"))
-            except ValueError:
-                configured = 5
-        limit = max(1, configured)
+        limit = host_concurrency_limit(self.host_concurrency)
 
         semaphore = asyncio.Semaphore(limit)
         queue: asyncio.Queue[tuple[LogEvent | None, BaseException | None]] = asyncio.Queue()

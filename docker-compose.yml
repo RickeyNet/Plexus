@@ -91,6 +91,11 @@ services:
       # The updater (root) writes result.json, upgrade.log and rollback.json
       # into this root-owned directory; the app can only read it.
       - ./state/update-status:/app/state/update-status:ro
+      # Isolated Ansible runs: the socket of the host's runner service
+      # (plexus-runner-broker.service, installed by deploy/bootstrap.sh) in
+      # a root-owned folder the app can only read. The app asks it to run a
+      # playbook in a container of its own; it never gets the Docker socket.
+      - ./state/runner:/app/state/runner:ro
       - plexus-geoip:/app/geoip:ro
     depends_on:
       postgres:
@@ -111,6 +116,21 @@ services:
       timeout: 5s
       retries: 3
       start_period: 60s
+
+  # The image an isolated Ansible run starts from (the Built-in environment:
+  # Ansible, its collections and nothing of Plexus). Never started by
+  # compose: the profile only lets `docker compose --profile environment
+  # build runner-environment` build it and Dependabot see its base image.
+  # The host's runner service starts one container of it per run.
+  runner-environment:
+    image: ${PLEXUS_RUNNER_IMAGE:-plexus-environment/builtin:local}
+    profiles: [environment]
+    build:
+      context: .
+      dockerfile: deploy/runner/Dockerfile
+      args:
+        PLEXUS_VERSION: ${PLEXUS_VERSION:-local}
+    network_mode: none
 
   geoipupdate:
     # Optional: downloads only the ASN database, not individual IP lookups.

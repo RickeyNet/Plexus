@@ -73,6 +73,94 @@ stores the results. Pollers run no status poll; the central server runs it only 
   [agent-index/server-sizing.md](../agent-index/server-sizing.md#poll-settings-by-number-of-devices). For 1,000 devices
   with answer times up to 2 s, that guide gives 2 pollers at the 500-device cap, and so does the count above (0.15 core per 100 devices fits the cap).
 
+#### Optional job channel
+
+Jobs are off by default. This requires direct HTTPS to **one active Plexus
+process**. The normal proxy does not convey a job identity. To accept
+client certificates on the existing server, start that server with the
+`PairedHTTPS` HTTP protocol, a server certificate and a dedicated job
+client CA. For example, from the installed project, using the existing
+server environment and substituting your certificate paths:
+
+```python
+import ssl
+import uvicorn
+from netcontrol.job_channel import PairedHTTPS
+
+uvicorn.run("netcontrol.app:app", host="0.0.0.0", port=8443,
+            http=PairedHTTPS, proxy_headers=False,
+            ssl_certfile="/run/tls/server.pem", ssl_keyfile="/run/tls/server.key",
+            ssl_ca_certs="/run/tls/job-client-ca.pem", ssl_cert_reqs=ssl.CERT_OPTIONAL)
+```
+
+The certificate is optional for ordinary requests and mandatory for the
+job channel. Do not start a second app against the same database for this:
+starting the active server fences earlier workers. Restrict access to this
+listener. Disable request and response body capture, debugging, hibernation,
+swap and core dumps. Use a dedicated unprivileged account, a read-only
+installation and a token file. Workers require Linux x86-64 or arm64 with
+Landlock ABI 4 or newer, `/proc`, and the installed Python SSH dependencies.
+The worker uses the configured address and port, then denies new TCP
+connections and filesystem writes. Apply the same profile on central if a
+confirmed plan contains central devices. Root workers are refused. Install
+the same task, IOS drivers and SSH dependency versions on both ends.
+Before advertising capacity the poller starts a disposable worker to check
+the installed revisions and apply the restrictions. The job connection pins
+the approved server addresses for the life of the poller; restart and pair
+again after a server address change.
+
+1. Start the normal poller with its HTTPS central URL and add
+   `--job-certificate /run/tls/site-client.pem`. Omit this option for
+   monitoring only. HTTP lab mode never enables jobs.
+2. The console prints a public fingerprint and a certificate signing
+   request. Check the site and fingerprint out of band. Have the dedicated
+   CA sign the request for TLS client authentication for **at most 24 hours**.
+   Put the signed PEM certificate (and intermediates) at that path. The
+   private key stays in memory. Restarting the process requires a new
+   certificate and pairing; repeat before expiry.
+3. In **Settings > Monitoring > Remote pollers**, open **Jobs: Off**,
+   verify each device's SSH fingerprint and port, then allow the verified
+   job key. See [Running a job at a site](../docs/remote-pollers.md#running-a-job-at-a-site).
+   To verify a central device in a mixed plan, a signed-in admin sends
+   `PUT /api/admin/hosts/{host_id}/job-key` with its `address`, `port` and
+   OpenSSH `fingerprint`. An empty fingerprint revokes trust.
+4. Wait for **Jobs: Ready**. If unavailable, check the direct TLS listener,
+   certificate lifetime, token, worker profile and matching Plexus versions.
+   The job heartbeat is separate from monitoring. Start with one dry run.
+   Before downgrade turn off access, cancel pending jobs and let all
+   running attempts settle. An older queue does not understand remote plans.
+
+For [Ansible at a site](../docs/remote-pollers.md#ansible-at-a-site), install
+the current [runner service and image](#isolated-ansible-runs) on each
+destination, including central for a mixed plan. Give the poller account
+access to the runner's Unix socket, never to Docker. Set
+`APP_ANSIBLE_BROKER_SOCKET` in the poller process to the socket path it can
+see (default `/app/state/runner/broker.sock`). Assigned runs always require
+isolation, even with `APP_ANSIBLE_ISOLATION=auto`. Assigned containers run
+without an external network. For SSH, the poller opens connections to the
+confirmed address and port for the key check and the session. The service
+checks the session's peer and forwards only that connection through a
+temporary Unix socket. The service needs write access to `/run` and Docker
+on the same host. If the socket cannot be provided, the run is refused.
+
+**Jobs: Ready** confirms the channel, not an individual image. Install
+Built-in from the same release. For different pins, register the site's
+immutable image under `run_image.<digest>` or use a
+[signed import](#offline-ansible-environments) on a full installation.
+`check_image` alone does not permit runs. All destinations must pass an
+offline check before any device login is released. Each site repeats the
+check before claiming a device and verifies the image ID at launch.
+If the job reports a missing or incompatible environment,
+install or correct it at that site and review a new launch.
+
+`APP_PLAYBOOK_HOST_CONCURRENCY` limits the combined number of offered
+and running devices in one job across all sites and central (default 5).
+For incident response, the central database operator can inspect
+`job_release_audit` by `job_id` or `poller_id`. Each row records the
+release time, device, poller generation, launcher, approver, credential ID
+and secret IDs. Restrict access to this history. It survives job deletion
+and is never sent to the poller or to event subscribers.
+
 ### Device types: what each one adds
 
 | Device type | Disk kept per device, MiB (measured) | Poll CPU per device, status poll / full poll, s (measured) |
@@ -301,6 +389,10 @@ auto-generated by the setup script.
 | `APP_COOKIE_SECURE`        | `true`           | Mark cookies Secure (external scheme is HTTPS) |
 | `APP_HSTS`                 | `true`           | Enable HSTS header                 |
 | `APP_CORS_ORIGINS`         | (set by setup)   | Allowed browser origins            |
+| `APP_ANSIBLE_ISOLATION`    | `required` on new bootstrap and offline installs, `auto` if unset | [Isolated Ansible runs](#isolated-ansible-runs): require a working runner or allow in-server fallback when it is unavailable |
+| `APP_ANSIBLE_BROKER_SOCKET` | `/app/state/runner/broker.sock` | Path inside the app to the runner service’s Unix socket |
+| `PLEXUS_RUNNER_IMAGE`      | `plexus-environment/builtin:local` | Compose build tag for the run image. If changed, set `image` in the host’s `broker.conf` to match |
+| `PLEXUS_VERSION`           | `local` for the runner build | Version label shown in the isolated run’s log |
 | `APP_REQUIRE_API_TOKEN`    | `false`          | Gate the API behind `X-API-Token` (browser sessions don't need it) |
 | `APP_API_TOKEN`            | (empty = off)    | Static admin-equivalent token for automation and federation peers; skips CSRF, the API rate limit and the session limits. `setup.sh --with-api-token` (or `PLEXUS_ENABLE_API_TOKEN=true`) generates one; see *Server API token* below |
 | `INSTALL_CLOUD_SDKS`       | `true`           | Build arg: bake boto3/azure/google SDKs in (cloud accounts, AWS topology) |
@@ -1129,6 +1221,176 @@ host run `sudo systemctl disable --now plexus-updater.path` and
 the UI is stuck on *running*, run `sudo systemctl start
 plexus-updater.service`: it marks the interrupted request failed and
 unblocks the UI.
+
+### Isolated Ansible runs
+
+`deploy/bootstrap.sh` builds the image Ansible runs start from
+(`docker compose --profile environment build runner-environment`) and
+installs `plexus-runner-broker.service`. The service listens on
+`state/runner/broker.sock`, which the app container mounts read-only, and
+starts one container per Ansible run. The app never gets the Docker socket.
+
+- Status and log: `systemctl status plexus-runner-broker`,
+  `journalctl -u plexus-runner-broker` (run names and outcomes only, never
+  output).
+- The service needs Linux, systemd, Docker and Python 3.10 or newer.
+  [Offline bundles](#offline-ansible-environments) install it too. A registry
+  image alone does not set it up.
+- Optional host settings: create `state/runner-status/broker.conf` as root,
+  one `name = value` per line, then `sudo systemctl restart plexus-runner-broker`
+  between jobs. A restart interrupts live runs. `image` selects the local
+  image, `socket_gid` is the app user's group (1000), and `runs_subnet`
+  selects a free bridge subnet instead of Docker's automatic choice when the
+  network is first created. Ordinary central runs use an open network
+  separate from Compose; there is no target allowlist for those runs.
+  [Assigned-poller jobs](#optional-job-channel) never use this bridge.
+- Limits: `default_time_seconds = 3600`, `max_time_seconds = 86400`,
+  `default_memory_mb = 1024`, `max_memory_mb = 2048`, `tmpfs_mb = 256`
+  (split equally between `/runner` and `/tmp`), `pids = 512`, `cpus = 2`,
+  `max_output_mb = 256` and `max_runs = 8`.
+- Memory: each run may use up to its limit (1 GiB by default) beside the
+  app and Postgres. Count jobs at once times that limit when you size the
+  host.
+- `sudo bash deploy/bootstrap.sh` sets `APP_ANSIBLE_ISOLATION=required` when
+  creating a new `.env`. Existing installations keep their choice. With
+  `auto` or no setting, if the service or its image is unavailable at launch,
+  the playbook runs inside the app with access to its files and variables.
+  A run already handed to the service is never retried in the app.
+- For an earlier source install, run `sudo bash deploy/bootstrap.sh` once,
+  then `docker compose up -d` so the app sees the socket folder. Check the
+  job log for **Isolated run**. To disallow fallback, set
+  `APP_ANSIBLE_ISOLATION=required` in `.env` and run `docker compose up -d`.
+
+### Checking Ansible environments
+
+**Settings > Ansible Environments > Check** needs the runner service with
+check support. After updating its script, restart `plexus-runner-broker`
+between jobs. The service checks Built-in and exact copies against the
+configured Built-in image. A check runs without network access for at most
+30 seconds and takes one runner slot. There is no in-server fallback.
+
+After upgrading, restart `plexus-runner-broker` between jobs so it can
+enforce checked image IDs. For Built-in and exact copies, Plexus verifies
+the installed pins automatically when it has no matching check. A successful
+probe can be reused for the same image ID and pins. The service resolves
+the tag again at launch, compares IDs and runs by immutable ID. A stale image
+with a compatible runner can still fail this check. If an upgrade left an
+  old tag, run `docker compose --profile environment build runner-environment`
+  on a source install or rerun the matching bundle installer offline. Use
+  **Check** again, including on any copy with a failed check.
+
+For different pins, provision an approved local runner image on each host.
+It needs Python, Ansible, ansible-runner 2.4, the pinned packages and
+collections, and must work read-only as user 1000 with `HOME=/tmp`. If the
+image names user 1000 in `/etc/passwd`, its home there must be `/tmp` too.
+Get its immutable ID with `docker image inspect --format '{{.Id}}' IMAGE`.
+As root, add one line to `state/runner-status/broker.conf` using the
+**Content digest** under **Pinned content** and the full image ID:
+
+```text
+check_image.<64 lowercase hex digits> = sha256:<64 lowercase hex digits>
+```
+
+`check_image` permits only a fixed offline check. To approve a trusted
+image for running playbooks with device credentials, install the current
+runner service and use this entry instead, on every runner host:
+
+```text
+run_image.<64 lowercase hex digits> = sha256:<64 lowercase hex digits>
+```
+
+Only root should be able to change this file. Restart the service between
+jobs, then choose **Check** in **Settings > Ansible Environments**. The
+run entry also permits the check and takes precedence over a check-only
+entry for the same digest. The latest check must have passed for the exact
+image ID approved on the host; a failed check, changed ID or missing entry
+stops the run. Check again after changing the pins or image. Exact copies of
+Built-in use its configured image without a separate entry. Custom environments
+never fall back to running inside the server. Remove obsolete entries on the
+host when no environment uses those pins.
+
+### Offline Ansible environments
+
+**Built-in.** Use the [air-gap installer](airgap/README.md) on the offline
+Ubuntu VM. The bundle's `SHA256SUMS` covers `images/runner.tar` (the release's
+Built-in and base images), the runner service, its systemd unit and the
+transfer command. Check the archive checksum against a trusted copy before
+unpacking. `sudo bash install.sh` installs missing Python, nftables and OpenSSL
+packages from the bundle, loads the images locally and enables the service.
+`--docker-only` stops before setting up the runner. No registry, package
+mirror or signing key is needed for Built-in.
+
+New installs set `APP_ANSIBLE_ISOLATION=required`. Updates preserve your
+setting, including an unset value (`auto`), and `state/runner-status/broker.conf`.
+Schedule updates between jobs: a changed service restarts. Check
+`sudo systemctl status plexus-runner-broker` and choose **Settings > Ansible
+Environments > Built-in > Check**. An image override in `broker.conf` takes
+precedence over the bundled `plexus-environment/builtin:local`.
+
+**Transfer a custom environment.** Run these commands as a host administrator
+from the Plexus installation directory. Both hosts need the current running
+Compose app and runner. The source needs an approved `run_image` as described
+above, or a previously imported image. Saving pins does not build an image.
+Use matching CPU architectures. No Docker access or signing key goes to the app.
+
+1. Once on the **source**, create a signing key (OpenSSL 3). Reuse it for
+   later exports. Keep the private key here, outside the installation.
+
+   ```bash
+   sudo install -d -m 0700 /etc/plexus
+   sudo openssl genpkey -algorithm Ed25519 -out /etc/plexus/environment-signing.pem
+   sudo chmod 0600 /etc/plexus/environment-signing.pem
+   sudo openssl pkey -in /etc/plexus/environment-signing.pem -pubout -out environment-public.pem
+   sudo sha256sum environment-public.pem
+   ```
+
+2. Carry **only the public key** to each destination. Compare its SHA-256
+   with the source over a separate trusted channel before installing it.
+   This key authorizes images that can receive job credentials. Install it
+   once, independently of incoming environment files.
+
+   ```bash
+   sha256sum environment-public.pem
+   sudo install -d -m 0700 /etc/plexus
+   sudo install -m 0644 environment-public.pem /etc/plexus/environment-trusted.pem
+   ```
+
+3. On the source, use the current **name and version** from Settings.
+   Export checks the image without a network connection and signs one file
+   containing the pins, installed package and collection versions, source
+   image ID, configuration digest, image hash and image data. Choose a fresh
+   output path.
+
+   ```bash
+   sudo bash deploy/plexus-environment.sh export "Branch routers" 2 -o branch.plexus
+   ```
+
+4. Copy `branch.plexus` to the offline host. Import it there and on each
+   standby that needs it, using the path to the transferred file:
+
+   ```bash
+   cd /opt/plexus
+   sudo bash deploy/plexus-environment.sh import /media/transfer/branch.plexus
+   ```
+
+   A missing key, unsigned file, wrong signer, changed manifest or damaged
+   image stops import before Docker loads anything. The only permitted tag
+   is `plexus-environment/imported:<configuration digest without sha256:>`.
+   Docker can assign different image IDs on different hosts. Import verifies
+   the local image's configuration and ordered layer digests against the
+   signed content, then records its **local ID** in the root-owned file
+   `state/runner-status/imports/<content digest>`. Rerunning bootstrap
+   preserves these approvals. No service restart is needed for an import.
+   Rerun the same command after an interruption.
+
+5. Refresh **Settings > Ansible Environments** and choose **Check** before
+   using the environment. Matching pins reuse the local record; new pins
+   start at local version 1. Import never edits a task's existing pins.
+   If the name is taken by different pins, rename one environment first.
+   A different approved image or a check-only policy for the digest blocks
+   import. Review the existing approval before removing it. To revoke an
+   imported approval, remove its digest file as root; explicit `broker.conf`
+   entries take precedence and require a restart after changes.
 
 ### View Logs
 

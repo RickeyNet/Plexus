@@ -3,7 +3,6 @@
 // change, post-check and rollback example step by step, a link that would
 // close a circle, a problem the server finds shown at its step, and the
 // workflow read by someone who may not change it, and a run started by hand.
-import type { ReactNode } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
@@ -27,6 +26,7 @@ const state = vi.hoisted(() => ({
   validate: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
+  preview: vi.fn(),
   start: vi.fn(),
   confirm: vi.fn(),
 }));
@@ -53,6 +53,7 @@ vi.mock('@/api/workflows', async (importOriginal) => ({
   useCreateWorkflow: () => ({ ...idle, mutateAsync: state.create }),
   useUpdateWorkflow: () => ({ ...idle, mutateAsync: state.update }),
   useDeleteWorkflow: () => idle,
+  previewWorkflow: state.preview,
   useStartWorkflow: () => ({ ...idle, mutate: state.start }),
   // The runs under the list have their own tests (WorkflowRun.test.tsx).
   useWorkflowRuns: () => query([]),
@@ -76,17 +77,6 @@ vi.mock('@/api/settings', async (importOriginal) => ({
 }));
 vi.mock('@/components/DialogProvider-context', () => ({
   useDialogs: () => ({ confirm: state.confirm, alert: async () => {} }),
-}));
-// The real Modal portals and traps focus; render its title, body and footer in place.
-vi.mock('@/components/Modal', () => ({
-  Modal: ({ isOpen, title, children, footer }: { isOpen: boolean; title?: string; children: ReactNode; footer?: ReactNode }) =>
-    isOpen ? (
-      <div role="dialog">
-        <h2>{title}</h2>
-        {children}
-        <div className="modal-footer">{footer}</div>
-      </div>
-    ) : null,
 }));
 
 const VLAN_ID: JobInputField = { name: 'vlan_id', type: 'integer', label: 'VLAN ID', required: true, min: 2, max: 4094 };
@@ -179,6 +169,7 @@ const READER = { role: 'user', username: 'viewer', feature_access: ['jobs'] };
 const VALID = { valid: true, fields: {}, errors: [], warnings: [] };
 
 let root: Root;
+let container: HTMLElement;
 let host: HTMLElement;
 
 /** The control a label names. */
@@ -215,6 +206,13 @@ async function click(el: HTMLElement) {
   await act(async () => el.click());
 }
 
+async function pressEscape(el: HTMLElement) {
+  await act(async () => {
+    el.focus();
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+}
+
 /** Submits the form and lets the check and the save, one after the other, finish. */
 async function submit() {
   await act(async () => {
@@ -246,19 +244,70 @@ beforeEach(() => {
   state.validate.mockReset().mockResolvedValue(VALID);
   state.create.mockReset().mockResolvedValue({ id: 5, version: 1 });
   state.update.mockReset().mockResolvedValue({ id: 5, version: 4 });
+  state.preview.mockReset().mockResolvedValue({
+    confirmation: 'reviewed',
+    plans: {
+      change: {
+        task: 'Change', credential: 'ops-ssh', commit: true, run_from: 'central',
+        targets: [{ id: 7, hostname: 'branch', ip_address: '192.0.2.7', site: 'Central', port: null }],
+      },
+    },
+  });
   state.start.mockReset();
   state.confirm.mockReset().mockResolvedValue(true);
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
+  // Include the real Modal's portal and document-level Escape handling.
+  host = document.body;
+  container = host.appendChild(document.createElement('div'));
+  root = createRoot(container);
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
-  host.remove();
+  container.remove();
 });
 
 describe('building a workflow in the editor', () => {
+  it('moves focus between steps in the drawing with ArrowDown and ArrowUp', async () => {
+    state.workflow = STORED;
+    await act(async () => root.render(<WorkflowEditor mode="edit" workflowId={STORED.id} onClose={() => {}} />));
+    const first = node('s1');
+    const second = node('s2');
+    first.focus();
+
+    await act(async () => {
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(second);
+
+    await act(async () => {
+      second.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(first);
+  });
+
+  it.each(['Workflow name', 'Cancel Link'])('Escape from %s cancels only Pick in Drawing', async (control) => {
+    const onClose = vi.fn();
+    await act(async () => root.render(<WorkflowEditor mode="create" onClose={onClose} />));
+    await setValue(byLabel<HTMLInputElement>('Workflow name'), 'Two steps');
+    await addJobStep('Change', 12);
+    await addJobStep('Rollback', 14);
+    await click(button('Pick in Drawing'));
+    expect(host.textContent).toContain('In the drawing, choose');
+
+    const name = byLabel<HTMLInputElement>('Workflow name');
+    await pressEscape(control === 'Workflow name' ? name : button('Cancel Link'));
+    expect(host.textContent).not.toContain('In the drawing, choose');
+    expect(host.querySelector('[role="dialog"]')?.contains(name)).toBe(true);
+    expect(name.value).toBe('Two steps');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(state.confirm).not.toHaveBeenCalled();
+
+    // With the pick over, Escape once again offers to discard the draft.
+    await pressEscape(name);
+    expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Discard changes' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('builds the pre-check, change, post-check and rollback example and saves it', async () => {
     const onClose = vi.fn();
     await act(async () => root.render(<WorkflowEditor mode="create" onClose={onClose} />));
@@ -311,17 +360,27 @@ describe('building a workflow in the editor', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('passes a value of the pre-check to the post-check, and an edit keeps the sharing', async () => {
+  it.each([
+    { list: 'ok', outcome: 'finished' },
+    { list: 'failed', outcome: 'failed' },
+  ])('saves and reopens the pre-check output and the devices Change $outcome on', async ({ list, outcome }) => {
     state.workflow = STORED;
     await act(async () => root.render(<WorkflowEditor mode="edit" workflowId={5} onClose={() => {}} />));
     await click(node('s3'));
     await choose(byLabel<HTMLSelectElement>('Expected uplinks'), 'step:s1:uplink_count');
+    const devices = byLabel<HTMLSelectElement>('Devices');
+    expect(devices.value).toBe('');
+    expect(devices.textContent).not.toContain('Rollback');
+    await choose(devices, `${list === 'ok' ? 'failed' : 'ok'}:s2`);
+    await choose(devices, `${list}:s2`);
+    expect(devices.selectedOptions[0].textContent).toBe(`Only those Change ${outcome} on`);
     await submit();
 
     expect(state.update).toHaveBeenCalledTimes(1);
     const { id, body } = state.update.mock.calls[0][0];
     expect(id).toBe(5);
     expect(body.version).toBe(3);
+    expect(body.graph.steps[2].devices).toEqual({ step: 'change', list });
     expect(body.graph.steps[2].inputs).toEqual({
       ...FROM_INPUT,
       expected_uplinks: { from: 'step', step: 'pre_check', output: 'uplink_count' },
@@ -330,6 +389,12 @@ describe('building a workflow in the editor', () => {
     // The groups an admin chose stay, though this user cannot list them.
     expect(body.visibility).toBe('groups');
     expect(body.access_group_ids).toEqual([4]);
+
+    state.workflow = { ...STORED, graph: body.graph, version: 4 };
+    await act(async () => root.render(<WorkflowEditor key="reopened" mode="edit" workflowId={5} onClose={() => {}} />));
+    await click(node('s3'));
+    expect(byLabel<HTMLSelectElement>('Devices').value).toBe(`${list}:s2`);
+    expect(byLabel<HTMLSelectElement>('Expected uplinks').value).toBe('step:s1:uplink_count');
   });
 
   it('adds an approval step between two steps', async () => {
@@ -396,9 +461,7 @@ describe('a link that would close a circle', () => {
 
     // Escape leaves the picking and nothing else.
     await click(button('Pick in Drawing'));
-    await act(async () => {
-      node('s1').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    });
+    await pressEscape(node('s1'));
     expect(host.textContent).not.toContain('In the drawing, choose');
     await click(node('s1'));
     expect(node('s1').getAttribute('aria-pressed')).toBe('true');
@@ -505,13 +568,14 @@ describe('starting a workflow by hand', () => {
     await click(button('Start'));
   };
 
-  it('asks for its inputs and the commit tick, then sends the version that was shown', async () => {
+  it('reviews Central devices after the commit tick and sends the confirmed version', async () => {
     state.list = [STORED];
     await open();
-    expect(host.querySelector('[role="dialog"] h2')!.textContent).toBe('Start Workflow: Branch VLAN change');
+    expect(host.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Start Workflow: Branch VLAN change');
 
     // A step commits: nothing is sent until the tick says it may.
     await submit();
+    expect(state.preview).not.toHaveBeenCalled();
     expect(state.start).not.toHaveBeenCalled();
     expect(host.textContent).toContain('Tick this to let the run commit changes to devices');
 
@@ -519,21 +583,22 @@ describe('starting a workflow by hand', () => {
     await choose(byLabel<HTMLSelectElement>('Your credential'), '3');
     await click(host.querySelector<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')!);
     await submit();
+    expect(state.confirm).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('Central: #7 branch (192.0.2.7)'),
+    }));
     expect(state.start).toHaveBeenCalledTimes(1);
     expect(state.start.mock.calls[0][0]).toEqual({
       id: 5,
-      body: { version: 3, inputs: { vlan_id: 120 }, commit_confirmed: true, credential_id: 3 },
+      body: { version: 3, inputs: { vlan_id: 120 }, commit_confirmed: true, credential_id: 3, confirmation: 'reviewed' },
     });
   });
 
   it('shows why the server refused the start and keeps the dialog open', async () => {
     state.list = [{ ...STORED, saved_jobs: {} }];
-    state.start.mockImplementation((_sent: unknown, handlers: { onError: (err: Error) => void }) =>
-      handlers.onError(
-        new CustomDataError('This workflow commits changes to devices. Confirm that this run may commit.', 422, {
-          commit_confirmed: 'Confirm Start and commit.',
-        }),
-      ),
+    state.preview.mockRejectedValue(
+      new CustomDataError('This workflow commits changes to devices. Confirm that this run may commit.', 422, {
+        commit_confirmed: 'Confirm Start and commit.',
+      }),
     );
     await open();
     await submit();

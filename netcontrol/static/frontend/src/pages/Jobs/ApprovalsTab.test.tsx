@@ -8,7 +8,10 @@ import { statusTone } from '@/lib/severity';
 import { ApprovalsTab } from './ApprovalsTab';
 import { isJobCancellable, isJobFinished, isJobRetryable, jobTargetLabel } from './helpers';
 
-const state = vi.hoisted(() => ({ approvals: {} as Record<string, unknown> }));
+const state = vi.hoisted(() => ({
+  approvals: {} as Record<string, unknown>,
+  steps: {} as Record<string, unknown>,
+}));
 
 const mutation = { isPending: false, mutate: () => {} };
 
@@ -16,6 +19,9 @@ vi.mock('@/api/jobs', () => ({
   useJobApprovals: () => state.approvals,
   useApproveJob: () => mutation,
   useDenyJob: () => mutation,
+}));
+vi.mock('@/api/workflows', () => ({
+  useWorkflowApprovals: () => state.steps,
 }));
 vi.mock('@/components/DialogProvider-context', () => ({
   useDialogs: () => ({ confirm: async () => true, alert: async () => {} }),
@@ -74,6 +80,7 @@ describe('job status helpers', () => {
 describe('ApprovalsTab', () => {
   beforeEach(() => {
     state.approvals = query({ data: [PENDING] });
+    state.steps = query({ data: [] });
   });
 
   it('lists each pending job with approve and deny', () => {
@@ -90,7 +97,21 @@ describe('ApprovalsTab', () => {
 
   it('says when nothing waits', () => {
     state.approvals = query({ data: [] });
-    expect(renderToStaticMarkup(<ApprovalsTab />)).toContain('No jobs are waiting for your approval');
+    expect(renderToStaticMarkup(<ApprovalsTab />)).toContain('No jobs or workflow steps are waiting for your approval');
+  });
+
+  it('waits for both lists before saying nothing is waiting', () => {
+    state.approvals = query({ data: [] });
+    state.steps = query({ isPending: true });
+    expect(renderToStaticMarkup(<ApprovalsTab />)).not.toContain('No jobs or workflow steps');
+  });
+
+  it('keeps job approvals available when workflow steps fail to load', () => {
+    state.steps = query({ isError: true, error: new Error('Unavailable') });
+    const html = renderToStaticMarkup(<ApprovalsTab />);
+    expect(html).toContain('Failed to load workflow steps');
+    expect(html).toContain('#41 vlan-push');
+    expect(html).toContain('>Approve<');
   });
 
   it('shows the load error', () => {

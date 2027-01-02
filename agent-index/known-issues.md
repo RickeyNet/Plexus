@@ -1,38 +1,31 @@
 # Known issues
 
-Known, unfixed bugs, gaps and stale docs. Check before reporting or
-fixing a finding.
-Delete an entry in the change that fixes it; add what you find and will not
-fix. Security findings are tracked privately, not here.
+Check before reporting. Add unfixed gaps; delete on fix. Track security privately.
 
 `TODO.md` (roadmap) and `DONE.md` (history) list no bugs.
 
-Path trace (Path Mode) entries are in
-[known-issues-path-trace.md](known-issues-path-trace.md).
+[Path Mode](known-issues-path-trace.md) · [Ansible gaps](backend/ansible-isolation.md#not-built-yet)
 
 ## Bugs and parity gaps
 
 - Workflows: parts of the design
   (`docs/superpowers/specs/2026-12-30-workflows-design.md`) are not built.
-  The Approvals page does not list waiting approval steps: they are decided
-  on the run's page or through the API. A held run and one that succeeds
-  send no notice, and a workflow's notification channels are set only
-  through the API (`notify_channel_ids`). A scheduled workflow takes no inputs and one
+  A held run and one that succeeds send no notice to the workflow's channels.
+  A scheduled workflow takes no inputs and one
   credential for every step; a chat start gives no inputs. A step blocked
   because a required input has no value says `input_invalid`, not
-  `input_missing`. The queue gaps of the next item hold for a run's jobs too:
-  a second server that starts fails the first one's running jobs, which holds
-  their runs as `interrupted` although the jobs are alive, and a run
-  cancelled on one server does not stop a runner on the other.
+  `input_missing`. Outside open schedule runs, a second server starting
+  still fails running local jobs and holds their workflows as `interrupted`.
+  Cancelling a run on one server does not stop a runner on the other.
 - Job schedules: parts of the design
   (`docs/superpowers/specs/2026-12-29-job-schedules-design.md`) are not built.
-  A running scheduled job has no runner token or heartbeat, so
-  `reap_orphaned_running_jobs` fails it at any server's start like every job,
-  and a second server that joins fails the first one's running jobs. The
-  queue's capacity check is still per process. Pausing, editing or archiving
-  a schedule, and disabling or deleting its creator, cancel no job already
-  made (the start check in `netcontrol/job_schedule_guard.py` stops one of a
-  disabled creator). A cancelled running job frees its schedule at once, not
+  `reap_orphaned_running_jobs` fails scheduled jobs after 90 seconds without
+  a heartbeat rather than waiting for manual reconciliation. A lost database
+  connection can look like a stopped runner. The queue's capacity check is
+  still per process. Disabling or deleting a schedule's creator does not
+  immediately cancel a waiting job (the start
+  check in `netcontrol/job_schedule_guard.py` stops it). A cancelled running
+  job frees its schedule at once, not
   when its runner has stopped. A dynamic group is resolved when the start is
   decided and not compared again at job start.
 - Arista EOS upgrades: Activate refuses every switch in an MLAG pair and every

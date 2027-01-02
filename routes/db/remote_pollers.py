@@ -53,6 +53,8 @@ _COLUMNS = """
     p.id, p.name, p.description, p.token_hash, p.token_prefix, p.enabled, p.created_by,
     p.created_at, p.token_rotated_at, p.last_seen_at, p.agent_version, p.last_address,
     p.last_counts, p.last_error, p.poll_now_host_ids, p.failover_policy, p.backup_poller_id,
+    p.job_peer, p.job_generation, p.job_groups, p.job_secrets, p.job_contract,
+    (p.job_seen > NOW() - INTERVAL '15 seconds') AS job_fresh,
     EXTRACT(EPOCH FROM p.created_at) AS created_epoch,
     EXTRACT(EPOCH FROM p.last_seen_at) AS last_seen_epoch,
     EXTRACT(EPOCH FROM p.returned_at) AS returned_epoch
@@ -191,6 +193,9 @@ async def update_remote_poller(
     if enabled is not None:
         sets.append("enabled = ?")
         params.append(1 if enabled else 0)
+        if not enabled:
+            sets.extend(["job_peer = ''", "job_generation = job_generation + 1", "job_seen = NULL",
+                         "job_groups = '[]'", "job_secrets = '[]'", "job_contract = ''"])
     if failover is not None:
         sets.extend(["failover_policy = ?", "backup_poller_id = ?"])
         params.extend([failover[0], failover[1]])
@@ -212,7 +217,9 @@ async def set_remote_poller_token(poller_id: int, token_hash: str, token_prefix:
     db = await _dbcore.get_db()
     try:
         await db.execute(
-            "UPDATE remote_pollers SET token_hash = ?, token_prefix = ?, token_rotated_at = NOW() WHERE id = ?",
+            """UPDATE remote_pollers SET token_hash = ?, token_prefix = ?, token_rotated_at = NOW(),
+               job_peer = '', job_generation = job_generation + 1, job_seen = NULL,
+               job_groups = '[]', job_secrets = '[]', job_contract = '' WHERE id = ?""",
             (token_hash, token_prefix, int(poller_id)),
         )
         await db.commit()
@@ -313,10 +320,11 @@ async def take_remote_poller_poll_now(poller_id: int) -> list[int]:
         await db.close()
 
 
-async def get_poller_assignment_rows() -> tuple[dict[int, int], dict[int, int | None], dict[int, dict]]:
+async def get_poller_assignment_rows(*, for_jobs: bool = False) -> tuple[dict[int, int], dict[int, int | None], dict[int, dict]]:
     """``(group -> poller, host -> poller or None (central), poller id ->
     {id, name, enabled, last_seen_epoch, created_epoch, returned_epoch,
-    failover_policy, backup_poller_id})`` in three reads."""
+    failover_policy, backup_poller_id})`` in three reads. Jobs take the
+    separate job policy and heartbeat instead of monitoring failover."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute("SELECT group_id, poller_id FROM group_poller_assignments")
@@ -326,6 +334,11 @@ async def get_poller_assignment_rows() -> tuple[dict[int, int], dict[int, int | 
             int(r["host_id"]): (int(r["poller_id"]) if r["poller_id"] is not None else None)
             for r in rows_to_list(await cursor.fetchall())
         }
+        if for_jobs:
+            cursor = await db.execute("""SELECT id,name,enabled,job_peer,job_generation,job_groups,
+                    job_secrets,job_contract,(job_seen > NOW() - INTERVAL '15 seconds') AS job_fresh
+                    FROM remote_pollers""")
+            return groups, hosts, {r["id"]: dict(r) for r in await cursor.fetchall()}
         cursor = await db.execute(
             """SELECT id, name, enabled, failover_policy, backup_poller_id,
                       EXTRACT(EPOCH FROM last_seen_at) AS last_seen_epoch,

@@ -13,6 +13,7 @@ import json
 import os
 import re
 from collections.abc import Iterable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
 import routes.database as _dbcore
@@ -42,6 +43,7 @@ __all__ = [
     "get_job_failed_hosts",
     "delete_expired_jobs",
     "start_job",
+    "start_ansible_job",
     "cancel_job",
     "update_job_priority",
     "JOB_PENDING_APPROVAL",
@@ -58,6 +60,7 @@ __all__ = [
     "get_unmet_job_dependencies",
     "check_job_dependencies_met",
     "get_running_job_count",
+    "renew_job_runner",
     "reap_orphaned_running_jobs",
     "get_dashboard_stats",
 ]
@@ -77,6 +80,11 @@ JOB_FINISHED_STATUSES: tuple[str, ...] = ("success", "partial", "failed", "cance
 # before it started, or ended by a server restart. ``''``: it ran and failed.
 JOB_END_NOT_STARTED = "not_started"
 JOB_END_INTERRUPTED = "interrupted"
+
+# A workflow schedule links to the whole run rather than to each step's job.
+_OPEN_JOB_SCHEDULE = """EXISTS (
+    SELECT 1 FROM job_schedule_runs r WHERE r.closed_at IS NULL
+      AND (r.job_id = jobs.id OR r.workflow_run_id = jobs.workflow_run_id))"""
 
 
 def job_finished_condition(column: str = "status", *, finished: bool = True) -> tuple[str, tuple[str, ...]]:
@@ -155,6 +163,16 @@ def launched_by_condition(cond: str, params: tuple, username: str | None, alias:
     return (f"({cond}) AND {own}" if cond else own), (*params, username)
 
 
+def _list_rows(rows) -> list[dict]:
+    jobs = rows_to_list(rows)
+    for job in jobs:
+        job.pop("remote_nonce", None)
+        job["assigned_pollers"] = bool(job.pop("remote_plan", None))
+        if job["assigned_pollers"]:
+            job.pop("credential_id", None)
+    return jobs
+
+
 async def get_all_jobs(
     limit: int = 50,
     *,
@@ -181,7 +199,7 @@ async def get_all_jobs(
         """,  # nosec B608
             (*cond_params, limit),
         )
-        return rows_to_list(await cursor.fetchall())
+        return _list_rows(await cursor.fetchall())
     finally:
         await db.close()
 
@@ -221,6 +239,7 @@ async def create_job(
     dynamic_group_id: int | None = None,
     approval_required: bool = False,
     saved_job_id: int | None = None,
+    ansible_environment_id: int | None = None,
 ) -> int:
     """Store a new job. ``approval_required``: it waits in
     ``pending_approval`` (never started by the queue) instead of ``queued``.
@@ -253,6 +272,7 @@ async def create_job(
             approval_required=approval_required,
             saved_job_id=saved_job_id,
             template_sha256=template_sha256,
+            ansible_environment_id=ansible_environment_id,
         )
         await db.commit()
         return job_id
@@ -291,6 +311,9 @@ async def insert_job_row(
     template_sha256: str | None = None,
     workflow_run_id: int | None = None,
     workflow_step: str | None = None,
+    ansible_environment_id: int | None = None,
+    remote_plan: dict | None = None,
+    remote_nonce: str | None = None,
 ) -> int:
     """Insert a job on the caller's connection and return its id. Nothing
     is committed: the caller's transaction decides, so a job and what
@@ -304,8 +327,9 @@ async def insert_job_row(
            (playbook_id, inventory_group_id, credential_id, template_id,
             dry_run, status, priority, depends_on, queued_at, launched_by,
             host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status,
-            template_sha256, saved_job_id, workflow_run_id, workflow_step)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            template_sha256, saved_job_id, workflow_run_id, workflow_step, ansible_environment_id,
+            remote_plan, remote_nonce)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (
             playbook_id,
             inventory_group_id,
@@ -326,9 +350,17 @@ async def insert_job_row(
             saved_job_id,
             workflow_run_id,
             workflow_step,
+            ansible_environment_id,
+            json.dumps(remote_plan) if remote_plan else None,
+            remote_nonce,
         ),
     )
-    return int(cursor.lastrowid)
+    job_id = int(cursor.lastrowid)
+    if remote_plan:
+        from routes.db.remote_jobs import insert_attempts
+
+        await insert_attempts(db, job_id, remote_plan)
+    return job_id
 
 
 @tracks_changes("job", "update", id_arg="job_id")
@@ -342,6 +374,7 @@ async def finish_job(
     only_from: Iterable[str] | None = None,
     before_its_run: bool = False,
     outputs: dict | None = None,
+    end_reason: str | None = None,
 ) -> bool:
     """End a job in ``status``. ``outputs``: what the job hands to a
     workflow (``jobs.outputs_json``: the task's declared values and the
@@ -351,7 +384,10 @@ async def finish_job(
     ``before_its_run``: the queue ends it and no runner reported; its
     ``end_reason`` becomes ``not_started`` when it was still queued (nothing
     was sent to a device), else ``interrupted`` (it was marked running, and
-    how far it got is not known). Returns whether the job was changed."""
+    how far it got is not known). ``end_reason``: the runner itself says the
+    run was not started or was cut short (an isolated Ansible run that was
+    refused, or stopped by a limit or a dead runner). Returns whether the
+    job was changed."""
     params: list = [
         status,
         datetime.now(UTC).isoformat(),
@@ -359,18 +395,28 @@ async def finish_job(
         hosts_failed,
         hosts_skipped,
         json.dumps(outputs) if outputs is not None else None,
-        job_id,
     ]
     reason = (
         f", end_reason = CASE WHEN status = 'queued' THEN '{JOB_END_NOT_STARTED}' ELSE '{JOB_END_INTERRUPTED}' END"
         if before_its_run
         else ""
     )
-    condition = ""
+    if not before_its_run and end_reason in (JOB_END_NOT_STARTED, JOB_END_INTERRUPTED):
+        reason = ", end_reason = ?"
+        params.append(end_reason)
+    params.append(job_id)
+    # Once recovery has recorded an interruption, even a late result must
+    # agree with the failed run and its notice.
+    condition = " AND end_reason <> ?"
+    params.append(JOB_END_INTERRUPTED)
     if only_from is not None:
         current = tuple(only_from)
-        condition = f" AND status IN ({','.join('?' * len(current))})"
+        condition += f" AND status IN ({','.join('?' * len(current))})"
         params.extend(current)
+    if before_its_run:
+        # Another dispatcher may have won while this one was preparing.
+        # If the winner itself died before launch, its heartbeat will expire.
+        condition += f" AND NOT (status = 'running' AND {_OPEN_JOB_SCHEDULE})"
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
@@ -403,19 +449,26 @@ async def add_job_events(job_id: int, events: list[tuple[str, str, str]]) -> Non
         await db.close()
 
 
-async def get_job_events(job_id: int, limit: int = 10000) -> list[dict]:
+async def get_job_events(job_id: int, limit: int = 10000, *, after_id: int | None = None) -> list[dict]:
     """Return job events in chronological order, capped to the most recent
     ``limit``. A verbose multi-host job can emit tens of thousands of lines;
     both the REST endpoint and the WebSocket history replay bound the payload
-    so a reconnect can't stream the whole unbounded log.
+    so a reconnect can't stream the whole unbounded log. A live cursor reads
+    the *next* page instead, even if a large batch arrived while sending.
     """
     db = await _dbcore.get_db(read_only=True)
     try:
         safe_limit = max(1, int(limit))
-        cursor = await db.execute(
-            "SELECT * FROM (SELECT * FROM job_events WHERE job_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
-            (job_id, safe_limit),
-        )
+        if after_id is None:
+            cursor = await db.execute(
+                "SELECT * FROM (SELECT * FROM job_events WHERE job_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id ASC",
+                (job_id, safe_limit),
+            )
+        else:
+            cursor = await db.execute(
+                "SELECT * FROM job_events WHERE job_id=? AND id>? ORDER BY id LIMIT ?",
+                (job_id, after_id, safe_limit),
+            )
         return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
@@ -463,6 +516,53 @@ async def delete_expired_jobs(retention_days: int) -> int:
         await db.close()
 
 
+@asynccontextmanager
+async def _job_start_transaction(job_id: int):
+    """Take the same locks as a schedule change: schedule first, then job.
+    If the change won, the queued-only update sees its cancellation."""
+    db = await _dbcore.get_db()
+    try:
+        async with db.atomic():
+            await db.execute(
+                "SELECT js.id FROM job_schedule_runs r JOIN job_schedules js ON js.id = r.schedule_id "
+                "WHERE r.job_id = ? FOR UPDATE OF js",
+                (job_id,),
+            )
+            yield db
+        await db.commit()
+    finally:
+        await db.close()
+
+
+@tracks_changes("job", "update", id_arg="job_id")
+async def start_ansible_job(job_id: int) -> dict | None:
+    """Claim the job and snapshot the current version in the same statement.
+
+    A pre-upgrade queue entry has no selection and belongs to Built-in.
+    A deleted selection must never fall back to the task or Built-in.
+    """
+    async with _job_start_transaction(job_id) as db:
+        cursor = await db.execute(
+            """UPDATE jobs AS j SET status='running', started_at=?, runner_heartbeat_at=clock_timestamp(),
+                      ansible_environment_id=e.id, ansible_environment_name=e.name,
+                      ansible_environment_version=e.version
+               FROM ansible_environments e JOIN ansible_environment_versions v
+                 ON v.environment_id=e.id AND v.version=e.version
+               WHERE j.id=? AND j.status='queued' AND e.id=COALESCE(j.ansible_environment_id, 0)
+               RETURNING e.id, e.name, e.version, v.pins, v.check_result""",
+            (datetime.now(UTC).isoformat(), job_id),
+        )
+        row = row_to_dict(await cursor.fetchone())
+        if row is None:
+            cursor = await db.execute("SELECT 1 FROM jobs WHERE id=? AND status='queued'", (job_id,))
+            if await cursor.fetchone():
+                raise LookupError("Ansible environment unavailable")
+            return None
+        row["pins"] = json.loads(row["pins"])
+        row["check_result"] = json.loads(row["check_result"] or "{}")
+        return row
+
+
 @tracks_changes("job", "update", id_arg="job_id")
 async def start_job(job_id: int) -> bool:
     """Transition a queued job to running with started_at timestamp.
@@ -470,16 +570,13 @@ async def start_job(job_id: int) -> bool:
     Returns True only when this call won the queued→running transition; a
     False return means another path (a concurrent queue kick, a cancel)
     already moved the job, and the caller must NOT launch the runner."""
-    db = await _dbcore.get_db()
-    try:
+    async with _job_start_transaction(job_id) as db:
         cursor = await db.execute(
-            "UPDATE jobs SET status = 'running', started_at = ? WHERE id = ? AND status = 'queued'",
+            "UPDATE jobs SET status = 'running', started_at = ?, runner_heartbeat_at = clock_timestamp() "
+            "WHERE id = ? AND status = 'queued'",
             (datetime.now(UTC).isoformat(), job_id),
         )
-        await db.commit()
         return cursor.rowcount == 1
-    finally:
-        await db.close()
 
 
 @tracks_changes("job", "update", id_arg="job_id")
@@ -537,6 +634,10 @@ async def decide_job_approval(job_id: int, *, approve: bool, decided_by: str, co
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(sql, params)
+        if not approve and cursor.rowcount == 1:
+            await db.execute(
+                "UPDATE job_attempts SET state='not_started' WHERE job_id=? AND state='waiting'", (job_id,)
+            )
         await db.commit()
         return (cursor.rowcount or 0) == 1
     finally:
@@ -595,7 +696,7 @@ async def get_job_queue(*, group_ids: Iterable[int] | None = None, launched_by: 
                ORDER BY j.status = 'running' DESC, j.priority DESC, j.queued_at ASC""",  # nosec B608
             cond_params,
         )
-        return rows_to_list(await cursor.fetchall())
+        return _list_rows(await cursor.fetchall())
     finally:
         await db.close()
 
@@ -662,14 +763,37 @@ async def get_running_job_count() -> int:
         await db.close()
 
 
-async def reap_orphaned_running_jobs() -> list[int]:
-    """Mark jobs left in 'running' by a crashed/restarted process as 'failed'.
+async def renew_job_runner(job_id: int) -> bool | None:
+    """Renew the local runner's claim, returning whether it needs heartbeats.
 
-    A job only leaves 'running' when its in-process asyncio task calls
-    finish_job. If the process died mid-run, the row stays 'running' forever
-    and keeps counting against the concurrency gate (get_running_job_count),
-    which can permanently wedge the queue after a restart. Called once at
-    startup. Re-queuing is deliberately avoided: an interrupted config/
+    None means the claim is gone: never launch in that case. The job id
+    identifies one attempt: only the queued -> running winner calls this,
+    and a retry always gets a new id. The UPDATE races recovery on the same
+    row, so either the heartbeat wins or the job is no longer running.
+    """
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"""UPDATE jobs SET runner_heartbeat_at = clock_timestamp()
+                WHERE id = ? AND status = 'running' AND remote_plan IS NULL
+                RETURNING {_OPEN_JOB_SCHEDULE} AS scheduled""",  # nosec B608 - fixed predicate
+            (job_id,),
+        )
+        row = await cursor.fetchone()
+        await db.commit()
+        return bool(row[0]) if row is not None else None
+    finally:
+        await db.close()
+
+
+async def reap_orphaned_running_jobs(*, scheduled_only: bool = False) -> list[int]:
+    """Fail local jobs whose runner stopped reporting. Outside open schedules
+    retain the startup-only cleanup. Remote jobs have their own leases.
+
+    Check expiry in the UPDATE itself so a concurrent renewal or completion
+    that wins the row lock is respected. Use the same database clock as start.
+
+    Re-queuing is deliberately avoided: an interrupted config/
     firmware push must not silently re-execute - the operator re-runs it.
     ``end_reason`` says ``interrupted``, so a workflow run holds at that step
     instead of following its failure link.
@@ -678,14 +802,18 @@ async def reap_orphaned_running_jobs() -> list[int]:
     """
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute("SELECT id FROM jobs WHERE status = 'running'")
+        cursor = await db.execute(
+            f"""UPDATE jobs SET status = 'failed', finished_at = clock_timestamp()::text, end_reason = ?
+                WHERE status = 'running' AND remote_plan IS NULL
+                  AND CASE WHEN {_OPEN_JOB_SCHEDULE}
+                           THEN runner_heartbeat_at IS NULL
+                             OR runner_heartbeat_at <= clock_timestamp() - INTERVAL '90 seconds'
+                           ELSE ? END
+                RETURNING id""",  # nosec B608 - fixed predicate
+            (JOB_END_INTERRUPTED, not scheduled_only),
+        )
         ids = [row[0] for row in await cursor.fetchall()]
-        if ids:
-            await db.execute(
-                "UPDATE jobs SET status = 'failed', finished_at = ?, end_reason = ? WHERE status = 'running'",
-                (datetime.now(UTC).isoformat(), JOB_END_INTERRUPTED),
-            )
-            await db.commit()
+        await db.commit()
         return ids
     finally:
         await db.close()

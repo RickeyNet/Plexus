@@ -117,7 +117,7 @@ Open work stays in `TODO.md`.
 - [x] Add dashboard template variables ($group, $host) with dropdown selectors for filtering all panels.
 - [x] Add annotation support to overlay deployment/config change events on metric charts.
 
-### Network Monitoring Breadth (LibreNMS Parity)
+### Network Monitoring Breadth (Open-Source Monitoring Parity)
 - [x] Add per-port utilization graphs with historical in/out bps time-series.
 - [x] Add availability tracking with up/down state transitions and uptime % calculation.
 - [x] Add topology weathermap (color edges green → yellow → red by utilization %).
@@ -492,8 +492,8 @@ items were implemented 2026-07-08 in a follow-up pass:
 
 Goal: every place the monitoring feature lists a device, or another monitored
 thing, says why it is listed and opens its detail in one click, with fewer
-tabs, at the level of SolarWinds node details, Catalyst Center Device 360 and
-NetBrain. The director works it as one mission per item, in list order. A
+tabs and a unified device view like Catalyst Center Device 360.
+The director works it as one mission per item, in list order. A
 mission reads the rules and target layout below, its own item and the guide
 `agent-index/frontend/monitoring-ux.md` (MC-01 writes it); it greps
 `agent-index/generated/` for anything else and does not read the other items.
@@ -1088,9 +1088,10 @@ the guide and takes the nearest step that keeps the rules.
   (wiki check, `tests/test_help_docs.py`); Docs changelog entry; files:
   docs/monitoring.md, docs/meraki-topology.md, CHANGELOG.md, TODO.md.*
 - [x] **MC-22 [hard]: Parity review and next backlog** - compare the
-  monitoring feature as built with SolarWinds NPM, Catalyst Center Assurance
-  and NetBrain, capability by capability (device 360, issues and suggested
-  actions, alert correlation, maps, path analysis, capacity, reports,
+  monitoring feature as built with network performance monitors, Catalyst
+  Center Assurance and network diagnosis tools, capability by capability
+  (device 360, issues and suggested actions, alert correlation, maps,
+  path analysis, capacity, reports,
   wireless, baselines, remote pollers); write what is still missing as a
   ranked backlog in this file (a new section, each item with its Why and the
   open TODO item it extends), with the work left over by MC-01 to MC-21.
@@ -1142,10 +1143,9 @@ the guide and takes the nearest step that keeps the rules.
 
 ## Monitoring Parity Backlog (2026-12-12 to 2026-12-18, from MC-22)
 
-What the monitoring feature still lacked against SolarWinds NPM, Catalyst
-Center Assurance and NetBrain, and the work MC-01 to MC-21 (`DONE.md`) left over, most
-valuable first. Each gap was checked against the code on 2026-12-12; the
-"Extends" item was the open TODO item it belongs to (finished there or here,
+Gaps found in the MC-22 comparison and work left over from MC-01 to MC-21
+(`DONE.md`), most valuable first. Each gap was checked against the code on
+2026-12-12; the "Extends" item was the open TODO item it belongs to (finished there or here,
 not both). Already at parity, not listed: device 360 (health header with every
 open reason, Timeline, row details, `netcontrol/host_health.py`), what to
 check per alert (`netcontrol/alert_guidance.py`), root cause of a down host
@@ -1200,8 +1200,8 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
   them and no user guide names them: a rule can be made only through the API
   and no chart shows the learned normal band. Add the rules as a Kind of
   Configure > Rules and draw the band on the device Overview chart and the
-  alert detail of a deviation. *Why: SolarWinds and Catalyst Center show
-  "normal for this hour" next to the value; built but unreachable is lost.*
+  alert detail of a deviation. *Why: showing "normal for this hour" next to
+  the value, as in Catalyst Center, makes a deviation easier to judge.*
   Extends: **Interface alert follow-ups (2026-11-30)** (no per-interface
   baseline either).
   *Done 2026-12-14: Configure > Rules has Kind Baseline rules (list, create,
@@ -1352,7 +1352,7 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
   cut, a core switch's interfaces) stay separate rows; there is no incident
   record (no `incident` table or route). Group alerts by root cause, site
   and time window into one incident with its own page, count and notice.
-  *Why: Catalyst Center Issues and SolarWinds alert grouping keep a
+  *Why: grouping related alerts, as in Catalyst Center Issues, keeps a
   50-alert outage to one line.* Extends: **User-defined alert correlation
   rules**.
   *Done 2026-12-13: `monitoring_incidents` (migration 0206) and
@@ -1394,8 +1394,8 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
   open a trace between two addresses; a path test's hops are not drawn on
   the map. Give the trace a URL (`?trace_src=&trace_dst=`), link it from a
   path test detail, a probe and the device page, and overlay a run's hops.
-  *Why: NetBrain's A-to-B path and SolarWinds NetPath start from the
-  problem, not from an empty form.* Extends: **Network path testing
+  *Why: start a trace from the problem with both endpoints already
+  filled in.* Extends: **Network path testing
   (traceroute/MTR as a service)**.
   *Done 2026-12-15: `/topology?trace_src=&trace_dst=&trace_traffic=` opens
   Path Mode on the trace and follows the open one; `?path_test=&path_run=`
@@ -1417,8 +1417,8 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
   in component state, so an interface utilization alert, the interface row
   detail (`?if=`) and Capacity cannot open the top talkers of that
   interface. Put the flow view's interface and window in the URL and link
-  them from those three. *Why: SolarWinds NPM links an interface to NTA's
-  top talkers in one click.* Extends: **Interface alert follow-ups
+  them from those three. *Why: see the interface's top talkers during
+  the spike in one click.* Extends: **Interface alert follow-ups
   (2026-11-30)**.
   *Done 2026-12-14: the Flow tab keeps its view, window and interface in
   the URL (`?view=`, `?window=`, `?if=` / `?if_index=`; each Interfaces row
@@ -1441,9 +1441,9 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
 - [x] **MP-08 [M]: Interface capacity estimates** - Monitoring > Capacity
   estimates CPU, memory, routes, interfaces up and tunnels per host
   (`CAPACITY_METRICS`, `pages/Monitoring/capacity.ts`); no interface's
-  utilization trend or days to its threshold is estimated. *Why: link
-  exhaustion is the capacity question SolarWinds' capacity forecasting
-  answers first.* Extends: **Interface alert follow-ups (2026-11-30)** (no
+  utilization trend or days to its threshold is estimated. *Why: the first
+  capacity question is when a link will run out of bandwidth.*
+  Extends: **Interface alert follow-ups (2026-11-30)** (no
   percentile metric per interface).
   *Done 2026-12-14: new `GET /api/metrics/interface-capacity` fits a line
   per interface through the daily tier's utilization (p95, avg or max) in
@@ -1468,10 +1468,9 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
   the read-only show commands on the device from the alert or keeps their
   output with it. Add per-entry show commands (per driver) that a user with
   the jobs feature runs from the alert page, the output stored on the alert,
-  optionally run when the alert is raised. *Why: NetBrain's triggered
-  diagnosis and Catalyst Center's suggested actions collect the evidence at
-  alert time, before the state changes.* Extends: **Alert-triggered
-  auto-remediation**.
+  optionally run when the alert is raised. *Why: running diagnostics at
+  alert time captures evidence before the device state changes.*
+  Extends: **Alert-triggered auto-remediation**.
   *Done 2026-12-15: the alert page has a **Show commands** section (`jobs`;
   `jobs.write` to run): each what-to-check entry names topics, each CLI
   driver the allow-listed commands of a topic, with the alert's interface put
@@ -1504,8 +1503,8 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
   (`docs/reports.md`: "The web UI has no schedule editor") and nothing mails
   a run. Add the schedule editor, delivery by a notification channel or
   email, and SLA, alert (count, MTTR, top talkers of alerts) and capacity
-  report types. *Why: scheduled availability, SLA and alert reports are
-  core in SolarWinds NPM.* Extends: **Scheduled report delivery (email)**.
+  report types. *Why: teams need regular availability, SLA and alert
+  reports without running them by hand.* Extends: **Scheduled report delivery (email)**.
   *Slice 1 done 2026-12-15: the **Schedules** tab on Reports (create, edit,
   disable, delete; `PUT /api/reports/{id}`; `docs/reports.md`).
   Slice 2 done 2026-12-15: a scheduled run is delivered through the
@@ -1570,9 +1569,8 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
 - [x] **MP-12 [L]: Remote pollers do the rest** - a remote poller runs the
   SNMP and ping poll only (`netcontrol/remote_poller.py` has no probe, path
   test, syslog, trap or flow part); probes and path tests run from the
-  central server. *Why: SolarWinds additional polling engines run every
-  check from the site, so "slow from the clinic" is measured at the
-  clinic.* Extends: **Distributed polling agents**.
+  central server. *Why: to investigate "slow from the clinic", run the
+  checks from the clinic.* Extends: **Distributed polling agents**.
   *Done 2026-12-14: probes and path tests take a `poller_id` (migration
   0215, **Run from** in their forms); the poller runs them on their interval
   and central stores and alerts on the results as its own, with the
@@ -1599,8 +1597,8 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
   (`routes/db/geolocation.py`), but nothing draws them: the topology and
   floor plans place devices, no page places sites on a map with their
   health state (the up / down counts read `hosts.status`, not
-  `host_health`), and a site opens no list of its flagged devices. *Why: SolarWinds'
-  worldwide map is the NOC's first screen for multi-site networks.* Extends:
+  `host_health`), and a site opens no list of its flagged devices. *Why: a
+  map lets the NOC see which sites need attention at a glance.* Extends:
   **Geolocation and floor plan mapping**.
   Part 1 of 3 done 2026-12-16: `GET /api/geo/overview` states each site by the
   health of its readable hosts (`health_state`, `health_counts`; the pin counts
@@ -1936,8 +1934,8 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
   System health view (Settings or Monitoring > Configure) shows them with the
   receiver drop counts and queue depths, an admin-readable API returns them,
   and an alert is raised when the poll loop has not finished a sweep in a set
-  number of intervals. *Why: SolarWinds' polling engine status and Catalyst
-  Center's system health say when monitoring itself is behind.*
+  number of intervals. *Why: poller status and system health show when
+  monitoring itself is falling behind.*
   *Done 2026-12-13: every sweep (scheduled or manual) stores its duration and
   host counts (targets, due, polled, failed, backed off, late, not due, remote)
   in `poll_sweeps`; the poll loop, escalation, SLA rollup, baseline, watchdog
@@ -2222,8 +2220,8 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
   alerts of its hosts or groups and to leave its time out of SLA and
   availability, a suppression can recur (daily, weekly, monthly), the device
   header already shows either in force, both guides say so. *Why:
-  SolarWinds' scheduled unmanage and mute, Catalyst Center's maintenance
-  mode.*
+  planned downtime can require muting alerts, excluding time from SLA
+  calculations, or both.*
   *Done 2026-12-13: a window has `silence_alerts` (while open, a
   suppression of every metric for its groups, global with none, added by
   `get_active_alert_suppressions` so every reader and the device health
@@ -2258,7 +2256,8 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
   "held for N minutes" condition kept in the database, a no-data condition
   and a rate-of-change condition; a **Test** action shows when it would have
   fired over the stored history; existing rules behave as before (migration
-  tested). *Why: SolarWinds' trigger and reset conditions.*
+  tested). *Why: separate trigger and reset thresholds keep an alert from
+  repeatedly opening and closing near the threshold.*
   *Done 2026-12-13: a whole-host rule carries `critical_value` (raises or escalates
   to critical), `reset_value` (an open alert resolves only back past it),
   `duration_minutes` (start stored in the new `alert_rule_holds`) and `rule_type`
@@ -2984,8 +2983,8 @@ MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65.
 - [x] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
   where metrics of several devices and interfaces share one timeline with a
   common cursor, a second axis and the marks of MP-58, its selection in the
-  URL, opened from a device, an interface and an alert. *Why: SolarWinds
-  PerfStack.*
+  URL, opened from a device, an interface and an alert. *Why: a shared
+  timeline shows which metrics changed together and which changed first.*
   Slice 1 of 4 done 2026-12-18: **Compare Metrics** page (`/metric-compare`, Observe):
   device metrics and interface in, out and utilization of several devices on one
   timeline, added and removed one by one, series in the URL (`s=`), one chart per

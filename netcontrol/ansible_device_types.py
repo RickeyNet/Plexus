@@ -76,6 +76,18 @@ UNSUPPORTED_DEVICE_TYPES: dict[str, str] = {
 }
 
 
+def inventory_hosts_by_key(hosts: Iterable[dict]) -> dict[str, dict]:
+    """Use the same ordered host keys to build a job inventory and read its results."""
+    by_key: dict[str, dict] = {}
+    for host in hosts:
+        address = host.get("ip_address") or ""
+        key = host.get("hostname") or address
+        if key in by_key:
+            key = f"{key}_{address}"
+        by_key[key] = host
+    return by_key
+
+
 def map_network_os(device_type: str) -> str:
     """The ``ansible_network_os`` of a Netmiko device type (the type itself
     when it is not mapped)."""

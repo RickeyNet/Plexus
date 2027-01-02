@@ -24,10 +24,13 @@ Covers:
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import json
 import time
 from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import netcontrol.app as app_module
@@ -35,7 +38,7 @@ import netcontrol.routes.monitoring as monitoring
 import netcontrol.routes.state as state
 import pytest
 import routes.database as db
-from netcontrol import custom_oids, remote_poller as rp, remote_pollers
+from netcontrol import custom_oids, job_channel, job_worker, remote_jobs, remote_poller as rp, remote_pollers
 from netcontrol.remote_poller_protocol import (
     MAX_INTERFACES,
     RESULTS_PATH,
@@ -43,10 +46,12 @@ from netcontrol.remote_poller_protocol import (
     InvalidResult,
     clean_result,
 )
+from netcontrol.routes import jobs, remote_pollers as poller_routes
 from netcontrol.routes.metrics_engine import _parse_db_time
 from netcontrol.routes.monitoring import _track_availability_from_poll
 
 import snmp_health_fakes as fakes
+from mcp_helpers import user_client
 from test_meraki_topology import _CsrfClient, api  # noqa: F401 - the fixture is used by name
 
 
@@ -368,6 +373,1182 @@ def _setup(client) -> dict:
     assigned = client.put(f"/api/inventory/{ids['north']}/poller", json={"poller_id": ids["poller"]})
     assert assigned.status_code == 200, assigned.text
     return ids
+
+
+@pytest.fixture
+def site_job(api, monkeypatch):  # noqa: F811
+    """An actual interactive launch. Drive the dispatcher by hand, without sleeps or network SSH."""
+    from routes.crypto import encrypt
+
+    ids = _setup(api)
+    call = api._c.portal.call
+
+    async def seed():
+        admin = await db.get_user_by_username("admin")
+        ids["credential"] = await db.create_credential("north login", "operator", encrypt("example-only"),
+                                                       owner_id=admin["id"])
+        ids["task"] = await db.create_playbook("North template", "template_configurator.py")
+        ids["template"] = await db.create_template("north commands", "description example")
+
+    async def no_queue():
+        pass
+
+    call(seed)
+    monkeypatch.setattr(jobs, "_process_job_queue", no_queue)
+    monkeypatch.setattr(jobs, "_shutting_down", False)
+    monkeypatch.setattr(poller_routes, "_job_rates", {})
+    for key, octet in (("n1", 21), ("n2", 22)):
+        assert api.put(f"/api/admin/hosts/{ids[key]}/job-key", json={
+            "address": f"192.0.2.{octet}", "port": 2222, "fingerprint": "SHA256:" + ("a" if octet == 21 else "b") * 43,
+        }).status_code == 200
+    ids["body"] = {"playbook_id": ids["task"], "credential_id": ids["credential"], "template_id": ids["template"],
+                   "host_ids": [ids["n1"], ids["n1"], ids["n2"]]}
+    ids["policy"] = f"/api/admin/remote-pollers/{ids['poller']}/jobs"
+    return api, ids, call
+
+
+def _pair_site(site_job):
+    client, ids, call = site_job
+    assert client.put(ids["policy"], json={"generation": 0, "peer": "b" * 64,
+                                           **ids.get("grants", {})}).status_code == 200
+    peer = call(db.get_remote_poller, ids["poller"])
+    assert call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True) is None
+    return peer
+
+
+def _admit_site(site_job):
+    client, ids, call = site_job
+    peer = _pair_site(site_job)
+    client = ids.get("launcher", client)
+    preview = client.post("/api/jobs/remote/preview", json=ids["body"])
+    assert preview.status_code == 200, preview.text
+    assert len(preview.json()["plan"]["targets"]) == 2
+    body = {"launch": ids["body"], "confirmation": preview.json()["confirmation"]}
+    launched = client.post("/api/jobs/remote/launch", json=body)
+    assert launched.status_code == 201, launched.text
+    assert client.post("/api/jobs/remote/launch", json=body).status_code == 409
+    jid = launched.json()["job_id"]
+    assert call(db.admit_remote_job, jid, remote_jobs._epoch)
+    return peer, jid
+
+
+def test_automatic_split_keeps_one_result_and_workflow_device_lists(site_job, monkeypatch):
+    client, ids, call = site_job
+    monkeypatch.setattr(job_worker, "available", AsyncMock(return_value=True))
+    call(db.set_host_poller, ids["n2"], "central")
+    ids["body"]["run_from"] = "auto"
+    peer, jid = _admit_site(site_job)
+    detail = client.get(f"/api/jobs/{jid}").json()
+    assert [(h["id"], h["site"]) for h in json.loads(detail["remote_plan"])["targets"]] == [
+        (ids["n1"], "north-poller"), (ids["n2"], "Central"),
+    ]
+    for site, device, result in ((peer, "n1", "success"), (remote_jobs._local, "n2", "failed")):
+        attempt = call(db.remote_job_offer, site, remote_jobs._epoch, job_worker.CONTRACT, True)
+        payload = call(remote_jobs.exchange, site, "claim", attempt)["payload"]
+        assert payload["target"]["id"] == ids[device]
+        assert call(remote_jobs.exchange, site, result, attempt) == {"lease": 0}
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "partial"
+    parent = call(db.get_job, jid)
+    assert (parent["hosts_ok"], parent["hosts_failed"]) == (1, 1)
+    assert json.loads(parent["outputs_json"]) == {
+        "values": {}, "devices_ok": [ids["n1"]], "devices_failed": [ids["n2"]],
+    }
+
+
+def test_manual_central_overrides_saved_automatic_without_editing_it(site_job):
+    client, ids, call = site_job
+    peer = _pair_site(site_job)
+    saved = client.post("/api/saved-jobs", json={**ids["body"], "host_ids": [ids["n1"]],
+                                                 "name": "Check north", "run_from": "auto"})
+    assert saved.status_code == 201, saved.text
+    sid = saved.json()["id"]
+    path = f"/api/saved-jobs/{sid}"
+    auto = client.post(f"{path}/preview", json={"version": 1}).json()
+    assert auto["plan"]["targets"][0]["site"] == "north-poller"
+    body = {"version": 1, "run_from": "central"}
+    preview = client.post(f"{path}/preview", json=body).json()
+    assert preview["plan"]["targets"][0]["site"] == "Central"
+    assert client.post(f"{path}/launch", json={**body, "confirmation": auto["confirmation"]}).status_code == 409
+    launched = client.post(f"{path}/launch", json={**body, "confirmation": preview["confirmation"]})
+    assert launched.status_code == 201, launched.text
+    job = call(db.get_job, launched.json()["job_id"])
+    assert job["saved_job_id"] == sid and job["remote_plan"] is None
+    assert call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True) is None
+    assert client.get(path).json()["run_from"] == "auto"
+    reader = user_client(client, features=["jobs", "jobs.write"])
+    assert reader.post(f"{path}/preview", json=body).status_code == 404
+
+
+@pytest.mark.parametrize("mode", ["central", "auto"])
+def test_reviewed_dynamic_group_rechecks_write_access_without_adding_devices(site_job, mode, monkeypatch):
+    from routes.crypto import encrypt
+
+    client, ids, call = site_job
+    group = client.post("/api/dynamic-groups", json={"name": "South devices", "filter": {"groups": [ids["south"]]}})
+    launcher = user_client(client, "south-user", features=["jobs", "jobs.write"], write_groups=[ids["south"]])
+    uid = call(db.get_user_by_username, "south-user")["id"]
+    credential = call(db.create_credential, "south login", "operator", encrypt("example-only"), "", uid)
+    body = {"playbook_id": ids["task"], "template_id": ids["template"], "credential_id": credential,
+            "run_from": mode, "dynamic_group_id": group.json()["id"]}
+    review = launcher.post("/api/jobs/remote/preview", json=body).json()
+    assert [(h["id"], h["site"]) for h in review["plan"]["targets"]] == [(ids["s1"], "Central")]
+    launched = launcher.post("/api/jobs/remote/launch", json={"launch": body, "confirmation": review["confirmation"]})
+    assert launched.status_code == 201, launched.text
+    jid = launched.json()["job_id"]
+    job = call(db.get_job, jid)
+    assert job["remote_plan"] is None and job["status"] == "queued"
+    call(_site_sql, "UPDATE hosts SET group_id=? WHERE id=?", ids["south"], ids["n1"])
+    assert [h["id"] for h in call(jobs._resolve_job_hosts, job)] == [ids["s1"]]
+    call(_site_sql, "UPDATE hosts SET group_id=? WHERE id=?", ids["north"], ids["s1"])
+    runner = AsyncMock()
+    monkeypatch.setattr(jobs, "_run_job", runner)
+    assert call(jobs._prepare_and_start, job)
+    assert call(db.get_job, jid)["status"] == "failed"
+    assert "write access" in call(db.get_job_events, jid)[-1]["message"]
+    runner.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["central", "auto"])
+def test_saved_central_ansible_keeps_inventory_name_and_reviewed_ids(site_job, mode):
+    client, ids, call = site_job
+    _site_ansible(site_job)
+    body = dict(ids["body"])
+    body.pop("host_ids")
+    call(_site_sql, "UPDATE playbooks SET content=? WHERE id=?",
+         "- hosts: site-south\n  tasks:\n    - debug: {msg: checked}\n", body["playbook_id"])
+    saved = client.post("/api/saved-jobs", json={**body, "name": "Read south", "run_from": mode,
+                                                "inventory_group_id": ids["south"]})
+    assert saved.status_code == 201, saved.text
+    path = f"/api/saved-jobs/{saved.json()['id']}"
+    review = client.post(f"{path}/preview", json={"version": 1}).json()
+    launched = client.post(f"{path}/launch", json={"version": 1, "confirmation": review["confirmation"]})
+    assert launched.status_code == 201, launched.text
+    job = call(db.get_job, launched.json()["job_id"])
+    assert job["remote_plan"] is None and job["group_name"] == "site-south"
+    assert job["inventory_group_id"] == ids["south"]
+    call(_site_sql, "UPDATE hosts SET group_id=? WHERE id=?", ids["south"], ids["n2"])
+    assert [h["id"] for h in call(jobs._resolve_job_hosts, job)] == [ids["s1"]]
+
+
+def test_automatic_offline_fallback_needs_fresh_confirmation(site_job, monkeypatch):
+    client, ids, call = site_job
+    monkeypatch.setattr(job_worker, "available", AsyncMock(return_value=True))
+    peer = _pair_site(site_job)
+    body = {**ids["body"], "run_from": "auto"}
+    online = client.post("/api/jobs/remote/preview", json=body).json()
+    call(_site_sql, "UPDATE remote_pollers SET job_seen=NULL WHERE id=?", peer["id"])
+    assert client.post("/api/jobs/remote/launch", json={
+        "launch": body, "confirmation": online["confirmation"],
+    }).status_code == 409
+    assert client.post("/api/jobs/remote/preview", json=ids["body"]).status_code == 409
+    offline = client.post("/api/jobs/remote/preview", json=body).json()
+    assert [h["site"] for h in offline["plan"]["targets"]] == ["Central", "Central"]
+    launched = client.post("/api/jobs/remote/launch", json={"launch": body, "confirmation": offline["confirmation"]})
+    jid = launched.json()["job_id"]
+    assert call(db.admit_remote_job, jid, remote_jobs._epoch)
+    assert call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True) is None
+    key = call(db.remote_job_offer, remote_jobs._local, remote_jobs._epoch, job_worker.CONTRACT, True)
+    assert call(remote_jobs.exchange, remote_jobs._local, "claim", key)["payload"]["target"]["port"] == 2222
+    assert call(remote_jobs.exchange, remote_jobs._local, "success", key) == {"lease": 0}
+    assert call(remote_jobs.cancel, jid, "admin") == "cancelled"
+
+
+def test_workflow_step_overrides_central_and_consumes_one_review(site_job):
+    client, ids, call = site_job
+    _pair_site(site_job)
+    saved = client.post("/api/saved-jobs", json={**ids["body"], "host_ids": [ids["n1"]], "name": "North check"})
+    sid = saved.json()["id"]
+    other = client.post("/api/saved-jobs", json={**ids["body"], "host_ids": [ids["n2"]], "name": "Local check",
+                                                 "run_from": "auto"})
+    graph = {"format": 1, "steps": [
+        {"key": "check", "name": "Check", "kind": "job", "saved_job_id": sid, "run_from": "auto"},
+        {"key": "local", "name": "Local", "kind": "job", "saved_job_id": other.json()["id"], "run_from": "central"},
+    ], "links": [{"from": "check", "to": "local", "on": "success"}]}
+    workflow = client.post("/api/workflows", json={"name": "North workflow", "graph": graph})
+    assert workflow.status_code == 201, workflow.text
+    path = f"/api/workflows/{workflow.json()['id']}"
+    body = {"version": 1, "credential_id": ids["credential"]}
+    reader = user_client(client, features=["jobs", "jobs.write"])
+    assert reader.post(f"{path}/preview", json=body).status_code == 404
+    review = client.post(f"{path}/preview", json=body).json()
+    assert review["plans"]["check"]["targets"][0]["site"] == "north-poller"
+    assert [(h["id"], h["site"]) for h in review["plans"]["local"]["targets"]] == [(ids["n2"], "Central")]
+    assert client.post(f"{path}/start", json=body).status_code == 409
+    body["confirmation"] = review["confirmation"]
+    call(_site_sql, "UPDATE hosts SET hostname=? WHERE id=?", "renamed-local", ids["n2"])
+    assert client.post(f"{path}/start", json=body).status_code == 409
+    body.pop("confirmation")
+    body["confirmation"] = client.post(f"{path}/preview", json=body).json()["confirmation"]
+    started = client.post(f"{path}/start", json=body)
+    assert started.status_code == 201, started.text
+    assert client.post(f"{path}/start", json=body).status_code == 409
+    jid = started.json()["steps"][0]["job_id"]
+    job = call(db.get_job, jid)
+    assert job["workflow_run_id"] == started.json()["id"] and job["saved_job_id"] == sid
+    assert [r["poller_id"] for r in call(db.remote_job_results, jid)] == [ids["poller"]]
+    assert call(jobs._cancel_job, jid, "admin")
+    assert call(db.remote_job_results, jid)[0]["state"] == "cancelled"
+
+
+def test_central_only_override_lists_devices_and_can_be_scheduled(site_job):
+    client, ids, _ = site_job
+    saved = client.post("/api/saved-jobs", json={**ids["body"], "host_ids": [ids["n1"]], "name": "Check north",
+                                                 "run_from": "auto"})
+    graph = {"format": 1, "steps": [{"key": "check", "name": "Check", "kind": "job",
+                                     "saved_job_id": saved.json()["id"], "run_from": "central"}], "links": []}
+    workflow = client.post("/api/workflows", json={"name": "Central check", "graph": graph})
+    wid = workflow.json()["id"]
+    review = client.post(f"/api/workflows/{wid}/preview", json={"version": 1, "credential_id": ids["credential"]})
+    assert [(h["id"], h["site"]) for h in review.json()["plans"]["check"]["targets"]] == [(ids["n1"], "Central")]
+    schedule = client.post("/api/job-schedules", json={
+        "name": "Hourly check", "workflow_id": wid, "workflow_version": 1, "credential_id": ids["credential"],
+        "time_zone": "UTC", "rule": {"kind": "hourly", "minute": 0},
+    })
+    assert schedule.status_code == 201, schedule.text
+
+
+@pytest.mark.parametrize(("last", "status"), [("success", "success"), ("failed", "partial")])
+def test_site_job_single_release_and_duplicate_receipts(site_job, last, status):
+    _, ids, call = site_job
+    peer, jid = _admit_site(site_job)
+    epoch = remote_jobs._epoch
+
+    async def race(attempt):
+        return await asyncio.gather(*(remote_jobs.exchange(peer, "claim", attempt) for _ in range(2)),
+                                    return_exceptions=True)
+
+    for hid, outcome in ((ids["n1"], "success"), (ids["n2"], last)):
+        attempt = call(db.remote_job_offer, peer, epoch, job_worker.CONTRACT, True)
+        assert attempt == call(db.remote_job_offer, peer, epoch, job_worker.CONTRACT, True)
+        claims = call(race, attempt)
+        payloads = [c["payload"] for c in claims if isinstance(c, dict) and "payload" in c]
+        assert len(payloads) == 1
+        payload = payloads[0]
+        assert payload["target"]["id"] == hid and payload["target"]["port"] == 2222
+        assert payload["login"]["password"] == "example-only"
+        assert payload["commands"] == ["description example"]
+        assert call(remote_jobs.exchange, peer, "renew", attempt)["lease"] > 0
+        for _ in range(2):
+            assert call(db.remote_job_transition, peer, attempt, epoch, jid, outcome) == 0
+        assert call(db.remote_job_transition, peer, attempt, epoch, jid, "unknown") is None
+    assert call(db.settle_remote_job, jid, epoch) == status
+    parent = call(db.get_job, jid)
+    assert (parent["hosts_ok"], parent["hosts_failed"]) == ((2, 0) if last == "success" else (1, 1))
+    events = call(db.get_job_events, jid)
+    assert len(events) == 4 and "example-only" not in str((parent, events))
+
+
+@pytest.mark.parametrize("loss", ["lease", "restart", "rotation"])
+def test_lost_poller_keeps_success_and_never_reissues(site_job, loss):
+    _, ids, call = site_job
+    peer, jid = _admit_site(site_job)
+    epoch = remote_jobs._epoch
+    first = call(db.remote_job_offer, peer, epoch, job_worker.CONTRACT, True)
+    assert call(remote_jobs.exchange, peer, "claim", first)["payload"]
+    assert call(db.remote_job_transition, peer, first, epoch, jid, "success") == 0
+    second = call(db.remote_job_offer, peer, epoch, job_worker.CONTRACT, True)
+    assert call(remote_jobs.exchange, peer, "claim", second)["payload"]
+
+    async def expire():
+        conn = await db.get_db()
+        try:
+            await conn.execute("UPDATE job_attempts SET deadline=0 WHERE attempt=?", (second,))
+            await conn.commit()
+        finally:
+            await conn.close()
+
+    if loss == "restart":
+        call(remote_jobs.takeover)
+    elif loss == "rotation":
+        call(db.set_remote_poller_token, ids["poller"], "replacement", "new")
+    else:
+        call(expire)
+    assert call(db.remote_job_transition, peer, second, epoch, jid, "success") is None
+    assert call(db.remote_job_transition, peer, second, epoch, jid, "claim") is None
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "failed"
+    assert call(db.get_job, jid)["end_reason"] == "interrupted"
+    assert [r["state"] for r in call(db.remote_job_results, jid)] == ["success", "unknown"]
+    assert "check the device before retrying" in call(db.get_job_events, jid)[-1]["message"]
+
+
+def test_site_jobs_off_token_only_and_revocation(site_job, monkeypatch):
+    client, ids, call = site_job
+    assert client.post("/api/jobs/remote/preview", json=ids["body"]).status_code == 409
+    message = {"action": "pull", "contract": job_worker.CONTRACT, "attempt": "", "free": True}
+    assert _poller_call(client, ids["token"], "post", job_worker.JOB_PATH, json=message,
+                        headers={"X-Client-Cert": "b" * 64}).status_code == 403
+    transport = client._c._transport
+    app = transport.app
+
+    async def verified(scope, receive, send):
+        await app({**scope, "plexus.job_peer": "b" * 64}, receive, send)
+
+    monkeypatch.setattr(transport, "app", verified)
+    assert _poller_call(client, ids["token"], "post", job_worker.JOB_PATH, json=message).status_code == 403
+    peer, jid = _admit_site(site_job)
+    reply = _poller_call(client, ids["token"], "post", job_worker.JOB_PATH, json=message)
+    assert reply.status_code == 200 and set(reply.json()) == {"attempt"}
+    assert reply.headers["cache-control"] == "no-store"
+    mismatch = {**message, "action": "claim", "attempt": reply.json()["attempt"], "contract": "old-driver"}
+    response = _poller_call(client, ids["token"], "post", job_worker.JOB_PATH, json=mismatch)
+    assert response.status_code == 409 and "example-only" not in response.text
+    assert call(db.remote_job_results, jid)[0]["state"] == "offered"
+    assert client.put(ids["policy"], json={"generation": 1, "peer": ""}).status_code == 200
+    message.update(action="claim", attempt=reply.json()["attempt"])
+    refused = _poller_call(client, ids["token"], "post", job_worker.JOB_PATH, json=message)
+    assert refused.status_code == 403 and "example-only" not in refused.text
+    assert call(db.remote_job_transition, peer, message["attempt"], remote_jobs._epoch, jid, "claim") is None
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "failed"
+    assert call(db.get_job, jid)["end_reason"] == "not_started"
+    work = _poller_call(client, ids["token"])
+    assert work.status_code == 200 and "example-only" not in work.text
+
+
+def test_changed_assignment_invalidates_preview(site_job):
+    client, ids, _ = site_job
+    _pair_site(site_job)
+    preview = client.post("/api/jobs/remote/preview", json=ids["body"]).json()
+    assert client.put(f"/api/hosts/{ids['n1']}/poller", json={"mode": "central"}).status_code == 200
+    response = client.post("/api/jobs/remote/launch",
+                           json={"confirmation": preview["confirmation"], "launch": ids["body"]})
+    assert response.status_code == 409
+
+
+def _site_ansible(site_job):
+    from netcontrol.ansible_environments import builtin_pins
+
+    _, ids, call = site_job
+    content = "- hosts: all\n  tasks:\n    - cisco.ios.ios_command:\n        commands: ['show version']\n"
+    task = call(db.create_playbook, "Read version", "read-version.yml", "", [], content, "ansible")
+    env, _ = call(db.save_ansible_environment, "Site image", "", {**builtin_pins(), "packages": []})
+    ids["body"].pop("template_id")
+    ids["body"].update(playbook_id=task, ansible_environment_id=env)
+    return env
+
+
+def test_site_ansible_binds_selection_before_release_and_cancel(site_job):
+    client, ids, call = site_job
+    env = _site_ansible(site_job)
+    reader = user_client(client, "site-reader", features=["jobs", "jobs.write"], write_groups=[ids["north"]])
+    assert reader.post("/api/jobs/remote/preview", json=ids["body"]).status_code == 403
+    peer, jid = _admit_site(site_job)
+    job = client.get(f"/api/jobs/{jid}").json()
+    assert job["ansible_environment_id"] == env and job["ansible_environment_version"] == 1
+    assert json.loads(job["remote_plan"])["environment"] == {"name": "Site image", "id": env, "version": 1}
+
+    async def release():
+        probe = await remote_jobs.exchange(peer, "pull", "", free=True)
+        assert probe["preflight"]
+        await remote_jobs.exchange(peer, "environment_ready", probe["attempt"],
+                                   environment_digest=probe["environment"]["digest"])
+        offer = await remote_jobs.exchange(peer, "pull", "", free=True)
+        assert set(offer) == {"attempt", "environment", "preflight"} and not offer["preflight"]
+        assert "show version" not in json.dumps(offer) and "operator" not in json.dumps(offer)
+        attempt = offer["attempt"]
+        with pytest.raises(LookupError):
+            await remote_jobs.exchange(peer, "claim", attempt, environment_digest="0" * 64)
+        claim = await remote_jobs.exchange(peer, "claim", attempt, environment_digest=offer["environment"]["digest"])
+        assert claim["payload"]["environment"] == offer["environment"]
+        assert claim["payload"]["target"]["port"] == 2222
+        assert claim["payload"]["playbook"] == [{"cisco.ios.ios_command": {"commands": ["show version"]}}]
+        return attempt
+
+    attempt = call(release)
+    assert client.post(f"/api/jobs/{jid}/cancel").json()["status"] == "cancelling"
+    assert call(remote_jobs.exchange, peer, "renew", attempt) == {"lease": 0}
+    call(remote_jobs.exchange, peer, "cancelled", attempt)
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "cancelled"
+
+
+def test_site_ansible_missing_runner_refuses_before_login(site_job, monkeypatch, tmp_path):
+    _, _, call = site_job
+    _site_ansible(site_job)
+    peer, jid = _admit_site(site_job)
+    monkeypatch.setattr(job_channel, "available", AsyncMock(return_value=True))
+    monkeypatch.setenv("APP_ANSIBLE_BROKER_SOCKET", str(tmp_path / "absent.sock"))
+    monkeypatch.setenv("APP_ANSIBLE_ISOLATION", "auto")
+    actions = []
+
+    async def send(action, attempt, **updates):
+        actions.append(action)
+        return await remote_jobs.exchange(peer, action, attempt, free=True, **updates)
+
+    offer = call(send, "pull", "")
+    assert offer["preflight"]
+
+    async def check():
+        await job_channel.supervise(offer["attempt"], send, offer["environment"], preflight=offer["preflight"])
+
+    call(check)
+    assert actions == ["pull", "runner_unavailable"]
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "failed"
+    assert call(db.get_job, jid)["end_reason"] == "not_started"
+    assert all(not row["issued_at"] for row in call(db.remote_job_results, jid))
+    assert any("Ansible runner is unavailable" in e["message"] for e in call(db.get_job_events, jid))
+
+
+@pytest.mark.parametrize("ready_first", [True, False])
+def test_ansible_every_site_must_be_ready_before_release(site_job, monkeypatch, ready_first):
+    _, _, call = site_job
+    monkeypatch.setenv("APP_PLAYBOOK_HOST_CONCURRENCY", "1")
+    _site_ansible(site_job)
+    west = _second_site(site_job)
+    east, jid = _admit_site(site_job)
+
+    async def check():
+        async def pull(peer):
+            return await remote_jobs.exchange(peer, "pull", "", free=True)
+
+        if ready_first:
+            probe = await pull(east)
+            assert probe["preflight"]
+            digest = probe["environment"]["digest"]
+            with pytest.raises(LookupError):
+                await remote_jobs.exchange(east, "environment_ready", probe["attempt"], environment_digest="0" * 64)
+            await remote_jobs.exchange(east, "environment_ready", probe["attempt"], environment_digest=digest)
+            assert (await pull(east))["attempt"] is None
+            assert "payload" not in await remote_jobs.exchange(east, "claim", probe["attempt"], environment_digest=digest)
+        missing = await pull(west)
+        assert missing["preflight"]
+        await remote_jobs.exchange(west, "environment_missing", missing["attempt"])
+        assert (await pull(east))["attempt"] is None
+
+    call(check)
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "failed"
+    assert all(r["state"] == "not_started" and not r["issued_at"] for r in call(db.remote_job_results, jid))
+    assert not call(_site_sql, "SELECT * FROM job_release_audit WHERE job_id=?", jid)
+
+
+@pytest.mark.parametrize(("dry_run", "config_started", "expected"), [(False, True, 2), (True, True, 1), (False, False, 1)])
+async def test_ansible_inconclusive_configuration_failure(monkeypatch, dry_run, config_started, expected):
+    from netcontrol import job_ansible
+    from routes.runner import PlaybookResult
+
+    from routes import ansible_runner_backend
+
+    monkeypatch.setattr(job_ansible, "_known_host", lambda *_: "verified")
+    device = object()
+
+    async def failed(play, *args, task_started, pinned, device_socket):
+        assert pinned and device_socket is device
+        for task in json.loads(play)[0]["tasks"]:
+            if "cisco.ios.ios_config" in task and not config_started:
+                break
+            task_started(task["name"])
+        # Ansible can exit normally with a failed/unreachable device after
+        # sending configuration, without any runner interruption reason.
+        return PlaybookResult(status="failed", hosts_failed=1)
+
+    monkeypatch.setattr(ansible_runner_backend, "_execute_isolated", failed)
+    payload = {"job_id": 4, "playbook": [{"cisco.ios.ios_config": {"lines": ["description example"]}}],
+               "login": {"username": "operator", "password": "example-only"}, "target": {}, "runner": {},
+               "dry_run": dry_run}
+    assert await job_ansible.run(payload, lambda _: None, object(), device) == expected
+
+
+@pytest.mark.parametrize("stop_on", ["progress", "renew"])
+async def test_ansible_missing_stop_receipt_expires_unknown(monkeypatch, stop_on):
+    monkeypatch.setattr(job_channel, "available", AsyncMock(return_value=True))
+    monkeypatch.setattr(job_channel.job_ansible, "prepare", AsyncMock(return_value={"expected_image": "local"}))
+    stopped = asyncio.Event()
+    pipe = asyncio.StreamReader()
+    child = SimpleNamespace(stdout=pipe, stdin=SimpleNamespace(write=lambda _: None), returncode=None)
+    selection = {"digest": "a" * 64}
+    actions = []
+
+    def terminate():
+        child.returncode = 2  # the worker lost its broker while stopping
+        stopped.set()
+        pipe.feed_eof()
+
+    async def wait():
+        if stop_on == "renew" and not stopped.is_set():
+            raise TimeoutError
+        await stopped.wait()
+        return child.returncode
+
+    async def send(action, attempt, **updates):
+        actions.append(action)
+        if action == "claim":
+            return {"payload": {"contract": job_worker.CONTRACT, "environment": selection, "playbook": []}}
+        if action == "progress":
+            return {"ack": 1, "stop": True}
+        return {"lease": 30 if actions.count("renew") == 1 else 0}
+
+    child.terminate, child.wait = terminate, wait
+    if stop_on == "progress":
+        pipe.feed_data(b'"ansible_task"\n')
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=child))
+    await job_channel.supervise("attempt", send, selection)
+    assert stopped.is_set() and actions == ["claim", "renew", stop_on]
+
+
+@pytest.mark.parametrize("change", ["version", "playbook", "override"])
+def test_site_ansible_preview_freezes_task_and_environment(site_job, change):
+    from netcontrol.ansible_environments import builtin_pins
+
+    client, ids, call = site_job
+    env = _site_ansible(site_job)
+    _pair_site(site_job)
+    preview = client.post("/api/jobs/remote/preview", json=ids["body"]).json()
+    if change == "version":
+        call(db.save_ansible_environment, "Site image", "", builtin_pins(), env, 1)
+    elif change == "playbook":
+        call(_site_sql, "UPDATE playbooks SET content=? WHERE id=?",
+             "- hosts: all\n  tasks:\n    - ansible.builtin.debug: {msg: changed}", ids["body"]["playbook_id"])
+    else:
+        ids["body"]["ansible_environment_id"] = 0
+    response = client.post("/api/jobs/remote/launch",
+                           json={"launch": ids["body"], "confirmation": preview["confirmation"]})
+    assert response.status_code == 409
+
+
+def test_cancel_stops_issued_device_and_withdraws_rest(site_job):
+    client, _, call = site_job
+    peer, jid = _admit_site(site_job)
+    epoch = remote_jobs._epoch
+    attempt = call(db.remote_job_offer, peer, epoch, job_worker.CONTRACT, True)
+    assert call(remote_jobs.exchange, peer, "claim", attempt)["payload"]
+    assert client.post(f"/api/jobs/{jid}/cancel").json()["status"] == "cancelling"
+    assert call(remote_jobs.exchange, peer, "renew", attempt) == {"lease": 0}
+    assert call(db.remote_job_transition, peer, attempt, epoch, jid, "success") is None
+    assert call(db.remote_job_transition, peer, attempt, epoch, jid, "cancelled") == 0
+    assert call(db.settle_remote_job, jid, epoch) == "cancelled"
+    assert call(db.remote_job_offer, peer, epoch, job_worker.CONTRACT, True) is None
+
+
+def test_site_cancel_before_start_wakes_dependency(site_job, monkeypatch):
+    client, ids, call = site_job
+    _pair_site(site_job)
+    preview = client.post("/api/jobs/remote/preview", json=ids["body"]).json()
+    launch = {"launch": ids["body"], "confirmation": preview["confirmation"]}
+    jid = client.post("/api/jobs/remote/launch", json=launch).json()["job_id"]
+    dependent = call(db.create_job, ids["task"], ids["north"], None, None, True, "admin", 2, [jid])
+    dispatched = asyncio.Event()
+
+    async def dispatch():
+        await jobs._process_job_queue_inner()
+        dispatched.set()
+
+    async def wait_for_dispatch():
+        await asyncio.wait_for(dispatched.wait(), timeout=5)
+
+    monkeypatch.setattr(jobs, "_process_job_queue", dispatch)
+    assert client.post(f"/api/jobs/{jid}/cancel").json()["status"] == "cancelled"
+    call(wait_for_dispatch)
+    assert call(db.get_job, dependent)["status"] == "failed"
+
+
+async def _site_sql(query, *params):
+    conn = await db.get_db()
+    try:
+        rows = await (await conn.execute(query, params)).fetchall()
+        await conn.commit()
+        return [dict(r) for r in rows]
+    finally:
+        await conn.close()
+
+
+def _second_site(site_job):
+    client, ids, call = site_job
+    pid = client.post("/api/admin/remote-pollers", json={"name": "south-poller"}).json()["poller"]["id"]
+    assert client.put(f"/api/admin/remote-pollers/{pid}/jobs",
+                      json={"generation": 0, "peer": "c" * 64}).status_code == 200
+    peer = call(db.get_remote_poller, pid)
+    assert call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True) is None
+    call(db.set_host_poller, ids["n2"], "poller", pid)
+    return peer
+
+
+def test_site_key_alias_rejected_across_pollers_and_unresolved_leases(site_job):
+    client, ids, call = site_job
+    call(db.move_hosts, [ids["n2"]], ids["south"])
+    other = _second_site(site_job)
+    peer, jid = _admit_site(site_job)
+    epoch = remote_jobs._epoch
+    # Only the second group receives work before its poller disconnects.
+    attempt = call(db.remote_job_offer, other, epoch, job_worker.CONTRACT, True)
+    assert call(remote_jobs.exchange, other, "claim", attempt)["payload"]["target"]["id"] == ids["n2"]
+    call(remote_jobs.fence, jid)
+    call(db.delete_group, ids["north"])
+    assert {r["host_id"]: r["state"] for r in call(db.remote_job_results, jid)} == {
+        ids["n1"]: "not_started", ids["n2"]: "unknown",
+    }
+    # A second inventory record reaches the same key through another site.
+    call(db.set_job_pin, ids["s1"], "192.0.2.23", 2222, "SHA256:" + "b" * 43)
+    call(db.set_host_poller, ids["s1"], "poller", peer["id"])
+    body = {**ids["body"], "host_ids": [ids["n2"], ids["s1"]]}
+    assert client.post("/api/jobs/remote/preview", json=body).status_code == 409
+    body["host_ids"] = [ids["s1"]]
+    preview = client.post("/api/jobs/remote/preview", json=body).json()
+    assert preview["plan"]["targets"][0]["unknown_job"] == jid
+    launch = {"launch": body, "confirmation": preview["confirmation"]}
+    assert client.post("/api/jobs/remote/launch", json=launch).status_code == 409
+    replacement = client.post("/api/jobs/remote/launch", json={**launch, "inspected": True}).json()["job_id"]
+    with pytest.raises(ValueError, match="lease"):
+        call(db.admit_remote_job, replacement, epoch)
+    call(_site_sql, "UPDATE job_attempts SET deadline=0 WHERE attempt=?", attempt)
+    assert call(db.admit_remote_job, replacement, epoch)
+
+
+@pytest.mark.parametrize("sweep", [True, False])
+def test_unstarted_plan_loses_one_site(site_job, sweep):
+    _, _, call = site_job
+    other = _second_site(site_job)
+    peer, jid = _admit_site(site_job)
+    epoch = remote_jobs._epoch
+    offer = call(db.remote_job_offer, peer, epoch, job_worker.CONTRACT, True)
+    call(_site_sql, "UPDATE remote_pollers SET job_seen=NULL WHERE id=?", other["id"])
+    if sweep:
+        assert call(db.settle_remote_job, jid, epoch) == "failed"
+        assert "payload" not in call(remote_jobs.exchange, peer, "claim", offer)
+    else:
+        with pytest.raises(LookupError):
+            call(remote_jobs.exchange, peer, "claim", offer)
+    assert {a["state"] for a in call(db.remote_job_results, jid)} == {"not_started"}
+    assert not call(_site_sql, "SELECT * FROM job_release_audit WHERE job_id=?", jid)
+
+
+def test_site_concurrency_is_shared_by_pollers(site_job, monkeypatch):
+    _, _, call = site_job
+    monkeypatch.setenv("APP_PLAYBOOK_HOST_CONCURRENCY", "1")
+    other = _second_site(site_job)
+    peer, _ = _admit_site(site_job)
+    args = (remote_jobs._epoch, job_worker.CONTRACT, True)
+    first = call(db.remote_job_offer, peer, *args)
+    assert first and not call(db.remote_job_offer, other, *args)
+    assert call(remote_jobs.exchange, peer, "claim", first)["payload"]
+    assert not call(db.remote_job_offer, other, *args)
+    call(remote_jobs.exchange, peer, "success", first)
+    assert call(db.remote_job_offer, other, *args)
+
+
+def test_launcher_loses_write_scope_during_resolution(site_job, monkeypatch):
+    from routes.crypto import encrypt
+
+    client, ids, call = site_job
+    ids["launcher"] = user_client(client, "site-owner", features=["jobs", "jobs.write"], write_groups=[ids["north"]])
+    uid = call(db.get_user_by_username, "site-owner")["id"]
+    ids["grants"] = {"groups": call(db.get_user_group_ids, uid)}
+    ids["body"]["credential_id"] = call(db.create_credential, "site-owned", "operator", encrypt("example-only"), "", uid)
+    call(db.set_group_poller, ids["south"], ids["poller"])
+    peer, jid = _admit_site(site_job)
+    resolve = remote_jobs.resolve_secret_bodies
+
+    async def move(*args, **kwargs):
+        result = await resolve(*args, **kwargs)
+        await _site_sql("UPDATE hosts SET group_id=? WHERE id=?", ids["south"], ids["n2"])
+        return result
+
+    monkeypatch.setattr(remote_jobs, "resolve_secret_bodies", move)
+    attempt = call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True)
+    with pytest.raises(LookupError):
+        call(remote_jobs.exchange, peer, "claim", attempt)
+    assert not call(_site_sql, "SELECT * FROM job_release_audit WHERE job_id=?", jid)
+    assert not any(a["issued_at"] for a in call(db.remote_job_results, jid))
+
+
+def test_site_release_requires_restricted_audit(site_job, monkeypatch):
+    from routes.crypto import encrypt
+    from routes.db import remote_jobs as ledger
+
+    _, ids, call = site_job
+    sid = call(db.create_secret_variable, "site_value", encrypt("sample-value"))
+    ids["grants"] = {"secrets": [sid]}
+    ids["body"]["template_id"] = call(db.create_template, "site commands", "description {{secret.site_value}}")
+    peer, jid = _admit_site(site_job)
+    attempt = call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True)
+    with monkeypatch.context() as patch:
+        patch.setattr(ledger, "_release_audit", AsyncMock(side_effect=RuntimeError("audit unavailable")))
+        with pytest.raises(RuntimeError, match="audit unavailable"):
+            call(remote_jobs.exchange, peer, "claim", attempt)
+    assert call(db.remote_job_results, jid)[0]["state"] == "offered"
+    payload = call(remote_jobs.exchange, peer, "claim", attempt)["payload"]
+    assert payload["commands"] == ["description sample-value"]
+    assert payload["mask"] == ["sample-value"]
+    audit, = call(_site_sql, "SELECT * FROM job_release_audit WHERE job_id=?", jid)
+    assert json.loads(audit["secret_ids"]) == [sid] and audit["credential_id"] == ids["credential"]
+    assert "sample-value" not in str(audit)
+
+
+def test_site_history_does_not_share_plan_with_reader(site_job):
+    client, ids, _ = site_job
+    _, jid = _admit_site(site_job)
+    reader = user_client(client, "site-reader", features=["jobs"], read_groups=[ids["north"]])
+    for rows in (reader.get("/api/jobs").json(), reader.get("/api/jobs/queue").json()["jobs"]):
+        job = next(row for row in rows if row["id"] == jid)
+        assert job["assigned_pollers"] and not {"remote_plan", "remote_nonce", "credential_id"}.intersection(job)
+        assert "north login" not in str(job)
+    assert reader.get(f"/api/jobs/{jid}").status_code in (403, 404)
+    assert reader.get(f"/api/jobs/{jid}/events").status_code in (403, 404)
+    assert reader.post(f"/api/jobs/{jid}/cancel").status_code in (403, 404)
+    detail = client.get(f"/api/jobs/{jid}").json()
+    assert "remote_nonce" not in detail
+    assert "fingerprint" not in detail["remote_plan"] and "secrets" not in detail["remote_plan"]
+
+
+def test_site_progress_replay_missing_range_gap_and_final(site_job):
+    _, _, call = site_job
+    peer, jid = _admit_site(site_job)
+    attempt = call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True)
+    call(remote_jobs.exchange, peer, "claim", attempt)
+
+    async def progress(start, *codes):
+        return await remote_jobs.exchange(peer, "progress", attempt, sequence=start, codes=codes)
+
+    assert call(progress, 2, "connected") == {"ack": 0, "next": 1}
+    for _ in range(2):
+        assert call(progress, 1, "connecting", "connected")["ack"] == 2
+    assert call(progress, 5, "gap", "saving")["ack"] == 6
+    for _ in range(2):
+        assert call(db.remote_job_transition, peer, attempt, remote_jobs._epoch, jid, "success") is None
+        assert call(_finish_site, peer, attempt, 7) == {"lease": 0}
+    events = [e["message"] for e in call(db.get_job_events, jid)]
+    assert len(events) == 7 and sum("Output incomplete" in line for line in events) == 2
+    with pytest.raises(LookupError):
+        call(progress, 8, "waiting")
+
+
+async def test_site_progress_window_replays_after_lost_ack():
+    updates = job_channel._Progress()
+    reader = asyncio.StreamReader()
+    reader.feed_data(b'"waiting"\n' * 264)
+    reader.feed_eof()
+    await updates.read(reader)
+    send = AsyncMock(side_effect=[httpx.ReadTimeout("lost"), *({"ack": n} for n in range(8, 265, 16))])
+    with pytest.raises(httpx.ReadTimeout):
+        await updates.flush(send, "offer")
+    for _ in range(17):
+        await updates.flush(send, "offer")
+    assert send.await_args_list[0] == send.await_args_list[1]
+    assert send.await_args_list[0].kwargs == {"sequence": 8, "codes": ["gap"]}
+    assert updates.ack == updates.sequence == 264
+
+
+def _line(text):
+    return {"level": "info", "message": text}
+
+
+async def test_site_supervisor_drains_offline_lines_before_finish(monkeypatch):
+    monkeypatch.setattr(job_channel, "available", AsyncMock(return_value=True))
+    pipe = asyncio.StreamReader()
+    child = SimpleNamespace(stdout=pipe, stdin=SimpleNamespace(write=lambda _: None), returncode=None)
+
+    async def finish():
+        pipe.feed_data(b'{"level":"info","message":"Last line."}\n')
+        pipe.feed_eof()
+        child.returncode = 0
+        return 0
+
+    child.wait = finish
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=child))
+    deliveries = []
+
+    async def exchange(action, attempt, **updates):
+        if action == "claim":
+            return {"payload": {"contract": job_worker.CONTRACT}}
+        if action == "renew":
+            return {"lease": 30}
+        deliveries.append((action, updates))
+        if len(deliveries) == 1:
+            raise httpx.ConnectError("offline")
+        return {"ack": 1}
+
+    await job_channel.supervise("attempt", exchange)
+    batch = ("progress", {"sequence": 1, "codes": [_line("Last line.")]})
+    assert deliveries == [batch, batch, ("success", {"sequence": 1})]
+
+
+async def test_site_worker_masks_split_before_pipe(monkeypatch):
+    from routes.runner import LogEvent
+
+    class Task:
+        async def run(self, *_):
+            yield LogEvent("info", "Signed in as operator; example-")
+            yield LogEvent("info", "only and site-\nvalue!")
+            yield LogEvent("info", "Enable: " + b"enable-value".hex() + ".")
+            yield LogEvent("info", "Device output:\nunsafe transcript")
+            yield LogEvent("info", "  unsafe command")
+            yield LogEvent("error", "unsafe exception")
+
+    monkeypatch.setattr(job_worker, "_installed_task", lambda: Task)
+    monkeypatch.setattr(job_worker, "_connector", lambda *_: None)
+    payload = {"contract": job_worker.CONTRACT, "target": {"device_type": "cisco_ios"}, "relaxed_matching": False,
+               "login": {"username": "operator", "password": "example-only", "secret": "enable-value"},
+               "mask": ["site-value"], "commands": ["description site-value"], "dry_run": True}
+    frames = []
+    assert await job_worker.execute(payload, None, [time.monotonic() + 30], output=frames.append) is False
+    assert frames == [_line("Signed in as ********; ********"), _line("******** and ********"),
+                      _line("********!"), _line("Enable: ********.")]
+
+
+@pytest.mark.parametrize("username", ["operator", "site-operator"])
+async def test_site_worker_holds_overlapping_login_and_stages_before_pipe(monkeypatch, username):
+    from routes.runner import LogEvent
+
+    frames = []
+
+    class Task:
+        async def run(self, targets, login, commands, dry_run):
+            yield LogEvent("info", f"Signed in as {username}")
+            login["_job_progress"]("connected")
+            assert frames == ["connecting"]
+            yield LogEvent("info", "-private!")
+            yield LogEvent("info", "operator-private")
+            yield LogEvent("info", "-extension!")
+            yield LogEvent("info", "Applying template configuration ...")
+            login["_job_progress"]("configuring")
+            yield LogEvent("info", "Ready!")
+            yield LogEvent("info", "Device output:\nfiltered transcript")
+            yield LogEvent("info", f"{username}-pri")
+            login["_job_progress"]("saving")
+            assert frames[-1] == _line("Ready!")
+            yield LogEvent("info", "vate!")
+            yield LogEvent("info", f"User: {username}")
+
+    monkeypatch.setattr(job_worker, "_installed_task", lambda: Task)
+    monkeypatch.setattr(job_worker, "_connector", lambda *_: None)
+    payload = {"contract": job_worker.CONTRACT, "target": {"device_type": "cisco_ios"}, "relaxed_matching": False,
+               "login": {"username": username, "password": "operator-private", "secret": ".private"},
+               "mask": ["private-extension"], "commands": ["description private-extension"], "dry_run": False}
+    assert await job_worker.execute(payload, None, [time.monotonic() + 30], frames.append, frames.append)
+    assert frames == ["connecting", _line("Signed in as ********"), "connected", _line("********!"),
+                      _line("********"), _line("********!"),
+                      _line("Applying template configuration ..."), "configuring", _line("Ready!"),
+                      _line("********"), "saving", _line("********!"), _line("User: ********")]
+
+
+@pytest.mark.parametrize("username", ["operator", "site-operator"])
+def test_site_history_orders_stages_inside_split_password(site_job, username):
+    from routes.crypto import encrypt
+
+    _, ids, call = site_job
+
+    async def credential():
+        admin = await db.get_user_by_username("admin")
+        return await db.create_credential("overlapping login", username, encrypt("operator-private"),
+                                          owner_id=admin["id"])
+
+    ids["body"]["credential_id"] = call(credential)
+    peer, jid = _admit_site(site_job)
+    attempt = call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True)
+    call(remote_jobs.exchange, peer, "claim", attempt)
+
+    async def post(number, *frames):
+        return await remote_jobs.exchange(peer, "progress", attempt, sequence=number, codes=frames)
+
+    assert call(post, 1, _line(f"Login: {username}"), "connected")["ack"] == 2
+    assert len(call(db.get_job_events, jid)) == 1  # Only the release is safe to show yet.
+    for _ in range(2):
+        assert call(post, 2, "connected", _line("-private!"))["ack"] == 3
+    for _ in range(2):
+        assert call(post, 5, "gap", _line(f"{username}-pri"), "configuring")["ack"] == 7
+    assert call(db.get_job_events, jid)[-1]["message"] == "Output incomplete. Some job output was lost."
+    for _ in range(2):
+        assert call(post, 7, "configuring", _line("vate!"), _line(f"User: {username}"), "saving")["ack"] == 10
+    call(_finish_site, peer, attempt, 10)
+    messages = [row["message"] for row in call(db.get_job_events, jid)]
+    assert messages[1:] == ["Login: ********", "SSH connected.", "********!",
+                            "Output incomplete. Some job output was lost.",
+                            "********", "Applying configuration.", "********!",
+                            "User: ********", "Saving configuration.", "Succeeded."]
+
+
+def test_site_output_replays_disconnect_once_and_live(site_job):
+    client, _, call = site_job
+    peer, jid = _admit_site(site_job)
+    attempt = call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True)
+    call(remote_jobs.exchange, peer, "claim", attempt)
+
+    async def reconnect():
+        window = job_channel._Progress()
+
+        async def write(*messages):
+            pipe = asyncio.StreamReader()
+            for text in messages:
+                pipe.feed_data((json.dumps(_line(text)) + "\n").encode())
+            pipe.feed_eof()
+            await window.read(pipe)
+
+        async def send(action, key, **updates):
+            return await remote_jobs.exchange(peer, action, key, **updates)
+
+        async def lost_ack(*args, **kwargs):
+            await send(*args, **kwargs)
+            raise httpx.ReadTimeout("lost response")
+
+        await write("First.")
+        await window.flush(send, attempt)
+        await write("Second.")
+        with pytest.raises(httpx.ConnectError):
+            await window.flush(AsyncMock(side_effect=httpx.ConnectError("offline")), attempt)
+        await write("Third.", "Fourth.")
+        with pytest.raises(httpx.ReadTimeout):
+            await window.flush(lost_ack, attempt)
+        await window.flush(send, attempt)
+        assert window.ack == 4
+
+    with client._c.websocket_connect(f"/ws/jobs/{jid}") as ws:
+        assert "Released" in ws.receive_json()["message"]
+        assert ws.receive_json()["status"] == "running"
+        call(reconnect)
+        expected = ["First.", "Second.", "Third.", "Fourth."]
+        assert [ws.receive_json()["message"] for _ in expected] == expected
+        assert client.post(f"/api/jobs/{jid}/cancel").json()["status"] == "cancelling"
+        assert call(_finish_site, peer, attempt, 4) == {"stop": True}
+
+        async def stopped():
+            await remote_jobs.exchange(peer, "cancelled", attempt, sequence=4)
+
+        call(stopped)
+        assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "cancelled"
+        # Both devices were cancelled, but there is only one parent completion.
+        for _ in range(3):
+            assert "Cancel" in ws.receive_json()["message"]
+        assert ws.receive_json() == {"type": "job_complete", "job_id": jid, "status": "cancelled"}
+    history = client.get(f"/api/jobs/{jid}/events").json()
+    assert [r["message"] for r in history[1:5]] == expected
+
+
+def test_site_split_across_retried_interleaved_batches(site_job, monkeypatch):
+    from routes.db import remote_jobs as ledger
+
+    _, _, call = site_job
+    other = _second_site(site_job)
+    peer, jid = _admit_site(site_job)
+    epoch = remote_jobs._epoch
+    first = call(db.remote_job_offer, peer, epoch, job_worker.CONTRACT, True)
+    second = call(db.remote_job_offer, other, epoch, job_worker.CONTRACT, True)
+    for site, key in ((peer, first), (other, second)):
+        call(remote_jobs.exchange, site, "claim", key)
+
+    async def post(site, key, number, *codes):
+        return await remote_jobs.exchange(site, "progress", key, sequence=number, codes=codes)
+
+    assert call(post, peer, first, 1, _line("One example-"))["ack"] == 1
+    assert call(post, other, second, 1, _line("Two operator."))["ack"] == 1
+    with monkeypatch.context() as patch:
+        patch.setattr(ledger, "_event", AsyncMock(side_effect=RuntimeError("write failed")))
+        with pytest.raises(RuntimeError, match="write failed"):
+            call(post, peer, first, 2, _line("only!"), "saving")
+    assert call(db.remote_job_attempt, peer, first, epoch)["last_sequence"] == 1
+    for _ in range(2):
+        assert call(post, peer, first, 2, _line("only!"), "saving")["ack"] == 3
+    messages = [e["message"] for e in call(db.get_job_events, jid)]
+    assert messages[2:] == ["Two ********.", "One ********", "********!", "Saving configuration."]
+    assert "example-" not in str(messages) and "only!" not in str(messages)
+    assert call(post, peer, first, 4, _line("Before example-"))["ack"] == 4
+    assert call(post, peer, first, 6, "gap", _line("only!"))["ack"] == 7
+    tail = [e["message"] for e in call(db.get_job_events, jid)][len(messages):]
+    assert any("Output incomplete" in text for text in tail)
+    assert "example-" not in str(tail) and "only!" not in str(tail)
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_site_cancel_kills_running_worker_after_contact(site_job, monkeypatch, offline):
+    _, _, call = site_job
+    peer, jid = _admit_site(site_job)
+    attempt = call(db.remote_job_offer, peer, remote_jobs._epoch, job_worker.CONTRACT, True)
+    monkeypatch.setattr(job_channel, "available", AsyncMock(return_value=True))
+
+    async def run():
+        child = SimpleNamespace(stdout=asyncio.StreamReader(), stdin=SimpleNamespace(write=lambda _: None),
+                                returncode=None, wait=AsyncMock(side_effect=[TimeoutError, -9]))
+
+        def kill():
+            child.returncode = -9
+            child.stdout.feed_eof()
+
+        child.kill = kill
+        spawn = AsyncMock(return_value=child)
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+        actions = []
+
+        async def send(action, key, **updates):
+            actions.append(action)
+            if actions == ["claim", "renew", "renew"]:
+                assert await remote_jobs.cancel(jid, "admin") == "cancelling"
+                if offline:
+                    raise httpx.ConnectError("offline")
+            if action == "cancelled":
+                assert child.returncode == -9
+            return await remote_jobs.exchange(peer, action, key, **updates)
+
+        await job_channel.supervise(attempt, send)
+        assert actions == ["claim", "renew", "renew", *(["renew"] if offline else []), "cancelled"]
+        spawn.assert_awaited_once()
+
+    call(run)
+    assert call(db.settle_remote_job, jid, remote_jobs._epoch) == "cancelled"
+    assert [r["state"] for r in call(db.remote_job_results, jid)] == ["cancelled", "cancelled"]
+
+
+@pytest.mark.parametrize("stop_on", ["progress", "renew"])
+async def test_site_cancel_drains_full_resend_window(monkeypatch, stop_on):
+    """Six seconds of paced batches exceed one renewal interval, but fit the lease."""
+    monkeypatch.setattr(job_channel, "available", AsyncMock(return_value=True))
+    pipe = asyncio.StreamReader()
+    stopped = asyncio.Event()
+    child = SimpleNamespace(stdout=pipe, stdin=SimpleNamespace(write=lambda _: None), returncode=None)
+    expected = [_line(f"Line {i}.") for i in range(256)]
+    delivered = []
+    receipts = []
+    renewals = 0
+
+    def kill():
+        child.returncode = -9
+        stopped.set()
+        pipe.feed_eof()
+
+    async def wait():
+        if stop_on == "renew" and not stopped.is_set():
+            raise TimeoutError
+        await stopped.wait()
+        return child.returncode
+
+    child.kill, child.wait = kill, wait
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=child))
+    pipe.feed_data(b"".join((json.dumps(line) + "\n").encode() for line in expected))
+
+    async def send(action, attempt, **updates):
+        nonlocal renewals
+        if action == "claim":
+            return {"payload": {"contract": job_worker.CONTRACT}}
+        if action == "renew":
+            renewals += 1
+            return {"lease": 30 if renewals == 1 else 0}
+        if action == "progress":
+            if delivered:
+                assert stopped.is_set()
+            assert updates["sequence"] == len(delivered) + 1
+            delivered.extend(updates["codes"])
+            return {"ack": len(delivered), "stop": stop_on == "progress"}
+        receipts.append((action, updates["sequence"], len(delivered)))
+        return {}
+
+    await job_channel.supervise("attempt", send)
+    assert stopped.is_set() and delivered == expected
+    assert receipts == [("cancelled", 256, 256)]
+    assert renewals == (1 if stop_on == "progress" else 2)
+
+
+def test_site_offline_cancel_without_ack_expires_unknown(site_job):
+    client, _, call = site_job
+    peer, jid = _admit_site(site_job)
+    epoch = remote_jobs._epoch
+    attempt = call(db.remote_job_offer, peer, epoch, job_worker.CONTRACT, True)
+    call(remote_jobs.exchange, peer, "claim", attempt)
+    for _ in range(2):
+        assert client.post(f"/api/jobs/{jid}/cancel").json()["status"] == "cancelling"
+    call(_site_sql, "UPDATE job_attempts SET deadline=0 WHERE attempt=?", attempt)
+    assert call(db.settle_remote_job, jid, epoch) == "cancelled"
+    assert call(db.get_job, jid)["end_reason"] == "interrupted"
+    assert call(db.remote_job_results, jid)[0]["state"] == "unknown"
+    with pytest.raises(LookupError):
+        call(remote_jobs.exchange, peer, "cancelled", attempt)
+
+
+async def _finish_site(peer, attempt, sequence):
+    return await remote_jobs.exchange(peer, "success", attempt, sequence=sequence)
+
+
+async def test_site_readiness_requires_unprivileged_verified_child(monkeypatch):
+    child = SimpleNamespace(returncode=0, wait=AsyncMock(return_value=0))
+    spawn = AsyncMock(return_value=child)
+    monkeypatch.setattr(job_worker, "CONTRACT", "test-revision")
+    monkeypatch.setattr(job_worker, "sys", SimpleNamespace(platform="linux", executable="python"))
+    monkeypatch.setattr(job_worker, "platform", SimpleNamespace(machine=lambda: "x86_64"))
+    monkeypatch.setattr(job_worker, "os", SimpleNamespace(geteuid=lambda: 0))
+    monkeypatch.setattr(job_worker, "Path", lambda _: SimpleNamespace(read_text=lambda: "Filename\n"))
+    monkeypatch.setattr(job_worker, "ctypes", SimpleNamespace(CDLL=lambda _: SimpleNamespace(syscall=lambda *args: 4)))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    assert not await job_worker.available()
+    spawn.assert_not_called()
+    monkeypatch.setattr(job_worker.os, "geteuid", lambda: 1001)
+    assert await job_worker.available()
+    assert spawn.call_args.args[-2:] == ("--check", "test-revision")
+    child.wait.return_value = 2
+    assert not await job_worker.available()
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+async def test_site_supervisor_stops_on_refusal(monkeypatch, status):
+    monkeypatch.setattr(job_channel, "available", AsyncMock(return_value=True))
+    child = SimpleNamespace(stdout=asyncio.StreamReader(), stdin=SimpleNamespace(write=lambda _: None),
+                            returncode=None, wait=AsyncMock(side_effect=[TimeoutError, -9]))
+    child.kill = lambda: setattr(child, "returncode", -9)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=child))
+    actions = []
+
+    async def exchange(action, attempt):
+        actions.append(action)
+        if action == "claim":
+            return {"payload": {"contract": job_worker.CONTRACT}}
+        if len(actions) == 2:
+            return {"lease": 30}
+        httpx.Response(status, request=httpx.Request("POST", "https://example.com")).raise_for_status()
+
+    await job_channel.supervise("attempt", exchange)
+    assert actions == ["claim", "renew", "renew"] and child.returncode == -9
+
+
+@pytest.mark.parametrize(("dry_run", "failure"), [(False, ""), (True, ""), (False, "login"),
+                                                  (False, "push"), (False, "save")])
+async def test_site_worker_runs_one_template_without_recording(monkeypatch, dry_run, failure):
+    from templates.playbooks import _common, template_configurator
+
+    calls = []
+
+    class Session:
+        def check_enable_mode(self):
+            return True
+
+        def find_prompt(self):
+            return "edge#"
+
+        def send_config_set(self, commands, **kwargs):
+            calls.append(commands)
+            if failure == "push":
+                raise ConnectionResetError("after first command")
+            return "sensitive device output"
+
+        def save_config(self):
+            calls.append("save")
+            if failure == "save":
+                raise ConnectionResetError("during save")
+
+        def disconnect(self):
+            calls.append("disconnect")
+
+    def connect(**kwargs):
+        assert "session_log" not in kwargs
+        assert kwargs["global_cmd_verify"] is False
+        calls.append(kwargs["host"])
+        if failure == "login":
+            raise ConnectionRefusedError
+        return Session()
+
+    monkeypatch.setattr(job_worker, "_connector", lambda *args: connect)
+    monkeypatch.setattr(_common, "NETMIKO_AVAILABLE", True)
+    monkeypatch.setattr(template_configurator, "NETMIKO_AVAILABLE", True)
+    payload = {"contract": job_worker.CONTRACT, "target": {"hostname": "edge", "ip_address": "192.0.2.21",
+               "device_type": "cisco_ios"}, "relaxed_matching": True, "login": {"username": "operator"},
+               "dry_run": dry_run, "commands": ["description example"]}
+    progress = []
+    result = await job_worker.execute(payload, None, [time.monotonic() + 30], progress.append)
+    if failure == "login":
+        assert result is False and calls == ["192.0.2.21"]
+        return
+    if failure:
+        assert result is None and calls.count(payload["commands"]) == 1
+        assert progress[-1] == ("saving" if failure == "save" else "configuring")
+        return
+    assert result is True
+    assert progress == ["connecting", "connected", *([] if dry_run else ["configuring", "saving"])]
+    assert calls == ["192.0.2.21", *([] if dry_run else [payload["commands"], "save"]), "disconnect"]
+    monkeypatch.setattr(_common, "NETMIKO_AVAILABLE", False)
+    assert not await job_worker.execute(payload, None, [time.monotonic() + 30])
+    assert calls.count("192.0.2.21") == 1
 
 
 def test_the_poller_api_takes_only_a_poller_token_over_https(api, monkeypatch):  # noqa: F811

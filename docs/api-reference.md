@@ -329,6 +329,26 @@ Read-only views of an OPNsense firewall's filter rules, read from the `config.xm
 | PUT    | `/api/playbooks/{id}/input-schema` | `{"schema": [...]}` replaces the stored schema (audited as `config` / `playbook.input_schema`); `[]` falls back to the code schema. Field types: `string`, `text`, `integer`, `boolean`, `choice`, `multichoice`, `list`, `ip`, `cidr`, `host`, `group`, `secret`; attributes `name`, `type`, `label`, `help`, `default`, `required`, `choices`, `min`, `max`, `regex`. See [jobs.md](jobs.md#run-inputs) |
 | PUT    | `/api/playbooks/{id}/permissions` | Admin only (`403` otherwise), audited as `config` / `playbook.permissions`. `{"run": {"roles": [], "groups": []}, "commit": {...}}`: roles from `admin`, `user`; groups are access group ids (`422` for an unknown one). An empty rule allows everyone with `jobs`; an empty commit rule follows the run rule; admins always pass |
 
+### Ansible environments
+
+Admin only. See [Ansible environments](ansible-environments.md). Supply `name`, optional `description` and `pins`, for example `{"ansible_core":"2.22.1","collections":["ansible.utils==6.1.1"],"packages":["requests==2.34.2"]}`. Names are unique without regard to case. Use the `revision` returned by the list for edits, checks and deletes; a stale revision returns `409`.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/ansible-environments` | `environments`: current pins, version, revision, digest, `used_by` task names, `checked_at` and `check_result` (null until checked). Built-in has id 0. |
+| POST | `/api/ansible-environments` | Create, returning `id` and `version` (201). Invalid pins return 422. |
+| PUT | `/api/ansible-environments/{id}` | Replace name, description and pins; include `revision` in the body. Different pins create a new version. |
+| POST | `/api/ansible-environments/{id}/check?revision=N` | Return and store `ok`, `error` and, if available, `server`, `image`, `ansible_core` and `collections`. A completed request can report `ok: false`. |
+| DELETE | `/api/ansible-environments/{id}?revision=N` | Delete and remove version records. A task reference returns 409 naming the tasks. |
+
+For an Ansible task, set `ansible_environment_id` on the playbook (default
+`0`, Built-in). A saved job can set the same field to override the task;
+`null` follows the task and `0` explicitly selects Built-in. A direct job
+launch can also specify the id. Only admins may select or run these
+environments. A removed saved choice blocks launch with `409`. Job records
+keep `ansible_environment_id`, `ansible_environment_name` and
+`ansible_environment_version` independently of the catalogue.
+
 ### Templates
 | Method | Endpoint              | Description                             |
 |--------|-----------------------|-----------------------------------------|
@@ -453,6 +473,7 @@ resolved value. Audited as `secrets_providers`. See
 | POST   | `/api/jobs/{id}/rerun`  | Same job, live; needs the task's commit permission |
 | POST   | `/api/jobs/{id}/cancel` | Cancel a job awaiting approval, queued or running |
 | GET    | `/api/saved-jobs`       | The saved jobs the caller may see and use: their own, those shared with one of their access groups or with everyone, and for a caller limited to some inventory groups only those whose every stored target is readable (a dynamic group passes). Each: `id`, `name`, `description`, `owner_name`, `visibility` (`private`, `groups`, `everyone`), `playbook_id`, `playbook_name`, `inventory_group_id`, `host_ids`, `dynamic_group_id`, `target_name`, `ad_hoc_ips`, `template_id`, `template_name`, `parameters`, `priority`, `commit`, `prompt`, `version`, `updated_at`, `updated_by`, `last_launched_at`, `can_edit`, `problems` (`[{field, message}]`: what stops a launch), `my_credential` (`{id, name}` the caller remembered for it, never another user's) and, for someone who may edit, `access_group_ids` |
+| GET    | `/api/saved-jobs/sharing-groups` | `jobs.write`. All access groups available for sharing a saved job, by `id` and `name` only. Choosing a group does not grant any permission to manage it. |
 | GET    | `/api/saved-jobs/{id}`  | One saved job, with `input_schema` of its task. `404` when unknown, not shared with the caller or out of their object scope |
 | POST   | `/api/saved-jobs`       | `jobs.write`, audited. `{name, description?, playbook_id, inventory_group_id \| host_ids \| dynamic_group_id, ad_hoc_ips?, template_id?, inputs?, priority?, commit?, prompt?, visibility?, access_group_ids?, credential_id?}`, or `from_job_id` to copy a job (its launcher or an admin; fields sent replace the job's). `prompt` is `{targets, template, priority, inputs: [names]}`: what a launcher may change, all off by default. The launch checks that need no credential run for the caller, so the errors are those of `POST /api/jobs/launch`; `422` with `fields` for a bad name, a name the caller already uses, two target forms or an unknown access group. No credential is stored on a saved job: `credential_id` is remembered for the caller only. `201` with `{id, version}` |
 | PUT    | `/api/saved-jobs/{id}`  | `jobs.write`, its owner or an admin (`403` for others who see it), audited. The fields of `POST` plus `version`, the version the edit was made from: `409` with the current `saved_job` when it has changed. `owner_id` from an admin gives it a new owner. `{id, version}` |

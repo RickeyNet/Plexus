@@ -22,6 +22,7 @@ WEBEX_API = "https://webexapis.com/v1"
 HTTP_TIMEOUT = 10.0
 _ID_RE = re.compile(r"^[A-Za-z0-9_=-]{1,200}$")
 _TAG_RE = re.compile(r"<[^>]{0,500}>")
+_INLINE_TAG_RE = re.compile(r"</?(?:b|strong|i|em|u|s|span|code|a)(?:\s[^>]*)?>", re.IGNORECASE)
 _AT_RE = re.compile(r"<at>[^<]{0,200}</at>", re.IGNORECASE)
 
 
@@ -165,10 +166,14 @@ def strip_mention(text: str, room_type: str) -> str:
 def teams_activity(activity: dict[str, Any]) -> Inbound:
     sender = activity.get("from") or {}
     raw = str(activity.get("text") or "")
-    text = html.unescape(_TAG_RE.sub(" ", _AT_RE.sub(" ", raw))).replace("\xa0", " ")
+    # Formatting can wrap part of a word. Keep breaks, block boundaries
+    # and unknown tags from joining separate names or digits.
+    text = _TAG_RE.sub(lambda m: "" if _INLINE_TAG_RE.fullmatch(m[0]) else "\n", _AT_RE.sub(" ", raw))
+    text = html.unescape(text).replace("\xa0", " ")
     return Inbound(
         identities=[str(sender.get("aadObjectId") or ""), str(sender.get("id") or "")],
         display_name=str(sender.get("name") or ""),
-        text=" ".join(text.split()),
+        # Repeated spaces can distinguish job presets, even inside quotes.
+        text=text.strip(),
         delivery_id=str(activity.get("id") or ""),
     )

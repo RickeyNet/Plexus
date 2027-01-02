@@ -4,6 +4,7 @@ import { useSavedJob, type SavedJob } from '@/api/savedJobs';
 import type { AccessGroup } from '@/api/settings';
 import type { WorkflowLinkOn } from '@/api/workflows';
 import { Callout } from '@/components/Callout';
+import { RunFromField } from './RunFromField';
 
 import {
   BUILT_IN_OUTPUTS,
@@ -345,7 +346,7 @@ function JobFields({
           className="form-select"
           value={step.savedJobId}
           // Another saved job has other inputs: its values start over.
-          onChange={(e) => onChange({ savedJobId: e.target.value, inputs: {} })}
+          onChange={(e) => onChange({ savedJobId: e.target.value, inputs: {}, runFrom: undefined })}
         >
           <option value="">Choose a saved job</option>
           {step.savedJobId && !listed && (
@@ -360,6 +361,15 @@ function JobFields({
         </div>
       </div>
 
+      {(detail.data?.supports_sites || step.runFrom) && <>
+        <label>
+          <input type="checkbox" checked={step.runFrom != null}
+            onChange={(e) => onChange({ runFrom: e.target.checked ? detail.data?.run_from ?? 'auto' : undefined })} />
+          {' '}Override saved destination for this step
+        </label>
+        {step.runFrom ? <RunFromField value={step.runFrom} onChange={(runFrom) => onChange({ runFrom })} /> :
+          <div className="form-help">Run from: {detail.data?.run_from ?? 'central'} (saved job)</div>}
+      </>}
       {savedJobId != null && rows.length > 0 && (
         <fieldset className="form-group" style={{ border: 0, padding: 0, marginInline: 0, minWidth: 0 }}>
           <legend className="form-label">Inputs</legend>

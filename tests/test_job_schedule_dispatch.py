@@ -10,10 +10,10 @@ never started, for a success only when asked, once with two servers and
 across a restart, and with no secret in it. No channel sender runs: the
 tests read the stored outbox.
 
-The database clock is set to a fixed instant and each pass is called
-directly; the app's own loop is replaced by one that does nothing, so no
-pass runs behind a test's back. Nothing is sent to a device: the job queue
-is not kicked, and a job is moved through its statuses in the database.
+The schedule clock is fixed and each pass is called directly. Heartbeats
+use the real database clock; age the stored timestamp instead of sleeping.
+Nothing is sent to a device: the queue is disabled and the two-queue race
+uses a stand-in for the runner.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 
 import pytest
 import routes.database as db
-from netcontrol import job_schedule_dispatch as dispatch, job_schedule_notices as notices
+from netcontrol import job_schedule_dispatch as dispatch, job_schedule_guard, job_schedule_notices as notices
 from netcontrol.routes import notification_channels as nc
 from netcontrol.routes.job_schedules import RUN_REASONS
 from routes.crypto import encrypt
@@ -118,6 +118,7 @@ def env(monkeypatch, request):
     # The passes are the test's to call, and no job is run.
     monkeypatch.setattr(app_module, "job_schedule_loop", _idle_loop)
     monkeypatch.setattr(jobs_module, "_process_job_queue", _no_queue)
+    monkeypatch.setattr(jobs_module, "_running_job_tasks", {})
     # A test before this one may have shut the app down in this process: the
     # flag stays set, and a pass that sees it decides nothing.
     monkeypatch.setattr(jobs_module, "_shutting_down", False)
@@ -147,6 +148,7 @@ def _schedule(
     created_at: str = "2027-03-01T08:50:00",
     playbook: str = "echo",
     notify: dict | None = None,
+    saved_by: str = "owner",
     **saved,
 ) -> int:
     """An hourly schedule in UTC, made by the owner at ``created_at``: its
@@ -154,7 +156,7 @@ def _schedule(
     _clock(monkeypatch, created_at)
     body = {"name": "Hourly check", "playbook_id": env[playbook], "inventory_group_id": env["group"]}
     body.update(saved)
-    r = env["owner"].post(SAVED, json=body)
+    r = env[saved_by].post(SAVED, json=body)
     assert r.status_code == 201, r.text
     r = env["owner"].post(
         API,
@@ -211,6 +213,8 @@ def test_a_due_schedule_starts_its_saved_job_once_as_its_creator(env, monkeypatc
 
 
 def test_two_servers_on_one_database_make_one_job(env, monkeypatch):
+    from netcontrol.routes import jobs as jobs_module
+
     schedule_id = _schedule(env, monkeypatch)
     _clock(monkeypatch, "2027-03-01T09:00:05")
 
@@ -220,6 +224,121 @@ def test_two_servers_on_one_database_make_one_job(env, monkeypatch):
     decided = [d for server in _run(_both()) for d in server]
     assert [d["outcome"] for d in decided] == ["started"]
     assert len(_jobs()) == 1 and len(_runs(schedule_id)) == 1
+
+    # Both queues picked the same row. Only one starts a runner.
+    started = []
+
+    async def _race():
+        async def _runner(job_id, *args, **kwargs):
+            started.append(job_id)
+            await db.finish_job(job_id, "success")
+
+        monkeypatch.setattr(jobs_module, "_run_job", _runner)
+        (job,) = await db.get_queued_jobs()
+        winners = await asyncio.gather(*(jobs_module._start_queued_job(dict(job)) for _ in range(2)))
+        assert sorted(winners) == [False, True]
+        await asyncio.gather(*jobs_module._running_job_tasks.values())
+
+    _run(_race())
+    assert started == [decided[0]["job_id"]]
+
+
+def test_boot_queue_renews_while_startup_is_still_busy(env, monkeypatch):
+    from netcontrol.routes import jobs as jobs_module
+
+    _channels(monkeypatch, HOOK)
+    schedule_id, job_id = _started(env, monkeypatch, notify=TO_HOOK)
+    monkeypatch.setattr(jobs_module, "_JOB_HEARTBEAT_SECONDS", 0.01)
+
+    async def _boot():
+        aged, renewed = asyncio.Event(), asyncio.Event()
+        renew = db.renew_job_runner
+
+        async def _observe_renewal(jid):
+            periodic = aged.is_set()
+            result = await renew(jid)
+            if periodic:
+                renewed.set()
+            return result
+
+        async def _runner(jid, *args, **kwargs):
+            await _age_heartbeat(jid)
+            aged.set()
+            await asyncio.wait_for(renewed.wait(), 5)
+            assert await dispatch.dispatch_pass() == []
+            assert (await db.get_job(jid))["status"] == "running"
+            assert (await db.get_job_schedule(schedule_id))["active_run_id"] is not None
+            await db.finish_job(jid, "success")
+
+        async def _drain():
+            # No app background loops have started yet. Leave startup
+            # inside the queue until the silent runner renews on its own.
+            if queued := await db.get_queued_jobs():
+                assert await jobs_module._start_queued_job(queued[0])
+                await jobs_module._running_job_tasks[job_id]
+
+        with monkeypatch.context() as patch:
+            patch.setattr(jobs_module, "_run_job", _runner)
+            patch.setattr(db, "renew_job_runner", _observe_renewal)
+            patch.setattr(jobs_module, "_process_job_queue", _drain)
+            await jobs_module.reap_and_resume_jobs()
+        assert renewed.is_set()
+
+    _run(_boot())
+    assert _queued() == []
+
+
+async def _age_heartbeat(job_id: int) -> None:
+    await _write(
+        "UPDATE jobs SET runner_heartbeat_at = clock_timestamp() - INTERVAL '91 seconds' WHERE id = ?", (job_id,)
+    )
+
+
+@pytest.mark.parametrize("ansible", [False, True])
+def test_recovery_during_start_announcement_prevents_execution(env, monkeypatch, ansible):
+    from netcontrol.routes import jobs as jobs_module
+
+    if ansible:
+        monkeypatch.setattr(jobs_module, "ANSIBLE_RUNNER_AVAILABLE", True)
+        admin = env["admin"]
+        owner = _run(db.get_user_by_username("admin"))
+        credential = _run(db.create_credential("jd-admin", "dev", encrypt("pw"), owner_id=owner["id"]))
+        task = admin.post("/api/playbooks", json={
+            "name": "Read interfaces", "type": "ansible", "filename": "read_interfaces.yml",
+            "content": "- hosts: all\n  tasks: []\n",
+        })
+        assert task.status_code == 201, task.text
+        env = dict(env, owner=admin, owner_cred=credential, echo=task.json()["id"])
+
+    _channels(monkeypatch, HOOK)
+    schedule_id, job_id = _started(env, monkeypatch, notify=TO_HOOK)
+    announce = jobs_module._announce_job_start
+    executed = []
+
+    async def _delayed(jid, started):
+        assert await announce(jid, started)
+        await _age_heartbeat(jid)
+        assert await dispatch.dispatch_pass() == []
+        assert (await db.get_job(jid))["status"] == "failed"
+        return True
+
+    async def _runner(jid, *args, **kwargs):
+        executed.append(jid)
+
+    async def _launch():
+        (job,) = await db.get_queued_jobs()
+        await jobs_module._start_queued_job(job)
+        await asyncio.gather(*jobs_module._running_job_tasks.values())
+
+    monkeypatch.setattr(jobs_module, "_announce_job_start", _delayed)
+    monkeypatch.setattr(jobs_module, "_run_job", _runner)
+    monkeypatch.setattr(jobs_module, "_run_ansible_job", _runner)
+    _run(_launch())
+    assert executed == []
+    assert _jobs()[0]["end_reason"] == "interrupted"
+    assert _stored(schedule_id)["active_run_id"] is None
+    (notice,) = _queued()
+    assert (notice["job_id"], notice["result"]) == (job_id, "failed")
 
 
 def test_a_server_that_prepared_the_same_start_stores_nothing_after_the_other(env, monkeypatch):
@@ -281,6 +400,77 @@ def test_a_restart_after_the_commit_starts_nothing_twice(env, monkeypatch):
     (job,) = _jobs()
     assert job["status"] == "queued"
     assert len(_runs(schedule_id)) == 1
+
+
+def test_a_joining_server_keeps_a_running_job_and_skips_the_next_start(env, monkeypatch):
+    from netcontrol.routes import jobs as jobs_module
+
+    _channels(monkeypatch, HOOK)
+    schedule_id = _schedule(env, monkeypatch, notify=TO_HOOK)
+    _clock(monkeypatch, "2027-03-01T09:00:05")
+    (first,) = _pass()
+    assert _run(db.start_job(first["job_id"]))
+
+    # A manual launch of the same saved job is still subject to restart cleanup.
+    manual_id = _run(db.create_job(env["echo"], env["group"], saved_job_id=_stored(schedule_id)["saved_job_id"]))
+    assert _run(db.start_job(manual_id))
+
+    # The joining server has no local task for either job.
+    _clock(monkeypatch, "2027-03-01T09:30:00")
+    _run(jobs_module.reap_and_resume_jobs())
+    assert _pass() == [] and _queued() == []
+    scheduled, manual = _jobs()
+    assert scheduled["id"] == first["job_id"] and scheduled["status"] == "running"
+    assert scheduled["finished_at"] is None
+    assert (manual["id"], manual["status"], manual["end_reason"]) == (manual_id, "failed", "interrupted")
+
+    _clock(monkeypatch, "2027-03-01T10:00:05")
+    (second,) = _pass()
+    assert (second["outcome"], second["reason"], second["job_id"]) == ("skipped", "previous_run_active", None)
+    assert _stored(schedule_id)["active_run_id"] == first["run_id"]
+    active = _runs(schedule_id)[0]
+    assert active["closed_at"] is None and active["notified_at"] is None
+    assert [(n["run_id"], n["result"]) for n in _queued()] == [(second["run_id"], "not_started")]
+    assert len(_jobs()) == 2
+
+
+@pytest.mark.parametrize("expired_at_boot", [True, False])
+def test_a_stopped_runner_fails_once_without_restarting(env, monkeypatch, expired_at_boot):
+    from netcontrol.routes import jobs as jobs_module
+
+    _channels(monkeypatch, HOOK, "jsn-backup", "jsn-other")
+    schedule_id, job_id = _started(env, monkeypatch, notify={"notify_channel_ids": [HOOK, "jsn-backup"]})
+    assert _run(db.start_job(job_id))
+    if not expired_at_boot:
+        # The other server comes up before the runner stops reporting.
+        _run(jobs_module.reap_and_resume_jobs())
+        assert _jobs()[0]["status"] == "running"
+    _run(_age_heartbeat(job_id))
+    if expired_at_boot:
+        _run(jobs_module.reap_and_resume_jobs())
+        assert _jobs()[0]["status"] == "failed"
+
+    async def _both():
+        return await asyncio.gather(dispatch.dispatch_pass(), dispatch.dispatch_pass())
+
+    assert _run(_both()) == [[], []]
+    assert _run(db.get_running_job_count()) == 0
+    assert not _run(db.start_job(job_id))
+    # Neither late output nor another restart can change the result.
+    assert not _run(db.finish_job(job_id, "success"))
+    _run(jobs_module.reap_and_resume_jobs())
+    assert _pass() == []
+    (job,) = _jobs()
+    assert (job["status"], job["end_reason"]) == ("failed", "interrupted")
+    assert job["finished_at"] and not _run(db.get_queued_jobs())
+    assert len([e for e in _run(db.get_job_events(job_id)) if "interrupted" in e["message"]]) == 1
+    assert _stored(schedule_id)["active_run_id"] is None
+    (run,) = _runs(schedule_id)
+    assert run["job_status"] == "failed" and run["closed_at"] and run["notified_at"]
+    for channel in (HOOK, "jsn-backup"):
+        (notice,) = _queued(channel)
+        assert (notice["run_id"], notice["job_id"], notice["result"]) == (run["id"], job_id, "failed")
+    assert _queued("jsn-other") == []
 
 
 # ── Late and missed ──────────────────────────────────────────────────────────
@@ -383,9 +573,45 @@ def test_a_start_is_skipped_while_the_run_before_it_has_not_ended(env, monkeypat
 # ── Runs that cannot start ───────────────────────────────────────────────────
 
 
-def test_a_disabled_creator_gets_no_job_and_the_schedule_pauses_with_the_reason(env, monkeypatch):
+def test_disabling_then_deleting_creator_pauses_then_archives_before_dispatch(env, monkeypatch):
+    schedule_id = _schedule(env, monkeypatch)
+    account = f"/api/admin/users/{env['owner_id']}"
+    original = _stored(schedule_id)
+    assert original["state"] == "enabled" and original["next_due_utc"] == _utc("2027-03-01T09:00:00")
+    _clock(monkeypatch, "2027-03-01T09:00:05")
+    now = _run(db.database_utc_now())
+    decision = _run(dispatch._decision(original, now))
+    assert decision["outcome"] == "launch"
+
+    response = env["admin"].put(account, json={"disabled": True})
+    assert response.status_code == 200, response.text
+    paused = _stored(schedule_id)
+    assert (paused["state"], paused["reason"], paused["revision"]) == ("paused", "owner_disabled", 2)
+    assert paused["next_due_utc"] is None and paused["creator_id"] == env["owner_id"]
+    assert _run(db.decide_job_schedule_run(schedule_id, decision)) == {"result": "stale"}
+
+    response = env["admin"].delete(account)
+    assert response.status_code == 200, response.text
+    archived = _stored(schedule_id)
+    assert (archived["state"], archived["reason"], archived["revision"]) == ("archived", "owner_deleted", 3)
+    assert archived["next_due_utc"] is None and archived["creator_id"] is None
+    assert archived["creator_name"] == original["creator_name"] and archived["last_consumed_utc"] is None
+    assert _pass() == [] and _jobs() == [] and _runs(schedule_id) == []
+
+
+def test_reenabling_creator_does_not_resume_the_schedule(env, monkeypatch):
     schedule_id = _schedule(env, monkeypatch)
     _run(db.update_user_admin(env["owner_id"], disabled=True))
+    _run(db.update_user_admin(env["owner_id"], disabled=False))
+    _clock(monkeypatch, "2027-03-01T09:00:10")
+    assert _pass() == [] and _jobs() == []
+    assert _stored(schedule_id)["state"] == "paused"
+
+
+def test_dispatch_still_refuses_an_enabled_schedule_with_a_disabled_creator(env, monkeypatch):
+    schedule_id = _schedule(env, monkeypatch)
+    # Simulate an account changed outside Plexus, bypassing the automatic pause.
+    _run(_write("UPDATE users SET disabled = 1 WHERE id = ?", (env["owner_id"],)))
     _clock(monkeypatch, "2027-03-01T09:00:10")
     (decided,) = _pass()
     assert (decided["outcome"], decided["reason"], decided["job_id"]) == ("refused", "owner_disabled", None)
@@ -402,12 +628,6 @@ def test_a_disabled_creator_gets_no_job_and_the_schedule_pauses_with_the_reason(
     (entry,) = r.json()
     assert entry["outcome"] == "refused" and entry["reason"] == "owner_disabled"
     assert entry["message"] == "The account it runs as is disabled" and entry["job_id"] is None
-
-    # Enabling the account again resumes nothing: the creator must review it.
-    _run(db.update_user_admin(env["owner_id"], disabled=False))
-    _clock(monkeypatch, "2027-03-01T10:00:10")
-    assert _pass() == [] and _jobs() == []
-    assert _stored(schedule_id)["state"] == "paused"
 
 
 def test_a_creator_who_lost_the_right_gets_no_job(env, monkeypatch):
@@ -537,9 +757,120 @@ def test_the_pass_cancels_a_queued_job_that_did_not_start_before_its_deadline(en
 # ── At the start of a queued job ─────────────────────────────────────────────
 
 
-def test_a_queued_scheduled_job_does_not_start_once_its_creator_is_disabled(env, monkeypatch):
-    from netcontrol import job_schedule_guard
+def test_pause_cancels_a_queued_job_even_if_the_queue_already_picked_it(env, monkeypatch):
+    schedule_id, job_id = _started(env, monkeypatch)
+    (picked,) = _jobs()
+    assert picked["status"] == "queued"
+    hosts = _run(db.get_hosts_for_group(env["group"]))
+    assert _run(job_schedule_guard.scheduled_start_refusal(picked, hosts)) == ""
 
+    url = f"{API}/{schedule_id}"
+    paused = env["owner"].post(f"{url}/pause")
+    assert paused.status_code == 200, paused.text
+    assert _stored(schedule_id)["active_run_id"] is None
+    (run,) = _runs(schedule_id)
+    assert run["job_status"] == "cancelled" and run["closed_at"] is not None
+    assert run["reason"] == "schedule_changed"
+    assert not _run(db.start_job(job_id))
+
+    # Neither resuming nor another server's pass within the hour revives it.
+    resumed = env["owner"].post(f"{url}/resume", json={"revision": paused.json()["revision"], "saved_job_version": 1})
+    assert resumed.status_code == 200, resumed.text
+    assert _pass() == []
+    assert _run(job_schedule_guard.scheduled_start_refusal(picked, hosts))
+    (job,) = _jobs()
+    assert job["status"] == "cancelled" and job["started_at"] is None
+
+
+def test_archiving_cancels_a_pending_job_before_an_approver_can_start_it(env, monkeypatch):
+    schedule_id, job_id = _started(env, monkeypatch, playbook="gated")
+    assert _jobs()[0]["status"] == "pending_approval"
+    archived = env["admin"].delete(f"{API}/{schedule_id}")
+    assert archived.status_code == 200, archived.text
+    assert _stored(schedule_id)["state"] == "archived"
+    assert _jobs()[0]["status"] == "cancelled"
+    approval = env["admin"].post(f"/api/jobs/{job_id}/approve", json={})
+    assert approval.status_code == 400, approval.text
+    # An approver who had already read the pending row also loses the write.
+    assert not _run(db.decide_job_approval(job_id, approve=True, decided_by="reviewer"))
+    assert not _run(db.start_job(job_id))
+    (job,) = _jobs()
+    assert job["status"] == "cancelled" and job["started_at"] is None
+    assert _runs(schedule_id)[0]["job_status"] == "cancelled"
+
+
+def test_edit_cancels_only_the_waiting_job_of_the_revision_it_replaces(env, monkeypatch):
+    schedule_id, job_id = _started(env, monkeypatch, playbook="gated")
+    assert env["admin"].post(f"/api/jobs/{job_id}/approve", json={}).status_code == 200
+    body = {
+        "name": "Quarter past",
+        "saved_job_version": 1,
+        "revision": 1,
+        "credential_id": env["owner_cred"],
+        "time_zone": "UTC",
+        "rule": {"kind": "hourly", "minute": 15},
+    }
+    url = f"{API}/{schedule_id}"
+    edited = env["owner"].put(url, json=body)
+    assert edited.status_code == 200, edited.text
+    assert _jobs()[0]["status"] == "cancelled"
+    assert not _run(db.start_job(job_id))
+
+    _clock(monkeypatch, "2027-03-01T09:15:10")
+    (next_run,) = _pass()
+    assert next_run["job_status"] == "pending_approval"
+    assert env["owner"].put(url, json=body).status_code == 409
+    assert [job["status"] for job in _jobs()] == ["cancelled", "pending_approval"]
+    assert _stored(schedule_id)["active_run_id"] == next_run["run_id"]
+
+
+def test_pause_after_start_leaves_the_running_job_and_its_hold(env, monkeypatch):
+    schedule_id, job_id = _started(env, monkeypatch)
+    assert _run(db.start_job(job_id))
+    assert env["owner"].post(f"{API}/{schedule_id}/pause").status_code == 200
+    assert _jobs()[0]["status"] == "running"
+    (run,) = _runs(schedule_id)
+    assert run["closed_at"] is None and _stored(schedule_id)["active_run_id"] == run["id"]
+
+
+@pytest.mark.parametrize("lost", ["jobs.write", "saved_job", "target_write"])
+def test_queued_scheduled_job_does_not_start_after_creator_loses_access(env, monkeypatch, lost):
+    from netcontrol.routes import jobs
+
+    owner_id = env["owner_id"]
+    (group_id,) = _run(db.get_user_group_ids(owner_id))
+    saved = {}
+    if lost == "saved_job":
+        saved = {"saved_by": "admin", "visibility": "groups", "access_group_ids": [group_id]}
+    _, job_id = _started(env, monkeypatch, **saved)
+    (job,) = _run(db.get_queued_jobs())
+    hosts = _run(db.get_hosts_for_group(env["group"]))
+    assert _run(job_schedule_guard.scheduled_start_refusal(job, hosts)) == ""
+
+    if lost == "jobs.write":
+        # Like a change on another server, this leaves the dispatcher's cache warm.
+        _run(_write("DELETE FROM access_group_features WHERE group_id = ? AND feature_key = ?", (group_id, lost)))
+        assert _run(db.get_user_effective_features(owner_id)) == ["jobs"]
+    else:
+        # Keep Jobs Modify, but lose the share or retain only read access to the devices.
+        scope = {}
+        if lost == "target_write":
+            scope = {
+                "object_scope": "groups",
+                "inventory_scopes": [{"inventory_group_id": env["group"], "can_write": False}],
+            }
+        replacement = _run(db.create_access_group("jd-replacement", "", WRITE, **scope))
+        _run(db.set_user_groups(owner_id, [replacement]))
+
+    refusal = _run(job_schedule_guard.scheduled_start_refusal(job, hosts))
+    assert refusal.startswith("Not started:")
+    assert _run(jobs._prepare_and_start(job))
+    failed = _run(db.get_job(job_id))
+    assert failed["status"] == "failed" and failed["end_reason"] == "not_started" and failed["started_at"] is None
+    assert any(event["message"] == refusal for event in _run(db.get_job_events(job_id)))
+
+
+def test_a_queued_scheduled_job_does_not_start_once_its_creator_is_disabled(env, monkeypatch):
     _schedule(env, monkeypatch)
     _clock(monkeypatch, "2027-03-01T09:00:10")
     _pass()
@@ -556,8 +887,6 @@ def test_a_queued_scheduled_job_does_not_start_once_its_creator_is_disabled(env,
 
 
 def test_a_job_no_schedule_made_is_not_held_to_a_deadline(env, monkeypatch):
-    from netcontrol import job_schedule_guard
-
     async def _plain():
         job_id = await db.create_job(env["echo"], env["group"], env["owner_cred"], launched_by="jd-owner")
         return await job_schedule_guard.scheduled_start_refusal(await db.get_job(job_id), [])
@@ -593,6 +922,8 @@ def test_a_one_time_schedule_runs_once_and_has_no_next_start(env, monkeypatch):
     assert decided["outcome"] == "started" and decided["paused"] == "once_done"
     stored = _stored(schedule_id)
     assert stored["state"] == "paused" and stored["reason"] == "once_done" and stored["next_due_utc"] is None
+    hosts = _run(db.get_hosts_for_group(env["group"]))
+    assert _run(job_schedule_guard.scheduled_start_refusal(_jobs()[0], hosts)) == ""
     _clock(monkeypatch, "2027-03-02T09:15:30")
     assert _pass() == [] and len(_jobs()) == 1
 
@@ -734,16 +1065,16 @@ def test_a_cancelled_run_is_told(env, monkeypatch):
 def test_a_start_that_made_no_job_is_told_with_the_reason(env, monkeypatch):
     _channels(monkeypatch, HOOK)
     schedule_id = _schedule(env, monkeypatch, notify=TO_HOOK)
-    _run(db.update_user_admin(env["owner_id"], disabled=True))
+    _run(db.set_user_groups(env["owner_id"], []))
     _clock(monkeypatch, "2027-03-01T09:00:10")
     (decided,) = _pass()
     assert (decided["outcome"], decided["job_id"]) == ("refused", None)
     # Decided and told in the same pass.
     (notice,) = _queued()
     assert (notice["result"], notice["result_text"]) == ("not_started", "Did not start")
-    assert notice["reason"] == RUN_REASONS["owner_disabled"] and notice["job_id"] is None
+    assert notice["reason"] == RUN_REASONS["right_lost"] and notice["job_id"] is None
     assert notice["job_path"] == "/saved-jobs" and notice["failed_devices"] == []
-    assert f"Reason: {RUN_REASONS['owner_disabled']}" in notice["message"]
+    assert f"Reason: {RUN_REASONS['right_lost']}" in notice["message"]
     assert "No job was made" in notice["message"]
     _pass()
     assert len(_queued()) == 1 and _runs(schedule_id)[0]["notified_at"] is not None
@@ -865,6 +1196,42 @@ def test_two_servers_queue_one_notice(env, monkeypatch):
 
     assert sum(_run(_both())) == 1
     assert len(_queued()) == 1
+
+
+def test_a_full_batch_of_failing_notices_does_not_block_the_next_run(env, monkeypatch):
+    _channels(monkeypatch, HOOK, queue_size=100)
+    schedule_id = _schedule(env, monkeypatch, notify=TO_HOOK)
+    _run(
+        _write(
+            """INSERT INTO job_schedule_runs (schedule_id, due_utc, decided_at, outcome, job_status, closed_at)
+               SELECT ?, t, t, 'started', 'failed', t
+               FROM (SELECT (timestamp '2027-03-01 09:00' + n * interval '1 hour')::text AS t
+                     FROM generate_series(0, 50) AS n) AS starts ORDER BY t""",
+            (schedule_id,),
+        )
+    )
+    ids = [run["id"] for run in _runs(schedule_id)]
+    assert len(ids) == 51
+    settle = db.settle_job_schedule_run_notice
+    failed = []
+
+    async def _fail_oldest(run_id, *args):
+        if run_id in ids[:50]:
+            failed.append(run_id)
+            raise RuntimeError("notice could not be stored")
+        return await settle(run_id, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(db, "settle_job_schedule_run_notice", _fail_oldest)
+        assert _run(notices.notify_pass()) == 0
+        assert failed == ids[:50]
+        assert _run(notices.notify_pass()) == 1
+        assert [notice["run_id"] for notice in _queued()] == [ids[50]]
+        assert [run["id"] for run in _runs(schedule_id) if run["notified_at"] is None] == ids[:50]
+
+    # Once storage recovers, the earlier runs get their turn again, exactly once.
+    assert _run(notices.notify_pass()) == 50
+    assert sorted(notice["run_id"] for notice in _queued()) == ids
 
 
 def test_a_server_that_stops_before_the_notice_is_stored_leaves_it_for_the_next_pass(env, monkeypatch):

@@ -28,9 +28,9 @@ Built differently from the text below:
   from the job. It does not open the whole form filled from the job.
 - **Launch** on a row opens the dialog for a saved job in commit mode too;
   the dialog's **Run and commit** asks for the confirmation.
-- The access group list is admin only (`/api/admin/access-groups`), so only
-  an admin picks the groups a saved job is shared with. Another owner keeps
-  the groups already on it, or changes to private or everyone.
+- With `jobs.write`, owners can pick access groups by name when saving or
+  editing. `GET /api/saved-jobs/sharing-groups` returns just ids and names.
+  The full list at `/api/admin/access-groups` stays admin only.
 - The page has no control for an admin to give a saved job a new owner
   (`owner_id` in `PUT`); that stays API only.
 - **Copy** on a row: the form filled from a saved job, saved as a new,
@@ -76,7 +76,7 @@ the first step lands.
 | Instruction set | `template_id`, with `template_name` kept as text | Optional, as on a job. No text is pinned: a launch runs the instruction set as it is at that moment, and the new job pins it as every job does (`template_sha256`). |
 | Inputs | `parameters` (JSON) | Coerced against the task's input schema at save. A secret input stores the reference only, as a job does. |
 | Priority | `priority` | 0 to 4, default 2. |
-| Mode | `commit` (0 or 1) | The mode a one-click launch uses. Default 0, a dry run. |
+| Mode | `commit_mode` (0 or 1) | The mode a one-click launch uses. Default 0, a dry run. |
 | Fields the launcher may change | `prompt_json` | See the next section. |
 | Sharing | `visibility` and the table `saved_job_access_groups` | See [Who may see, use and edit](#who-may-see-use-and-edit). |
 | Credential | not on the saved job | See [Credentials](#credentials). |
@@ -99,7 +99,7 @@ ask for one value (a VLAN number) and keep the rest.
 | Instruction set | When `template` is on. |
 | Priority | When `priority` is on. |
 | A task input | When its name is in `inputs`. |
-| Mode (dry run or commit) | Always. `commit` on the saved job is only the default. |
+| Mode (dry run or commit) | Always. `commit_mode` on the saved job is only the default. |
 | Credential | Always their own choice, never anyone else's (see Credentials). |
 
 A launch that sends a value for a field that is off is refused with `422` and
@@ -126,6 +126,11 @@ apart from the saved job, per user:
 | Table | Columns |
 |---|---|
 | `saved_job_credentials` | `saved_job_id` (cascade), `user_id` (cascade), `credential_id` (cascade), `updated_at`; primary key `(saved_job_id, user_id)` |
+
+When creating a saved job from `from_job_id`, Plexus remembers the original
+job's credential for the creator only if they own it and omit `credential_id`.
+An admin who saves another user's job without choosing a credential of their
+own has no remembered credential for the new saved job.
 
 At a launch the credential is the first of these that exists:
 
@@ -261,7 +266,7 @@ names the field. An edit clears it.
 
 | Gone or changed | What the saved job does |
 |---|---|
-| Task deleted | `playbook_id` becomes null. When a task with the stored `playbook_filename` exists (a built-in Python task comes back the next time the task list loads), the saved job is linked to it again on the next read. Otherwise: "Its task *name* was deleted", no launch until an editor picks a task. |
+| Task deleted | `playbook_id` becomes null. The next read restores the link only if both the stored `playbook_name` and `playbook_filename` are present and match a task. Otherwise: "Its task *name* was deleted", no launch until an editor picks a task. |
 | Task inputs changed | Checked at launch against the schema as it is now. Stored inputs the schema no longer has are dropped; a missing required input or a value that no longer fits is a problem, with the usual message per field. When that input is one the launcher may change, the launcher can fill it in and launch. |
 | Instruction set deleted | `template_id` becomes null. The saved job is never run without the instruction set it had: "Its instruction set *name* was deleted". A variant of the same name for another vendor does not count. |
 | Instruction set edited | No problem. The launch uses the new text. The launch dialog shows when the instruction set last changed. |
@@ -406,7 +411,9 @@ Each step is one change that passes CI on its own.
    credential order, `problems`, the `409` on a stale version, audit, the
    `saved_jobs` kind in the credential delete dialog. Tests with a second user,
    a scoped user and a deleted task, instruction set, group, host, credential
-   and access group.
+   and access group. Test that an admin can save another user's job via
+   `from_job_id` without supplying `credential_id` and that the admin then
+   sees `my_credential: null` on the new saved job.
 4. **Saved Jobs tab.** The list, form and launch dialog; **Save Job** in the
    job window; the badge in the job list. Frontend tests next to the files.
 5. **ChatOps presets.** The `saved_job_id` column, the picker, `run` through

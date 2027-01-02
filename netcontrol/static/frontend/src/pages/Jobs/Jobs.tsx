@@ -35,7 +35,7 @@ const TABS: { key: Tab; label: string; path: string; feature: string }[] = [
   { key: 'saved', label: 'Saved Jobs', path: '/saved-jobs', feature: 'jobs' },
   { key: 'schedules', label: 'Schedules', path: SCHEDULE_PATH, feature: 'jobs' },
   { key: 'workflows', label: 'Workflows', path: '/job-workflows', feature: 'jobs' },
-  // Jobs awaiting approval: only for holders of jobs.approve (and admins).
+  // Jobs and workflow steps: only for holders of jobs.approve (and admins).
   { key: 'approvals', label: 'Approvals', path: '/approvals', feature: 'jobs.approve' },
   { key: 'commands', label: 'Show Commands', path: '/show-commands', feature: 'jobs' },
   { key: 'diagnosis', label: 'Diagnosis', path: '/diagnosis', feature: 'jobs' },
@@ -52,7 +52,7 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
   },
   saved: {
     title: 'Launch a Job Again in One Step',
-    text: 'A saved job keeps a whole launch under a name: the task, the targets, the instructions, the inputs, the priority and the mode. Launch it again in one step, or share it with others. It holds no credential: whoever launches it uses one of their own.',
+    text: 'A saved job keeps a whole launch under a name. With Jobs Modify, you can share your saved jobs with access groups or everyone who can see jobs. Use Edit to change or remove sharing. Each person launches with their own credential and permissions.',
     guide: 'Running-Jobs#saved-jobs',
   },
   schedules: {
@@ -62,12 +62,13 @@ const TAB_HELP: Record<Tab, { title: string; text: string; guide?: string }> = {
   },
   workflows: {
     title: 'Run Saved Jobs as Steps',
-    text: 'A workflow runs saved jobs one after another. A link between two steps says what follows a success, a failure or either, so a failed change can lead to a rollback. An approval step waits for a person. Build one in the drawing or with the keyboard; a problem shows at its step before you save.',
+    text: 'A workflow runs saved jobs one after another. A link between two steps says what follows a success, a failure or either, so a failed change can lead to a rollback. Build one in the drawing or with the keyboard; a problem shows at its step before you save. Choose notification channels for failed or cancelled runs and steps waiting for approval.',
     guide: 'Running-Jobs#workflows',
   },
   approvals: {
-    title: 'Approve Held Jobs',
-    text: 'Jobs launched from a task that requires approval wait here until someone other than the requester approves or denies them. Approved jobs join the queue and run as usual; denied jobs never run.',
+    title: 'Review Jobs and Workflow Steps',
+    text: 'You can approve or deny requests from other people. Approved jobs join the queue; denied jobs never run. For a workflow step, check the deadline and what follows each decision. Denying a step can start other steps.',
+    guide: 'Running-Jobs#approvals',
   },
   commands: {
     title: 'Run Show Commands',

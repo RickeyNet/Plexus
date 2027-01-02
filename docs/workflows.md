@@ -31,7 +31,8 @@ stored, with that task, those devices and that mode (dry run or commit).
    person who starts it must give. Hand a value to a step under the step's
    **Inputs**. A secret cannot be asked for.
 5. Set the **Time limit of a run** and whether **Only one run at a time**
-   is allowed. Choose who the workflow is shared with.
+   is allowed. Under **Notification channels**, choose who gets [notices](#notices).
+   Choose who the workflow is shared with.
 6. Select **Check Workflow** to see what the server finds, then **Save**.
 
 [The workflow editor](jobs.md#the-workflow-editor) lists every part of the
@@ -139,8 +140,9 @@ is linked to:
   a required input that has no default cannot be started from chat.
 - **Commit needs the admin's tick.** A workflow with a step that commits
   starts only from a preset with **Run with commit**, and then chat asks
-  for a confirmation first (`/plexus run <name> confirm`). From a dry-run
-  preset it is refused.
+  for confirmation. Press **Run with commit** or copy the full command
+  from the reply, including its `confirm:` code. A dry-run preset cannot
+  start a workflow that commits.
 - **A changed workflow needs a new approval.** After an edit of the
   workflow the preset is marked **Workflow changed** and starts nothing.
   Delete the preset and add it again to approve the new version.
@@ -168,6 +170,10 @@ its saved job as an ordinary job in the queue, launched by the person who
 started the run. A job step whose task needs approval waits in
 **Approvals** like any other job.
 
+For an **approval step**, a second person can answer on the run's page or
+in [Delegator > Approvals](jobs.md#approvals). The tab shows the note,
+deadline and steps that can follow each answer.
+
 ## The run and its page
 
 Under the workflows, **Runs** lists the runs you may see. A run's page
@@ -182,6 +188,11 @@ on.
 
 ## Notices
 
+Open **Notification channels** in the workflow editor and tick up to 20
+channels. Save the workflow to apply the selection. To stop workflow
+notices, untick all the channels and save. A schedule has its own choices.
+Disabled or removed channels get no notices.
+
 A notice is about the run as a whole. No notice is sent for a single step
 that failed, and no notice names a device, a job's output, an input or a
 credential.
@@ -192,9 +203,9 @@ credential.
 | The workflow's notification channels | An approval step waits for a person | The step, a note for the approver, the time to answer by and a link |
 | The schedule's notification channels | A scheduled start ended as **failed** or **cancelled**, or made no run (missed, skipped or could not start). With **Also tell them when a run succeeds**, also a success | The schedule, the workflow, the scheduled time, the result, the reason and a link to the run's page (to the workflows when no run was made) |
 
-- A channel named by both the workflow and its schedule gets both notices
-  for a scheduled run that failed or was cancelled. Name a channel in one
-  place to hear once.
+- If the workflow and its schedule name the same channel, it gets one
+  notice when a scheduled run fails or is cancelled. It gets whichever
+  notice Plexus queues first. Approval requests are separate.
 - A notice is stored once for each channel when the run is over, also when
   two servers share the database or one restarts in the middle. The channel
   then sends it with its own retries. It can take up to 15 seconds.
@@ -212,6 +223,10 @@ schedule's notice see
 [Notices of a scheduled run](jobs.md#notices-of-a-scheduled-run).
 
 ## Who can do what
+
+Sharing a workflow does not share its saved jobs. If you cannot use a saved
+job, you can still see the step and its status in a run, but the job's name
+and ID are hidden. This also applies if sharing changes after the run starts.
 
 | Action | Needs |
 |---|---|
@@ -235,9 +250,6 @@ through.
 
 ## Limits
 
-- A workflow's notification channels are set through the API
-  (`notify_channel_ids`); the editor has no field for them. An edit in the
-  editor keeps the channels the workflow has.
 - A run that succeeds sends no notice to the workflow's channels, and a
   held run sends none. A schedule can tell its own channels of a success.
 - A scheduled workflow cannot take inputs, and a chat start cannot give
@@ -261,6 +273,7 @@ PUT    /api/workflows/{id}
 DELETE /api/workflows/{id}
 POST   /api/workflows/{id}/start
 GET    /api/workflow-runs
+GET    /api/workflow-runs/approvals
 GET    /api/workflow-runs/{id}
 POST   /api/workflow-runs/{id}/cancel
 POST   /api/workflow-runs/{id}/steps/{key}/resolve
