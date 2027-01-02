@@ -59,9 +59,11 @@ picks is a leg of the path.
   of a vSphere source or a Hyper-V server and press Enter: the trace runs
   from or to the first IPv4 address its guest reports (else its first
   address), in the subnet that holds it. The name must be whole; capitals
-  do not matter. A name two machines carry, and a machine whose guest
-  reports no address (it is off, or its tools do not run), are not taken:
-  type the address instead. The machine must be on a host shown on the
+  do not matter. If Plexus also collected that DNS name and its address
+  from a cloud service, the trace uses the service. Type the machine's IP
+  address instead in that case, or when two machines share a name or the
+  guest reports no address (it is off, or its tools do not run).
+  The machine must be on a host shown on the
   [map](virtualization.md#hosts-on-the-topology-map).
 - **Inventory devices are in the list.** The VLAN interfaces (SVIs, named
   `VLAN <id> <description>`), connected networks and static routes of every

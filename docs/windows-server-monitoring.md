@@ -127,7 +127,8 @@ The charts show CPU and memory, critical and high findings and pending updates.
   machines (how many, how many running), its virtual disks, its virtual
   switches and its failover cluster with the state of each node. The
   service sends this every 5 minutes; the machines are listed under
-  **Assets > Virtualization**. See
+  **Assets > Virtualization**. From agent 0.9.0, **Datastores** there also
+  lists Cluster Shared Volumes and standalone servers' local VM volumes. See
   [Microsoft Hyper-V servers](virtualization.md#microsoft-hyper-v-servers)
   (also for the uptime, alerts and usage history of the server, its failover
   cluster and its machines, and its Windows version under Software Versions)

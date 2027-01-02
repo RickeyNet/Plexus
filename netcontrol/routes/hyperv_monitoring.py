@@ -18,7 +18,7 @@ collection to hang this on. Each pass (once a minute):
    that grows old turns its server and machines ``unknown`` with no new
    report at all;
 4. stores the measured values of the servers whose report was synced in
-   this pass and of the machines they hold, and judges the alerts on them
+    this pass, their machines and the volumes they witness, and judges the alerts on them
    (``entity_values.record_hyperv_values``). A report is measured once: a
    server that did not report in this pass gets no new value.
 
@@ -63,12 +63,17 @@ _LAST: str | None = None
 async def build_inventory(reports: list[dict] | None = None) -> dict[str, Any]:
     """The inventory of every Hyper-V server that reports, from what is
     stored now (``hyperv.availability.build_inventory``)."""
+    if reports is None:
+        reports = await store.domain_reports()
+    # Prior identities survive an unread list, including across a restart.
+    previous = await db.list_topology_entity_states(PROVIDER, DOMAIN, "service") if reports else []
     return availability.build_inventory(
-        reports if reports is not None else await store.domain_reports(),
+        reports,
         await store.held_machines(),
         stale_seconds=protocol.VIRTUALIZATION_STALE_SECONDS,
         health_stale_seconds=protocol.OFFLINE_SECONDS,
         misses_limit=protocol.VIRTUALIZATION_MISSES,
+        previous_services=previous,
     )
 
 
@@ -82,10 +87,13 @@ def snapshot_of(inventory: dict[str, Any]) -> dict[str, Any]:
 
 
 def _fingerprint(entities: list[dict[str, Any]]) -> str:
-    """What the tracker would store of ``entities``: who they are and their
-    state, not the values measured of them."""
+    """Include storage receipt times: even unchanged states can supersede
+    older observations. Measured values themselves aren't part of the mark."""
     rows = sorted(
-        (e["entity_type"], e["entity_id"], e["name"], e["state"], e["raw_status"], e["model"], e["host_id"] or 0)
+        (
+            e["entity_type"], e["entity_id"], e["name"], e["state"], e["raw_status"], e["model"], e["host_id"] or 0,
+            e["meta"].get("observed_epoch"), e["meta"].get("storage_complete_epoch"),
+        )
         for e in entities
     )
     return hashlib.sha256(json.dumps(rows, separators=(",", ":")).encode("utf-8")).hexdigest()
@@ -93,11 +101,12 @@ def _fingerprint(entities: list[dict[str, Any]]) -> str:
 
 def _reported_by(inventory: dict[str, Any], hosts: set[int]) -> dict[str, Any]:
     """The part of the inventory the servers ``hosts`` reported: themselves
-    and the machines they hold."""
+    and the machines they hold, plus shared volumes once per selected witness."""
     return {
         "hosts": [h for h in inventory["hosts"] if h["host_id"] in hosts],
         "clusters": [],
         "virtual_machines": [vm for vm in inventory["virtual_machines"] if vm["holder_id"] in hosts],
+        "datastores": [v for v in inventory["datastores"] if v["reporter_id"] in hosts],
     }
 
 

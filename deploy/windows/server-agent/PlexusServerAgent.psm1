@@ -1031,12 +1031,17 @@ function ConvertTo-PlexusVmState {
 function Get-PlexusVmDisks {
     # The virtual hard disks of one machine: how many, and their capacity in
     # bytes. The capacity is null when one disk gives no size or no fixed block size.
-    param($Rows)
+    param($Rows, $Paths)
     $count, $bytes, $known = 0, [decimal]0, $true
     foreach ($row in $Rows) {
         if ([string](Get-PlexusField $row 'ResourceType') -ne '31' -or
             [string](Get-PlexusField $row 'ResourceSubType') -ne 'Microsoft:Hyper-V:Virtual Hard Disk') { continue }
         $count++
+        if ($null -ne $Paths) {
+            $resources = @(Get-PlexusField $row 'HostResource')
+            if (-not $resources.Count) { $Paths.partial = $true }
+            foreach ($path in $resources) { $Paths.files.Add([string]$path) }
+        }
         $quantity = ConvertTo-PlexusWhole (Get-PlexusField $row 'VirtualQuantity')
         $block = ConvertTo-PlexusWhole (Get-PlexusField $row 'VirtualResourceBlockSize')
         # A block size of 0 or 1 says the size is unknown or does not apply.
@@ -1088,9 +1093,10 @@ function Get-PlexusHyperVMachines {
     # The virtual machines of this server from the rows of Msvm_ComputerSystem
     # that are machines. Every class is read once, whole, and joined here by
     # the references of the provider's own associations.
-    param($Systems)
+    param($Systems, $Paths)
     $ns = $script:HyperVNamespace
     $current = @{}  # machine GUID -> the InstanceID of its current settings; null when two claim to be
+    $roots = @{}
     foreach ($row in (Invoke-PlexusCim -Namespace $ns -ClassName 'Msvm_VirtualSystemSettingData')) {
         # Only the settings the machine runs with: a checkpoint or a planned copy is not another machine.
         if ([string](Get-PlexusField $row 'VirtualSystemType') -ne 'Microsoft:Hyper-V:System:Realized') { continue }
@@ -1098,6 +1104,7 @@ function Get-PlexusHyperVMachines {
         $id = Get-PlexusCimKey $row
         if (-not $guid -or $null -eq $id) { continue }
         if ($current.ContainsKey($guid)) { $current[$guid] = $null } else { $current[$guid] = $id }
+        $roots[$guid] = [string](Get-PlexusField $row 'ConfigurationDataRoot')
     }
     $parts = Get-PlexusCimParents 'Msvm_VirtualSystemSettingDataComponent'
     $processors = Group-PlexusCimParts (Invoke-PlexusCim -Namespace $ns -ClassName 'Msvm_ProcessorSettingData') $parts
@@ -1154,13 +1161,17 @@ function Get-PlexusHyperVMachines {
                 }
             }
             # A disk that joins no machine could be this one's: then no machine's capacity is known.
-            $disks = Get-PlexusVmDisks $(if ($storage.groups.ContainsKey($settings)) { $storage.groups[$settings] } else { @() })
+            if ($null -ne $Paths) {
+                $Paths.files.Add($roots[$guid])
+                if ($storage.orphans) { $Paths.partial = $true }
+            }
+            $disks = Get-PlexusVmDisks $(if ($storage.groups.ContainsKey($settings)) { $storage.groups[$settings] } else { @() }) $Paths
             $machine.disks = [int][math]::Min(1024, $disks.total)
             if ($storage.orphans -eq 0) { $machine.disk_bytes = $disks.bytes }
             if ($ports.orphans -eq 0) {
                 $machine.adapters = Get-PlexusVmAdapters $(if ($ports.groups.ContainsKey($settings)) { $ports.groups[$settings] } else { @() }) $guests
             }
-        }
+        } elseif ($null -ne $Paths) { $Paths.partial = $true }
         $rows.Add($machine)
     }
     return , $rows.ToArray()
@@ -1229,6 +1240,98 @@ function Get-PlexusFailoverCluster {
     }
 }
 
+function Get-PlexusHyperVStorage {
+    # Only local CIM reads. Paths from realized settings are compared as strings,
+    # never opened, resolved over the network or included in the report.
+    param($Cluster, $Machines, $Paths)
+    $failed = [ordered]@{ status = 'failed' }
+    if ($Cluster.status -eq 'failed') { return $failed }
+    $shared = $Cluster.status -eq 'ok'
+    if (-not $shared -and $Machines.status -eq 'failed') { return $failed }
+    try {
+        $status = 'ok'
+        $volumes = @{}
+        $mounts = @{}
+        try {
+            foreach ($volume in (Invoke-PlexusCim -ClassName 'Win32_Volume' -Filter 'DriveType=3')) {
+                $id = ([string](Get-PlexusField $volume 'DeviceID')).TrimEnd('\')
+                if (-not $id) { continue }
+                $volumes[$id] = $volume
+                foreach ($field in 'Name', 'DriveLetter', 'DeviceID') {
+                    $mount = ([string](Get-PlexusField $volume $field)).TrimEnd('\')
+                    if ($mount) { $mounts[$mount + '\'] = $id }
+                }
+            }
+        } catch {
+            if (-not $shared) { throw }
+            Write-PlexusFailure 'shared volume space' $_
+        }
+        $selected = @{}
+        if ($shared) {
+            foreach ($csv in (Invoke-PlexusCim -Namespace $script:ClusterNamespace -ClassName 'MSCluster_ClusterSharedVolume' -Property 'Name', 'VolumeName', 'FaultState')) {
+                $id = ([string](Get-PlexusField $csv 'VolumeName')).TrimEnd('\')
+                $name = ([string](Get-PlexusField $csv 'Name')).TrimEnd('\')
+                # The friendly path is a lookup key, never a second identity
+                # for the same shared volume on a node missing VolumeName.
+                if (-not $id) { $id = $mounts[$name + '\'] }
+                if (-not $id -or $selected.ContainsKey($id)) { $status = 'partial'; continue }
+                $state = switch ([string](Get-PlexusField $csv 'FaultState')) {
+                    '0' { 'online' }
+                    '1' { 'redirected' }
+                    '2' { 'no_access' }
+                    '4' { 'maintenance' }
+                    default { 'unknown' }
+                }
+                $volume = $volumes[$id]
+                if ($null -eq $volume -and $mounts.ContainsKey($name + '\')) { $volume = $volumes[$mounts[$name + '\']] }
+                $selected[$id] = @{ name = $name; state = $state; volume = $volume }
+            }
+        } else {
+            if ($Paths.partial -or $Machines.status -ne 'ok') { $status = 'partial' }
+            # A folder mount takes precedence over its drive. A trailing separator
+            # keeps a similarly named sibling from matching that mount.
+            $prefixes = @($mounts.Keys | Sort-Object Length -Descending)
+            foreach ($path in $Paths.files) {
+                $id = $null
+                $local = $path.TrimEnd('\') + '\'
+                foreach ($prefix in $prefixes) {
+                    if ($local.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { $id = $mounts[$prefix]; break }
+                }
+                if (-not $id) { $status = 'partial'; continue }
+                $volume = $volumes[$id]
+                $name = ([string](Get-PlexusField $volume 'Name')).TrimEnd('\')
+                $selected[$id] = @{ name = $name; state = 'unknown'; volume = $volume }
+            }
+        }
+        if ($selected.Count -gt $script:Protocol.MaxHyperVVolumes) { $status = 'partial' }
+        $rows = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($id in ($selected.Keys | Sort-Object | Select-Object -First $script:Protocol.MaxHyperVVolumes)) {
+            if ($id.Length -gt 200) { $status = 'partial'; continue }
+            $entry = $selected[$id]
+            $capacity = ConvertTo-PlexusWhole (Get-PlexusField $entry.volume 'Capacity')
+            $free = ConvertTo-PlexusWhole (Get-PlexusField $entry.volume 'FreeSpace')
+            if ($null -ne $capacity -and ($capacity -eq 0 -or $free -gt $capacity)) { $capacity = $null; $free = $null }
+            if (-not $shared) {
+                $entry.state = switch ([string](Get-PlexusField $entry.volume 'Status')) {
+                    'OK' { 'online' }
+                    'Degraded' { 'degraded' }
+                    'Error' { 'failed' }
+                    'NonRecover' { 'failed' }
+                    '' { if ($capacity -and $null -ne $free) { 'online' } else { 'unknown' } }
+                    default { 'unknown' }
+                }
+            }
+            $label = ConvertTo-PlexusLabel $entry.name
+            if (-not $label) { $label = $id }
+            $rows.Add([ordered]@{ id = $id; name = $label; state = $entry.state; capacity_bytes = $capacity; free_bytes = $free })
+        }
+        return [ordered]@{ status = $status; rows = $rows.ToArray() }
+    } catch {
+        Write-PlexusFailure 'Hyper-V storage' $_
+        return $failed
+    }
+}
+
 function Get-PlexusHyperV {
     # What this server runs as a Hyper-V server. absent: it has no Hyper-V
     # provider (no role). failed: the provider is there and did not answer, or
@@ -1247,6 +1350,7 @@ function Get-PlexusHyperV {
         return [ordered]@{ status = 'failed' }
     }
     $machines = [ordered]@{ status = 'failed' }
+    $paths = @{ files = New-Object 'System.Collections.Generic.List[string]'; partial = $false }
     try {
         $status = 'ok'
         if (-not $guests.Count) {
@@ -1260,17 +1364,19 @@ function Get-PlexusHyperV {
             $status = 'partial'  # the rows are true; a machine past the limit is not gone
         }
         $rows = @()
-        if ($guests.Count) { $rows = Get-PlexusHyperVMachines -Systems $guests }
+        if ($guests.Count) { $rows = Get-PlexusHyperVMachines -Systems $guests -Paths $paths }
         $machines = [ordered]@{ status = $status; rows = @($rows) }
     } catch {
         if ($_.Exception -is [PlexusAgentError]) { Write-PlexusLog ('virtual machines read failed: ' + $_.Exception.Message) }
         else { Write-PlexusFailure 'virtual machines' $_ }
     }
+    $cluster = Get-PlexusFailoverCluster
     return [ordered]@{
         status   = 'ok'
         machines = $machines
         switches = Get-PlexusHyperVSwitches
-        cluster  = Get-PlexusFailoverCluster
+        cluster  = $cluster
+        storage  = Get-PlexusHyperVStorage $cluster $machines $paths
     }
 }
 
@@ -1518,6 +1624,11 @@ function Invoke-PlexusHttpPost {
 function Send-PlexusAgentReport {
     param([Parameter(Mandatory)][string]$Server, [Parameter(Mandatory)][string]$Token, [Parameter(Mandatory)]$Report)
     $body = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-PlexusJson $Report))
+    if ($body.Length -gt $script:Protocol.MaxReportBytes -and $Report.kind -eq 'virtualization' -and $Report.hyperv.Contains('storage')) {
+        # Keep a previously fitting machine report inside the existing wire limit.
+        $Report.hyperv.Remove('storage')
+        $body = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-PlexusJson $Report))
+    }
     if ($body.Length -gt $script:Protocol.MaxReportBytes) { throw (New-PlexusError 'the report is too large') }
     $status = Invoke-PlexusHttpPost -Url ($Server + $script:Protocol.ReportPath) -Token $Token -Body $body
     if ($status -eq 422) { throw [PlexusInvalidReport]::new() }

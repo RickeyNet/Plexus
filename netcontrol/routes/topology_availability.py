@@ -13,13 +13,12 @@ entity turns ``degraded`` or ``down``:
     gets a monitoring alert on that host (``create_monitoring_alert``): it is
     listed in the Alerts tab, deduplicated while unacknowledged, and the
     alert-created hook hands it to the notification channels;
-  - any other entity (most of them) goes straight to the notification
-    channels (``notification_channels.on_alert_created``), like software
-    alerts. The down alert of a site, WAN uplink or WAN appliance that has an
-    outage cause is instead stored as a monitoring alert with no host, about
-    the entity (``_cause_page``): same notice, and no recovery notice.
-    BIG-IP and Cisco Catalyst SD-WAN keep state alerts on their entities
-    even without a cause or imported host (``_entity_subject``).
+  - most other entities go straight to the notification channels
+    (``notification_channels.on_alert_created``), like software alerts.
+    Some keep an alert on the entity even without a host: same notice, and
+    no recovery notice. These are BIG-IP, Cisco Catalyst SD-WAN and Cisco ACI
+    entities (``_entity_subject``), Hyper-V volumes, and sites, WAN uplinks or
+    WAN appliances with an outage cause (``_hostless_state_subject``).
 
 No alert is raised again while the entity stays down (or degraded); one
 that recovers to ``up`` can alert again. An entity down behind another down
@@ -79,6 +78,7 @@ from netcontrol.integrations.availability import (
 )
 from netcontrol.integrations.bigip import metrics as bigip_metrics
 from netcontrol.integrations.hyperv import metrics as hyperv_metrics
+from netcontrol.integrations.hyperv.availability import KIND_DATASTORE as HYPERV_DATASTORE
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
 from netcontrol.integrations.meraki.alerts import DEVICE_DOWN
 from netcontrol.integrations.meraki.incident_match import summary_text
@@ -417,17 +417,18 @@ async def deliver_alert(
     return "notification"
 
 
-async def _cause_page(row: dict, cause: dict | None) -> dict[str, Any]:
-    """What ``deliver_alert`` takes to store the down alert of a site, WAN
-    uplink or WAN appliance that has an outage cause and no inventory host, so
-    that it has a page showing the cause and is decided again once back.
-    Empty for any other alert, which is delivered as it would be without."""
-    if (
-        not cause
-        or not alert_outage_cause.has_reader(str(row.get("provider") or ""))
-        or row.get("entity_type") not in alert_outage_cause.ENTITY_TYPES
-        or (row.get("host_id") and await db.get_host(int(row["host_id"])))
-    ):
+async def _hostless_state_subject(row: dict, cause: dict | None) -> dict[str, Any]:
+    """Keep a volume's alert on the volume, not on whichever node reported
+    it. A WAN outage without an inventory host also needs its own alert page
+    to show the cause and review it after recovery."""
+    volume = row.get("provider") == hyperv_metrics.PROVIDER and (row.get("meta") or {}).get("kind") == HYPERV_DATASTORE
+    cause_page = (
+        cause
+        and alert_outage_cause.has_reader(str(row.get("provider") or ""))
+        and row.get("entity_type") in alert_outage_cause.ENTITY_TYPES
+        and not (row.get("host_id") and await db.get_host(int(row["host_id"])))
+    )
+    if not (volume or cause_page):
         return {}
     return {"subject_kind": ENTITY_SUBJECT_KIND, "subject_ref": entity_subject_ref(row)}
 
@@ -530,7 +531,7 @@ async def _raise_after_flapping(row: dict) -> None:
         dedup_key=dedup_key(row),
         own_notice=True,
         outage_cause=cause,
-        **(_entity_subject(row) or await _cause_page(row, cause)),
+        **(_entity_subject(row) or await _hostless_state_subject(row, cause)),
     )
 
 
@@ -694,8 +695,8 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
     ``notification``, ``meraki`` (already raised by the Meraki alerts, whose
     open alert then keeps the outage cause) or
     ``vendor_alert`` (already raised by a vendor alert feed). An entity with no
-    inventory host is stored as an alert about the entity when it has an
-    outage cause (``_cause_page``), and when ``folded``: its notice is in a
+    inventory host keeps an alert on the entity for a Hyper-V volume, a WAN
+    outage with a cause, or when ``folded``: its notice is in a
     down summary, whose list then has it. BIG-IP, ACI and SD-WAN state alerts also stay on
     the entity until recovery when the device has not been imported."""
     if keys := await _meraki_alert_already_raised(t):
@@ -708,7 +709,7 @@ async def _raise_alert(t: dict, *, folded: bool = False) -> str:
         # What Meraki itself reports about the entity: named in the message
         # only; the key, mutes and notification are those of any state alert.
         t = {**t, "explained": summary_text(meraki_incident_evidence.for_transition(t, t["incident_rows"]))}
-    stored = _entity_subject(t) or await _cause_page(t, t.get("outage_cause"))
+    stored = _entity_subject(t) or await _hostless_state_subject(t, t.get("outage_cause"))
     if folded:
         stored = {
             "subject_kind": ENTITY_SUBJECT_KIND,
