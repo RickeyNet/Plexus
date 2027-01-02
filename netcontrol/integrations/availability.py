@@ -581,9 +581,8 @@ def vsphere_entity_states(provider: str, org_ref: int, snapshot: dict) -> list[E
 
 def hyperv_entity_states(provider: str, org_ref: int, snapshot: dict) -> list[EntityState]:
     """The servers, failover clusters and virtual machines of the Hyper-V
-    inventory (``hyperv.availability.entity_records``): a machine that is
-    off, saved or paused and a server that stopped reporting are
-    ``unknown``, never ``down``."""
+    inventory (``hyperv.availability.entity_records``). An explicit off
+    report means down; a missing or stale machine reading means unknown."""
     return [
         EntityState(
             provider=provider,

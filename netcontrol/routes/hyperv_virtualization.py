@@ -26,9 +26,10 @@ What differs is where the data comes from: every server reports only itself.
   lists it takes it over only when the holder has let go: the holder read
   its machines in full and no longer lists it, its agent is no longer
   enrolled, or the failover cluster both servers are in has the holder
-  down (a node that is down cannot say so itself). Until then the record stays as it is (``held``): during a move,
-  with a holder that stopped reporting, or with a copy on two servers, the
-  machine is never counted twice and the last sender does not win.
+  down (a node that is down cannot say so itself). If the holder's last
+  report is older than ``VIRTUALIZATION_STALE_SECONDS``, a fresh complete
+  list can also take the machine over. Until then the record stays as it
+  is (``held``): the machine is never counted twice.
 - **A machine its holder no longer lists** goes to the one other server
   that lists it now (``moved``). When none does, it is set ``offline`` only
   after ``VIRTUALIZATION_MISSES`` complete reads in a row, so the gap of a
@@ -170,12 +171,11 @@ async def _place(host: dict, stored: dict, summary: dict[str, int]) -> int | Non
 # ── Its machines ─────────────────────────────────────────────────────────────
 
 
-async def _let_go(holder: int, host_id: int, uid: str) -> bool:
+async def _let_go(holder: int, stored: dict, uid: str) -> bool:
     """Whether the server ``holder`` no longer holds the machine in place
-    against ``host_id``: it said so itself (``store.released``), or it
-    cannot, because the failover cluster both are placed in has it down. Only
-    a server of the same cluster record is believed about that."""
-    if await store.released(holder, uid):
+    against this report, or their shared failover cluster has it down."""
+    host_id = int(stored["host_id"])
+    if await store.released(holder, uid, host_id, stored["received_at"], protocol.VIRTUALIZATION_STALE_SECONDS):
         return True
     mine, theirs = await store.get_report(host_id), await store.get_report(holder)
     if mine is None or theirs is None or not mine.get("cluster_id"):
@@ -188,13 +188,14 @@ async def _let_go(holder: int, host_id: int, uid: str) -> bool:
 
 
 async def _sync_machine(
-    host_id: int, cluster_id: int | None, uid: str, machine: dict, bound: dict | None, summary: dict[str, int]
+    stored: dict, cluster_id: int | None, uid: str, machine: dict, bound: dict | None, summary: dict[str, int]
 ) -> None:
-    """Write what the server ``host_id`` reports of one machine, when the
+    """Write what the server reports of one machine, when the
     server holds it or may take it over."""
+    host_id = int(stored["host_id"])
     holder = bound.get("holder_id") if bound else None
     taking = bound is not None and holder != host_id
-    if taking and holder is not None and not await _let_go(int(holder), host_id, uid):
+    if taking and holder is not None and not await _let_go(int(holder), stored, uid):
         # Its holder has not let go: the record stays as it is.
         summary["held"] += 1
         return
@@ -251,7 +252,7 @@ async def _no_longer_listed(host_id: int, uid: str, bound: dict, summary: dict[s
         rows, _ = records.machine_rows(_hyperv(other)) if other else (None, False)
         listed = [row for row in rows or [] if records.vm_uid(row) == uid]
         if other is not None and len(listed) == 1 and other.get("cluster_id"):
-            await _sync_machine(others[0], int(other["cluster_id"]), uid, listed[0], bound, summary)
+            await _sync_machine(other, int(other["cluster_id"]), uid, listed[0], bound, summary)
             return
     if others:
         # Two servers list it, or the one that does is not placed yet: it stays where it was.
@@ -278,7 +279,7 @@ async def _machines(host_id: int, cluster_id: int | None, stored: dict, summary:
             summary["skipped"] += 1
             continue
         try:
-            await _sync_machine(host_id, cluster_id, uid, machine, bound.get(uid), summary)
+            await _sync_machine(stored, cluster_id, uid, machine, bound.get(uid), summary)
         except Exception:
             summary["failed"] += 1
             LOGGER.warning("virtualization: Hyper-V sync of machine %s failed", uid, exc_info=True)

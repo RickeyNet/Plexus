@@ -394,6 +394,7 @@ def test_windows_agent_repeats_the_protocol_constants():
         "MaxVmAddresses": str(protocol.MAX_VM_ADDRESSES),
         "MaxVirtualSwitches": str(protocol.MAX_VIRTUAL_SWITCHES),
         "MaxClusterNodes": str(protocol.MAX_CLUSTER_NODES),
+        "MaxHyperVVolumes": str(protocol.MAX_HYPERV_VOLUMES),
     }
     # Two reports fit in the time after which the server calls a posture report stale.
     assert 2 * protocol.POSTURE_INTERVAL < protocol.POSTURE_STALE_SECONDS

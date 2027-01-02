@@ -3197,7 +3197,8 @@ async def topology_path_api(
     ``routes.path_details`` adds the switch port of each end (``access``)
     and the interface state of each hop (``interfaces``).
 
-    ``source`` or ``destination`` may also be the name of a virtual machine
+    A cloud service's DNS name takes precedence when its address was also
+    collected. Otherwise ``source`` or ``destination`` may name a virtual machine
     of a vSphere source or a Hyper-V server: the trace runs from or to the
     address its guest reports (HTTP 400 when it reports none, or when several
     machines carry the name). An end that is a virtual machine, by name or by
@@ -3226,11 +3227,16 @@ async def topology_path_api(
     make_tracer = past.make_tracer if past is not None else await _path_tracer(scope)
     machines: dict[str, dict[str, Any]] = {}
     try:
-        if past is None and scope.unrestricted:
-            # An end may be a virtual machine, by name or by its address.
-            source, destination, machines = await resolve_virtual_ends(source, destination)
         # Building the indexes and walking a large map is CPU-bound.
         tracer = await asyncio.to_thread(make_tracer)
+        if past is None and scope.unrestricted:
+            # Leave service names intact so the tracer can select their network.
+            def is_service_name(name: str) -> bool:
+                return any(cloud.services.named(name) for cloud in tracer.clouds.values())
+
+            source, destination, machines = await resolve_virtual_ends(
+                source, destination, is_service_name=is_service_name
+            )
         result, address = await trace_flow(
             tracer,
             source,

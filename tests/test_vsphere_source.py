@@ -520,6 +520,35 @@ def test_api_sample_hosts_and_machines_reach_virtualization_availability_and_the
     assert [vm["name"] for vm in web_host["machines"]] == ["web-01"]
 
 
+async def test_api_health_includes_every_reported_vm_beyond_the_inventory_limit(api):  # noqa: F811
+    built = api.post("/api/sources/sample?provider=vsphere")
+    assert built.status_code == 201, built.text
+    source_id = built.json()["org_ref"]
+    cluster_id = await pg_raw.fetchval("SELECT min(cluster_id) FROM virtual_machines WHERE source_id = $1", source_id)
+
+    # Add a full page of reported machines ahead of the sample VMs in name order.
+    await pg_raw.execute(
+        """WITH added AS (
+               INSERT INTO virtual_machines (name, cluster_id, origin, source_id, source_uid)
+               SELECT 'app-' || n, $1, 'discovered', $2, 'guest-' || n FROM generate_series(1, 5000) AS n
+               RETURNING name, source_id, source_uid
+           )
+           INSERT INTO topology_entity_state (provider, org_ref, entity_type, entity_id, name, state, meta_json)
+           SELECT 'vsphere', source_id, 'device', 'vm:' || source_uid, name, 'up', '{"kind":"virtual_machine"}'
+           FROM added""",
+        cluster_id,
+        source_id,
+    )
+    await pg_raw.execute("INSERT INTO virtual_machines (name, cluster_id) VALUES ('manual', $1)", cluster_id)
+    reported = await pg_raw.fetch("SELECT id, name FROM virtual_machines WHERE source_id = $1", source_id)
+    assert len(reported) > 5000
+
+    response = api.get("/api/virtualization/health")
+    assert response.status_code == 200, response.text
+    health = response.json()["virtual_machines"]
+    assert {key: item["name"] for key, item in health.items()} == {str(vm["id"]): vm["name"] for vm in reported}
+
+
 def test_api_a_part_the_account_may_not_read_is_a_warning(api, monkeypatch):  # noqa: F811
     fake = _FakeVsphere()
     fake.fault_types = {"Datastore": FAULT_NO_PERMISSION}

@@ -206,6 +206,15 @@ const HEALTH: VirtualizationHealthMap = {
   },
   hosts: [HEALTHY_HOST, DEGRADED_HOST],
   datastores: [
+    health({
+      entity: 'hyperv:1:service:datastore:blue',
+      provider: 'hyperv',
+      source: 'Microsoft Hyper-V',
+      kind: 'datastore',
+      name: 'hv-prod · Blue',
+      raw_status: 'online',
+      load: { storage_pct: 75, storage_bytes: 750e9, capacity_bytes: 1e12, free_bytes: 250e9 },
+    }),
     health({ entity: 'vsphere:7:service:datastore-1', kind: 'datastore', name: 'ds-fast', raw_status: 'accessible', load: { storage_pct: 40 } }),
     health({
       entity: 'vsphere:7:service:datastore-2',
@@ -300,6 +309,11 @@ describe.each(WIDTHS)('Virtualization health at $width width', ({ phone }) => {
     expect(html.indexOf('ds-full')).toBeLessThan(html.indexOf('ds-fast'));
     expect(html).toContain('Storage 91%');
     expect(html).toContain('Storage 40%');
+    expect(html).toContain('hv-prod · Blue');
+    expect(html).toContain('Microsoft Hyper-V');
+    expect(html).toContain('750.0 GB used');
+    expect(html).toContain('250.0 GB free of 1.0 TB');
+    expect(html).toContain(`${HISTORY}hyperv%3A1%3Aservice%3Adatastore%3Ablue`);
     expect(html).toContain('1 open alert');
     expect(html).toContain(`${HISTORY}vsphere%3A7%3Aservice%3Adatastore-2`);
     expect(html).not.toContain('<th>Cluster</th>');
